@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/media/banner.svg" alt="Tessella. Every failed test is one tile. Tessella shows you the picture." width="100%">
+  <img src="docs/media/banner.svg" alt="Tessella. Every failed test is one tile. Tessella shows you full picture." width="100%">
 </p>
 
 <p align="center">
