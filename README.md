@@ -54,6 +54,8 @@ after one night with it.
    2 setup issues     waiting for a person's call
 ```
 
+- 📬 It ran **by itself** and cost **nothing**: the results were in the team's inbox by 8:55, Maya
+  reviewed them in minutes and approved each ticket with one click, and Leo went straight to the cause
 - ✅ The release ships on **Tuesday**, two days earlier than the slipped date
 - 🔒 Everything ran **inside the team's network**, on a small local model
 
