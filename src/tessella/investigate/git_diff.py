@@ -10,6 +10,7 @@ the evidence says so in one line, which is worth knowing too.
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -21,8 +22,11 @@ _FILE = re.compile(r"""(?:File "|\bat .*\(|^\s*)([\w./\\-]+\.(?:py|js|ts|tsx|jsx
 
 
 def _git(repo: str, *args: str) -> str:
+    git = shutil.which("git")
+    if not git:
+        return ""
     try:
-        return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True,
+        return subprocess.run([git, "-C", repo, *args], capture_output=True, text=True,
                               check=False, timeout=30).stdout
     except (OSError, subprocess.SubprocessError):
         return ""

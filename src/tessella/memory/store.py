@@ -96,6 +96,20 @@ def _edited(payload: str) -> bool:
     return bool(draft.get("original"))
 
 
+
+# Fixed statements, chosen by a flag rather than assembled from pieces.
+_MARK_FILED_PENDING = ("UPDATE decisions SET pending = 0, board = ?, ticket_key = ?, ticket_url = ?, "
+                       "linked_existing = ? WHERE case_id = ? AND signature = ? AND action = 'approve' "
+                       "AND pending = 1")
+_MARK_FILED_UNFILED = ("UPDATE decisions SET pending = 0, board = ?, ticket_key = ?, ticket_url = ?, "
+                       "linked_existing = ? WHERE case_id = ? AND signature = ? AND action = 'approve' "
+                       "AND ticket_key IS NULL")
+_RECENT_ALL = ("SELECT c.payload, d.action, d.reason, d.by, d.at, d.board, d.ticket_key, d.ticket_url, d.pending "
+               "FROM decisions d JOIN cases c ON c.id = d.case_id ORDER BY d.id DESC LIMIT ?")
+_RECENT_CURRENT = ("SELECT c.payload, d.action, d.reason, d.by, d.at, d.board, d.ticket_key, d.ticket_url, d.pending "
+                   "FROM decisions d JOIN cases c ON c.id = d.case_id WHERE d.signature = c.signature "
+                   "ORDER BY d.id DESC LIMIT ?")
+
 class Store:
     def __init__(self, path: str | Path):
         p = Path(path)
@@ -299,9 +313,7 @@ class Store:
         made before any board was set up)."""
         with self._lock:
             self.db.execute(
-                "UPDATE decisions SET pending = 0, board = ?, ticket_key = ?, ticket_url = ?, "
-                "linked_existing = ? WHERE case_id = ? AND signature = ? AND action = 'approve' "
-                + ("AND ticket_key IS NULL" if unfiled_too else "AND pending = 1"),
+                _MARK_FILED_UNFILED if unfiled_too else _MARK_FILED_PENDING,
                 (decision.board, decision.ticket_key, decision.ticket_url, int(decision.linked_existing),
                  case.id, case.signature))
             self.db.commit()
@@ -319,10 +331,7 @@ class Store:
         another way shows once, as an open case, not again under an old decision."""
         with self._lock:
             rows = self.db.execute(
-                "SELECT c.payload, d.action, d.reason, d.by, d.at, d.board, d.ticket_key, d.ticket_url, d.pending "
-                "FROM decisions d JOIN cases c ON c.id = d.case_id "
-                + ("WHERE d.signature = c.signature " if current else "")
-                + "ORDER BY d.id DESC LIMIT ?",
+                _RECENT_CURRENT if current else _RECENT_ALL,
                 (limit,),
             ).fetchall()
         out = []

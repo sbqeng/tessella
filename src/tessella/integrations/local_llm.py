@@ -12,12 +12,15 @@ Called only by integrations.llm, after the policy check and the audit record.
 from __future__ import annotations
 
 import json
+import logging
 import os
 from typing import TYPE_CHECKING
 
 from tessella import net
 from tessella.config import ModelSettings
 from tessella.integrations import thinking
+
+log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from tessella.integrations.thinking import Call
@@ -196,4 +199,4 @@ def warm(ms: ModelSettings, allow: list[str]) -> None:
             c.post(f"{_base(ms)}/api/generate",
                    json={"model": ms.name, "keep_alive": ms.keep_alive or "5m"})
     except Exception:  # noqa: BLE001, S110 - warm-up is an optimisation only
-        pass
+        log.debug("model warm-up failed", exc_info=True)

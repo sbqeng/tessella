@@ -17,8 +17,9 @@ import hashlib
 import html
 import json
 import re
-import xml.etree.ElementTree as ET
 from pathlib import Path
+
+import defusedxml.ElementTree as SafeET
 
 from tessella.models import Case, Evidence, EvidenceKind, Origin
 from tessella.redact import MASK, redact_text
@@ -88,7 +89,7 @@ class SchemathesisReader:
 
     def read(self, path: Path, redact_keys: list[str]) -> list[Case]:
         cases: list[Case] = []
-        for tc in ET.parse(path).getroot().iter("testcase"):
+        for tc in SafeET.parse(path).getroot().iter("testcase"):
             failure = tc.find("failure")
             if failure is None:
                 failure = tc.find("error")

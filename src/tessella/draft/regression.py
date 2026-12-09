@@ -21,7 +21,8 @@ def test_{name}():
 
 
 def regression_test(case: Case, base_url: str) -> Draft:
-    assert case.flow is not None
+    if case.flow is None:
+        raise ValueError("a regression test needs the case's recorded flow")
     lines = []
     for s in case.flow.steps:
         body = f", json={json.dumps(s.body)}" if s.body is not None else ""

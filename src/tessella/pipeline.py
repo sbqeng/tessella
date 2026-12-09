@@ -5,6 +5,7 @@ Each stage reads Cases and returns Cases. Evidence first, model last.
 
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -31,6 +32,8 @@ from tessella.models import (
     Verdict,
 )
 from tessella.verdict import agent
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -216,8 +219,8 @@ def _vision_reading(case: Case, settings: Settings) -> None:
             case.evidence.append(ev)
     except PolicyViolation:
         pass  # screenshots may not leave the network; the visual diff still counts
-    except Exception:  # noqa: BLE001
-        pass  # vision server down or timed out: the reader still judges the other evidence
+    except Exception:  # noqa: BLE001 - vision server down or timed out: the reader still judges the other evidence
+        log.debug("screenshot reading failed", exc_info=True)
 
 
 def _visual_evidence(case: Case, settings: Settings, use_model: bool) -> None:
@@ -238,8 +241,8 @@ def _record_run(store: Store, result: RunResult, duration_s: float | None = None
             failures=len(result.cases), clusters=len(result.clusters), recalled=result.recalled,
             drafted=drafted, detail={sig: len(m) for sig, m in result.clusters.items()},
             duration_s=duration_s, model_s=model_s, git_commit=git_commit)
-    except Exception:
-        pass
+    except Exception:  # noqa: BLE001 - run history is a record, never worth a failed run
+        log.debug("recording the run failed", exc_info=True)
 
 
 def _gather(lead: Case, settings: Settings, rerun: bool, green: str | None = None,
@@ -536,8 +539,8 @@ def triage(settings: Settings, rerun: bool = True, use_model: bool = True,
         if memory:
             try:
                 memory.remember(members[0])
-            except Exception:  # noqa: BLE001, S110 - the index is derived data, never worth a failed run
-                pass
+            except Exception:  # noqa: BLE001 - the index is derived data, never worth a failed run
+                log.debug("memory index update failed", exc_info=True)
     from tessella.investigate.git_diff import head
 
     _record_run(store, result, duration_s=time.monotonic() - started,

@@ -34,7 +34,6 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install bandit
-      # Fails on high-severity findings; medium and low ones are listed in the log.
-      - run: bandit -r src -lll
-      - if: always()
-        run: bandit -r src -ll --exit-zero
+      # Fails on any finding, at any severity. The two checks it skips are listed, with the
+      # reason, under [tool.bandit] in pyproject.toml.
+      - run: bandit -c pyproject.toml -r src

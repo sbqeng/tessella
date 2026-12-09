@@ -4,6 +4,7 @@ eval, models, reindex, export-dataset."""
 from __future__ import annotations
 
 import json
+import logging
 import os
 from datetime import datetime
 from pathlib import Path
@@ -14,6 +15,8 @@ from rich.console import Console
 from rich.table import Table
 
 from tessella import __version__, config
+
+log = logging.getLogger(__name__)
 
 app = typer.Typer(help="Tessella: your local quality investigator.", no_args_is_help=True)
 console = Console()
@@ -971,6 +974,7 @@ def fix_apply(which: str = typer.Argument(..., help="Ticket key (KAN-8) or signa
               cfg: Optional[Path] = typer.Option(None, "--config", "-c")):
     """Put a checked fix on a new git branch, as one commit. Never pushes; never touches a
     branch with uncommitted changes."""
+    import shutil
     import subprocess
 
     from tessella.draft.fixer_agent import target_of
@@ -987,8 +991,13 @@ def fix_apply(which: str = typer.Argument(..., help="Ticket key (KAN-8) or signa
     case, key = matches[0]
     repo = Path(s.inputs.repo).resolve()
 
+    git_bin = shutil.which("git")
+    if not git_bin:
+        console.print("[red]git is not installed.[/]")
+        raise typer.Exit(1)
+
     def git(*args: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+        return subprocess.run([git_bin, "-C", str(repo), *args], capture_output=True, text=True)
 
     top = git("rev-parse", "--show-toplevel")
     if top.returncode != 0:
@@ -1044,7 +1053,7 @@ def models_recommend(cfg: Optional[Path] = typer.Option(None, "--config", "-c"))
                 tags = c.get(f"{local_llm._base(ms)}/api/tags").json().get("models") or []
             pulled = [t.get("name", "") for t in tags]
         except Exception:  # noqa: BLE001, S110 - Ollama not running: recommend without it
-            pass
+            log.debug("no local Ollama to list pulled models", exc_info=True)
     gpu = {"nvidia": "NVIDIA", "amd": "AMD", "apple": "Apple silicon"}.get(hw.gpu or "", "none found")
     console.print(f"RAM {hw.ram_gb or 0:.0f} GB, {hw.cpus} CPU cores, GPU: {gpu}"
                   + (f" ({hw.vram_gb:.0f} GB)" if hw.vram_gb else ""))

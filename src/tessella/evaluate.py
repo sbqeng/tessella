@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import time
 from collections import Counter
@@ -33,6 +34,8 @@ import yaml
 
 from tessella.config import Settings
 from tessella.models import Case, Category, Verdict
+
+logger = logging.getLogger(__name__)
 
 TICKET_FIELDS = ("actual_result", "expected_result", "steps_to_reproduce", "suggested_fix")
 HISTORY = ".tessella/eval_history.jsonl"
@@ -198,7 +201,7 @@ def run(settings: Settings, golden: list[Golden], models: list[str] | None = Non
         try:
             pipeline._gather(lead, base, rerun)
         except Exception:  # noqa: BLE001, S110 - judge on whatever evidence the cluster has
-            pass
+            logger.debug("gathering evidence for %s failed", lead.title, exc_info=True)
 
     from tessella.integrations import llm
 
