@@ -17,6 +17,7 @@
 </p>
 
 <p align="center">
+  <a href="#why-tessella">Why Tessella</a> ·
   <a href="#see-it-in-action">See it</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#the-big-picture">How it works</a> ·
@@ -37,6 +38,63 @@ https://github.com/user-attachments/assets/6edfede0-52dc-4771-b125-234acbfa1e24
 <p align="center"><a href="docs/media/tessella-story.mp4">Download the film (MP4, 6.5 MB)</a></p>
 
 A nightly run fails 40 tests, and someone loses a morning working out which are real bugs, which are broken tests and which are the same problem 15 times. AI could help, but in many companies logs and code may not leave the building. Tessella does that investigation **inside your network**, on a small local model, and backs every conclusion with evidence you can check.
+
+<a id="why-tessella"></a>
+## Why teams pick Tessella
+
+<table>
+<tr>
+<td width="33%" align="center" valign="top">
+
+### 🤖 Runs by itself
+Every failed CI run is triaged automatically. The pull request gets a comment, the team gets an email, and nobody has to open a chat or write a prompt.
+
+</td>
+<td width="33%" align="center" valign="top">
+
+### 🔒 Your data stays private
+A local model on your own machine or runner. Logs, screenshots and code never leave your network, and it even works air-gapped.
+
+</td>
+<td width="33%" align="center" valign="top">
+
+### 💸 Zero cost per run
+Absolutely free and open source (Apache-2.0). No tokens, no rate limits, no subscription, so it can run on every pull request of a large suite.
+
+</td>
+</tr>
+</table>
+
+**And everything around it:**
+
+- 🧩 **One cluster, not thirty conversations.** When 30 tests fail for one reason, you get one cluster and one ticket.
+- 🔁 **Flaky or real, settled by evidence.** It re-runs each failure before it says a word, then reads Allure, Playwright and pytest-html reports, screenshots, logs, test source and the git diff by itself.
+- 🧠 **Remembers across runs.** A rejected failure stays rejected, and is checked again only when new evidence shows up. Decisions are committed to the repository, so the whole team shares them.
+- 🎫 **Knows your Jira board.** Before drafting, it says *already on the board as KAN-8*, *probably a duplicate* or *new, drafted*. Nothing is filed until a person approves it.
+- 🎯 **The same answer every time, and measurable.** Prompts are pinned, replies cached, and `tessella eval` scores the model on your own labelled failures.
+- 👥 **Built for the whole team.** Reviewers click a button in an email or the dashboard. No AI tool, no prompting, and a new QA engineer gets the same quality on day one.
+- 📋 **Audit-ready.** A pinned local model, every outbound call allowlisted, every model call logged, and a record of who approved what.
+- 🔌 **Fits your stack.** GitHub, GitLab, Azure DevOps, Jenkins and CircleCI; Jira or GitHub issues; switch to a cloud model only if you choose to.
+- 🛠 **From ticket to fix.** `tessella fix apply KAN-8` puts a fix that already passed your tests on a new branch.
+- 📈 **Quality over time.** Run history shows recurring flakes, what keeps coming back and how accurate the triage is.
+
+<details>
+<summary><b>Why not just ask an AI assistant?</b></summary>
+
+| | **Tessella** | **An AI assistant skill or chat** |
+|---|---|---|
+| When it runs | On every failed CI run, unattended | When someone opens a session and asks |
+| Where your data goes | Nowhere: a local model inside your network | To a cloud model |
+| Cost | Free, no per-run cost | Tokens and rate limits on every run |
+| Memory | History, clustering and committed decisions | Starts every session from zero |
+| Your Jira board | Checks for duplicates before drafting | Only what you paste in |
+| Consistency | Pinned prompts, cached replies, an eval score | Depends on who asks and how |
+| Who can use it | Anyone who can click a button | Someone comfortable prompting an AI |
+
+An assistant still wins for one-off digging into a hard failure. The two work well together:
+Tessella handles the volume, and a deeper look (or `tessella fix`) handles the ticket you approved.
+
+</details>
 
 ## What you get
 
