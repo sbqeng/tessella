@@ -17,6 +17,7 @@
 </p>
 
 <p align="center">
+  <a href="#watch">Watch</a> ·
   <a href="#why-tessella">Why Tessella</a> ·
   <a href="#see-it-in-action">See it</a> ·
   <a href="#quick-start">Quick start</a> ·
@@ -31,12 +32,32 @@
   <img src="docs/media/hero.gif" alt="Nine steps: the email, a failure, its draft, the test in Allure, filing in Jira, marking a flaky test, committing the decision, the dashboard" width="880">
 </p>
 
-<p align="center"><b>▶ Maya's Monday (2.5 minutes)</b>: 357 of 2,354 tests fail overnight, the release slips to Thursday, and one night with Tessella brings it back to Tuesday.</p>
+<a id="watch"></a>
+## 🎬 See it in 2½ minutes: a QA team's Monday
+
+A short animated film about a typical QA team: Maya (Senior SDET), Leo (Senior Full-Stack
+Engineer) and Priya (Project Manager). It shows the problem Tessella solves, and what changes
+after one night with it.
+
+**Before: Monday morning, without Tessella**
+
+- 🔴 The nightly regression run: **357 of 2,354 tests failed**
+- ⏳ Maya faces days of sorting them by hand: real bug, broken test or flaky?
+- 📅 The release slips from Monday to **Thursday**
+
+**After: one night with Tessella**
+
+```text
+357 failed tests  →  20 problems
+   3 real bugs        drafted for Jira, with steps, logs and a suggested fix
+  15 flaky tests      sorted, one click each
+   2 setup issues     waiting for a person's call
+```
+
+- ✅ The release ships on **Tuesday**, two days earlier than the slipped date
+- 🔒 Everything ran **inside the team's network**, on a small local model
 
 https://github.com/user-attachments/assets/6edfede0-52dc-4771-b125-234acbfa1e24
-
-
-A nightly run fails 40 tests, and someone loses a morning working out which are real bugs, which are broken tests and which are the same problem 15 times. AI could help, but in many companies logs and code may not leave the building. Tessella does that investigation **inside your network**, on a small local model, and backs every conclusion with evidence you can check.
 
 <a id="why-tessella"></a>
 ## Why do teams choose Tessella?
