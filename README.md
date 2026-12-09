@@ -30,7 +30,11 @@
   <img src="docs/media/hero.gif" alt="Nine steps: the email, a failure, its draft, the test in Allure, filing in Jira, marking a flaky test, committing the decision, the dashboard" width="880">
 </p>
 
-<p align="center"><a href="docs/media/tessella-story.webm"><b>▶ Watch Maya's Monday (2.5 minutes)</b></a>: 357 of 2,354 tests fail overnight, the release slips to Thursday, and one night with Tessella brings it back to Tuesday.</p>
+<p align="center"><b>▶ Maya's Monday (2.5 minutes)</b>: 357 of 2,354 tests fail overnight, the release slips to Thursday, and one night with Tessella brings it back to Tuesday.</p>
+
+https://github.com/user-attachments/assets/6edfede0-52dc-4771-b125-234acbfa1e24
+
+<p align="center"><a href="docs/media/tessella-story.mp4">Download the film (MP4, 6.5 MB)</a></p>
 
 A nightly run fails 40 tests, and someone loses a morning working out which are real bugs, which are broken tests and which are the same problem 15 times. AI could help, but in many companies logs and code may not leave the building. Tessella does that investigation **inside your network**, on a small local model, and backs every conclusion with evidence you can check.
 
