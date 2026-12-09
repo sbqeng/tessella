@@ -31,7 +31,8 @@ def _environment(case: Case) -> str:
 
 
 def ticket(case: Case, duplicates: list[str] | None = None) -> Draft:
-    assert case.verdict is not None
+    if case.verdict is None:
+        raise ValueError("a ticket needs a verdict")
     v = case.verdict
     cited = [case.evidence[i] for i in v.evidence_used]
 
@@ -104,7 +105,8 @@ def patch_block(draft: Draft, category: Category | str) -> str:
 def render(case: Case, draft: Draft) -> str:
     """The body filed to the board, from the draft's fields as they stand now."""
     v = case.verdict
-    assert v is not None
+    if v is None:
+        raise ValueError("a ticket needs a verdict")
     cited = [case.evidence[i] for i in v.evidence_used]
     evidence = "\n\n".join(f"**{e.kind}** — {e.summary}\n```\n{e.excerpt[:1500]}\n```" for e in cited)
     shots = "\n".join(f"- {p}" for p in draft.images)
@@ -136,7 +138,8 @@ def edit(case: Case, fields: dict[str, str], by: str) -> None:
     """Apply a reviewer's changes to the draft and rebuild the body that approving files.
     Remembers Tessella's text for each changed field; typing it back counts as unchanged."""
     draft = case.draft
-    assert draft is not None
+    if draft is None:
+        raise ValueError("this failure has no draft")
     for name in EDITABLE:
         if name not in fields:
             continue
@@ -155,7 +158,8 @@ def edit(case: Case, fields: dict[str, str], by: str) -> None:
 def undo_edits(case: Case) -> None:
     """Back to the text Tessella wrote."""
     draft = case.draft
-    assert draft is not None
+    if draft is None:
+        raise ValueError("this failure has no draft")
     for name, text in draft.original.items():
         setattr(draft, name, text)
     draft.original, draft.edited_by = {}, ""
@@ -166,7 +170,8 @@ def keep_edits(case: Case, earlier: Draft) -> None:
     """A new triage wrote a fresh draft for a failure a reviewer already edited: their
     changes stay, every field they did not touch takes the fresh text."""
     draft = case.draft
-    assert draft is not None
+    if draft is None:
+        raise ValueError("this failure has no draft")
     for name in earlier.original:
         draft.original[name] = getattr(draft, name)
         setattr(draft, name, getattr(earlier, name))

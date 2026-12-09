@@ -42,7 +42,8 @@ class PlaywrightHtmlReader:
 
     def read(self, path: Path, redact_keys: list[str]) -> list[Case]:
         index = self._index(path)
-        assert index is not None
+        if index is None:
+            raise ValueError(f"{path}: no Playwright report index found")
         m = _B64.search(index.read_text(errors="ignore"))
         if not m:
             return []

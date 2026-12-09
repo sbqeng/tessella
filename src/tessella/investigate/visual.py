@@ -23,7 +23,7 @@ DIFF_DIR = Path(".tessella/diffs")
 
 
 def _key(test_title: str) -> str:
-    return hashlib.sha1(test_title.encode()).hexdigest()[:16]
+    return hashlib.sha1(test_title.encode(), usedforsecurity=False).hexdigest()[:16]
 
 
 def baseline_for(test_title: str, folder: Path = BASELINE_DIR) -> Path | None:

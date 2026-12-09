@@ -58,7 +58,7 @@ def write_embedded(data: str, suffix: str = ".png", out_dir: Path | None = None)
         return None
     folder = out_dir or EXTRACT_DIR
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{hashlib.sha1(blob).hexdigest()[:16]}{suffix}"
+    path = folder / f"{hashlib.sha1(blob, usedforsecurity=False).hexdigest()[:16]}{suffix}"
     if not path.exists():
         path.write_bytes(blob)
     return path

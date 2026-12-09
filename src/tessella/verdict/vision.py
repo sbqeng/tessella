@@ -48,7 +48,7 @@ def prepare(image: str, max_px: int, box: tuple[int, int, int, int] | None = Non
     except ImportError:
         return [image]
     src = Image.open(image).convert("RGB")
-    tag = hashlib.sha1(f"{image}|{max_px}|{box}".encode()).hexdigest()[:12]
+    tag = hashlib.sha1(f"{image}|{max_px}|{box}".encode(), usedforsecurity=False).hexdigest()[:12]
     out_dir.mkdir(parents=True, exist_ok=True)
     scaled = src.copy()
     scaled.thumbnail((max_px, max_px))
@@ -136,7 +136,7 @@ def describe_region(case: Case, settings: Settings, spec: str, approver=None,
     crop = src.crop(box)
     crop.thumbnail((vision.max_image_px, vision.max_image_px))
     out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / f"{hashlib.sha1(f'{image}|{box}'.encode()).hexdigest()[:12]}-region.png"
+    path = out_dir / f"{hashlib.sha1(f'{image}|{box}'.encode(), usedforsecurity=False).hexdigest()[:12]}-region.png"
     crop.save(path)
     text, _ = llm.complete(
         "vision", settings,

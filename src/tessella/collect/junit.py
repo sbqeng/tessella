@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 from pathlib import Path
+
+import defusedxml.ElementTree as SafeET
 
 from tessella.models import Case, Evidence, EvidenceKind, Origin
 from tessella.redact import redact_text
@@ -18,7 +19,7 @@ def _local(stamp: str | None) -> datetime | None:
     return t.astimezone().replace(tzinfo=None) if t and t.tzinfo else t
 
 
-def _times(root: ET.Element) -> dict[int, tuple[datetime, datetime]]:
+def _times(root) -> dict[int, tuple[datetime, datetime]]:
     """Test start and end, from each suite's timestamp plus the time of the tests before
     it (suites run their tests in order). Keyed by id() of the testcase element."""
     out: dict[int, tuple[datetime, datetime]] = {}
@@ -47,7 +48,7 @@ class JUnitReader:
         return "<testsuite" in head or "<testsuites" in head
 
     def read(self, path: Path, redact_keys: list[str]) -> list[Case]:
-        root = ET.parse(path).getroot()
+        root = SafeET.parse(path).getroot()
         times = _times(root)
         cases: list[Case] = []
         for tc in root.iter("testcase"):

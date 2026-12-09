@@ -17,6 +17,8 @@
 </p>
 
 <p align="center">
+  <a href="#watch">Watch</a> ·
+  <a href="#why-tessella">Why Tessella</a> ·
   <a href="#see-it-in-action">See it</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#the-big-picture">How it works</a> ·
@@ -30,9 +32,102 @@
   <img src="docs/media/hero.gif" alt="Nine steps: the email, a failure, its draft, the test in Allure, filing in Jira, marking a flaky test, committing the decision, the dashboard" width="880">
 </p>
 
-<p align="center"><a href="docs/media/tessella-story.webm"><b>▶ Watch Maya's Monday (2.5 minutes)</b></a>: 357 of 2,354 tests fail overnight, the release slips to Thursday, and one night with Tessella brings it back to Tuesday.</p>
+<a id="watch"></a>
+## 🎬 See it in 2½ minutes: a QA team's Monday
 
-A nightly run fails 40 tests, and someone loses a morning working out which are real bugs, which are broken tests and which are the same problem 15 times. AI could help, but in many companies logs and code may not leave the building. Tessella does that investigation **inside your network**, on a small local model, and backs every conclusion with evidence you can check.
+A short animated film about a typical QA team: Maya (Senior SDET), Leo (Senior Full-Stack
+Engineer) and Priya (Project Manager). It shows the problem Tessella solves, and what changes
+after one night with it.
+
+**Before: Monday morning, without Tessella**
+
+- 🔴 The nightly regression run: **357 of 2,354 tests failed**
+- ⏳ Maya faces days of sorting them by hand: real bug, broken test or flaky?
+- 📅 The release slips from Monday to **Thursday**
+
+**After: one night with Tessella**
+
+```text
+357 failed tests  →  20 problems
+   3 real bugs        drafted for Jira, with steps, logs and a suggested fix
+  15 flaky tests      sorted, one click each
+   2 setup issues     waiting for a person's call
+```
+
+- ✅ The release ships on **Tuesday**, two days earlier than the slipped date
+- 🔒 Everything ran **inside the team's network**, on a small local model
+- 📬 It ran **by itself** for **FREE**: the results were in the team's inbox by 8:55 with all the details for Leo
+
+https://github.com/user-attachments/assets/6edfede0-52dc-4771-b125-234acbfa1e24
+
+<a id="why-tessella"></a>
+## Why do teams choose Tessella?
+
+<table>
+<tr>
+<td width="33%" align="center" valign="top">
+
+### 🤖 Runs by itself
+Every failed CI run is triaged automatically. The pull request gets a comment, the team gets an email, and nobody has to open a chat or write a prompt.
+
+</td>
+<td width="33%" align="center" valign="top">
+
+### 🔒 Your data stays private
+A local model on your own machine or runner. Logs, screenshots and code never leave your network, and it even works air-gapped.
+
+</td>
+<td width="33%" align="center" valign="top">
+
+### 💸 Zero cost per run
+Absolutely free and open source (Apache-2.0). No tokens, no rate limits, no subscription, so it can run on every pull request of a large suite.
+
+</td>
+</tr>
+</table>
+
+**And everything around it:**
+
+- 🧩 **One cluster, not thirty conversations.** When 30 tests fail for one reason, you get one cluster and one ticket.
+- 🔁 **Flaky or real, settled by evidence.** It re-runs each failure before it says a word, then reads Allure, Playwright and pytest-html reports, screenshots, logs, test source and the git diff by itself.
+- 🧠 **Remembers across runs.** A rejected failure stays rejected, and is checked again only when new evidence shows up. Decisions are committed to the repository, so the whole team shares them.
+- 🎫 **Knows your Jira board.** Before drafting, it says *already on the board as KAN-8*, *probably a duplicate* or *new, drafted*. Nothing is filed until a person approves it.
+- 🎯 **The same answer every time, and measurable.** Prompts are pinned, replies cached, and `tessella eval` scores the model on your own labelled failures.
+- 👥 **Built for the whole team.** Reviewers click a button in an email or the dashboard. No AI tool, no prompting, and a new QA engineer gets the same quality on day one.
+- 📋 **Audit-ready.** A pinned local model, every outbound call allowlisted, every model call logged, and a record of who approved what.
+- 🔌 **Fits your stack.** GitHub, GitLab, Azure DevOps, Jenkins and CircleCI; Jira or GitHub issues; switch to a cloud model only if you choose to.
+- 🛠 **From ticket to fix.** `tessella fix apply KAN-8` puts a fix that already passed your tests on a new branch.
+- 📈 **Quality over time.** Run history shows recurring flakes, what keeps coming back and how accurate the triage is.
+
+### 🆚 Tessella or an AI assistant: who does what?
+
+An AI assistant (a chat, or a skill in your editor) is a smart helper you call for one failure at a
+time. Tessella is a **triage teammate that works on its own**, on every run, inside your network.
+
+| | 🧩 **Tessella** | 💬 **An AI assistant** |
+|---|---|---|
+| **Starts** | ✅ By itself, on every failed CI run | ❌ Only when someone opens a session and asks |
+| **Evidence** | ✅ Re-runs the test, reads logs, code changes and screenshots | ❌ Sees only what you paste in |
+| **Volume** | ✅ Groups hundreds of red tests into the few real problems behind them | ❌ One failure at a time |
+| **Honesty** | ✅ Must cite evidence, or says "unknown" and drafts nothing | ❌ Answers confidently either way |
+| **Memory** | ✅ Remembers every decision; a rejected failure stays rejected | ❌ Starts every session from zero |
+| **Your board** | ✅ Checks Jira for duplicates before drafting | ❌ Doesn't know what's already filed |
+| **Fixes** | ✅ Tests a fix first, and shows only one that passed | ❌ Suggests a fix you have to try |
+| **Privacy** | ✅ Local model: nothing leaves your network | ❌ Logs and code go to a cloud model |
+| **Cost** | ✅ Free, no cost per run | ❌ Tokens and rate limits on every run |
+| **Consistency** | ✅ Pinned prompts, cached replies, an eval score | ❌ Depends on who asks and how |
+
+**What each person gets:**
+
+| Who | What changes for them |
+|---|---|
+| 🧑‍💻 **QA engineer / SDET** | The morning starts with a short list of real problems and ready drafts, not hundreds of red tests to sort by hand |
+| 🛠 **Developer** | A ticket with steps, logs, the suspected cause and a fix that already passed the tests, instead of "the test is red, please look" |
+| 📈 **QA lead / manager** | Releases stop slipping over triage; the report shows time saved, recurring flakes and triage accuracy |
+| 🏢 **Company and security** | AI help that keeps code and logs inside the network, with an audit trail of every model call and every approval |
+
+The two work well together: Tessella handles the volume every night, and an assistant is still
+great for a one-off deep dive into the ticket you just approved.
 
 ## What you get
 
@@ -146,17 +241,6 @@ tessella triage && tessella queue    # after any test run
 | **CI comments** | GitHub Actions, GitLab CI |
 | **Local models** | Ollama (built in), llama.cpp server, vLLM, LM Studio |
 | **Cloud models** | Optional, through LiteLLM and your data policy |
-
-## Why not just paste the log into ChatGPT?
-
-| Pasting into a chatbot | Tessella |
-| --- | --- |
-| Sees the one log you pasted | Re-runs the test, reads backend logs, code changes and screenshots |
-| Answers confidently either way | Must cite evidence, or says "unknown" and drafts nothing |
-| One failure at a time | Groups 40 red tests into the few real problems |
-| Forgets everything | Remembers your decisions and never asks twice |
-| Suggests a fix you have to try | Tests the fix first, and only shows one that passed |
-| Your logs and code leave the building | Runs on your machine, and can prove it |
 
 ## The big picture
 
@@ -287,7 +371,7 @@ Public list prices checked on 8 November 2026. They change often, and these tool
 
 Early development: expect rough edges. The [full status table](#what-works-today) says exactly how each part was tested.
 
-**Start here if you are:** 🧑‍💻 an SDET → [Getting started](#getting-started) · 📈 a QA lead → [The report](#the-report) and [Time saved](#time-saved) · 🛡 a security reviewer → [Security and privacy](#security-and-privacy) and [Offline mode](#offline-in-containers-and-for-a-team) · 🔧 a contributor → [Development](#development)
+**Start here if you are:** 🧑‍💻 an SDET → [Getting started](#getting-started) · 📈 a QA lead → [The report](#the-report) and [Time saved](#time-saved) · 🛡 a security reviewer → [Security and privacy](#security-and-privacy) and [Offline mode](#offline-in-containers-and-for-a-team) · 🔧 a contributor → [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ---
 
@@ -1568,6 +1652,11 @@ tickets without log lines, stacks or the reproduce request. Example client entry
 - **Storage:** everything stays in `.tessella/` on the machine that runs Tessella. Nothing is sent
   to the Tessella authors: there is no telemetry.
 - **Review:** nothing is filed to Jira or written to your repository without a person's approval.
+- **Checked on every change:** a security workflow scans the pinned dependencies for known
+  vulnerabilities and the code for risky patterns on every push and pull request, and again
+  every week. Cloudflare's security audit skill ships in `.claude/skills/security-audit`, so a
+  coding assistant opened in this repository can run a full audit when asked ("run a security
+  audit of this repo").
 
 Known gap: for cloud roles, LiteLLM's own HTTP traffic does not go through `net.py` (the gateway
 checks the model host against the allowlist before every call). Local roles do go through
@@ -1646,53 +1735,6 @@ evidence, and no ticket is drafted.
 (`vllm`, `hosted_vllm`) and LM Studio (`lm_studio`) are called directly. For another
 self-hosted server that speaks the same `/v1/chat/completions` format, set `location: local`
 so it is treated as inside your network. Cloud providers work through LiteLLM.
-
-</details>
-
-## 🗺 Project
-
-<a id="roadmap"></a>
-<details>
-<summary>🗺 <b>Roadmap</b></summary>
-
-1. **Validate (3–4 weeks):** interviews with SDETs, QA leads and security; a smoke-test page;
-   two concierge pilots on real failures.
-2. **v1 Triage (built; the partner gate is still open):** wire git diff, logs and pre-flight into the pipeline; Jira duplicate search;
-   verified test patches; CI mode with PR comments; triage scored against an earlier version of the demo shop's suite (12 of 12 with qwen3.5:4b,
-   see What works today). Gate: three design
-   partners using it.
-3. **v2 Probe (next):** flows from traces, replay with a second user and parallel sends, confirm and
-   shrink failing flows, regression test export. Gate: probe findings confirmed on a real system.
-4. **v3 Continuous:** triage and probe on every build, a release-readiness summary, a shared team
-   queue, audit-ready reports, a fintech pack of invariants (balances, positions, order states).
-
-</details>
-
-<a id="development"></a>
-<details>
-<summary>🔧 <b>Development</b></summary>
-
-```bash
-pip install -e ".[dev]"
-pytest
-```
-
-Every stage has its own tests in `tests/`. Model calls are never made in tests: replace
-`tessella.integrations.llm._call` with a fake, as `tests/test_model_policy.py` does.
-
-**Add a report reader:** create a module in `src/tessella/collect/` with a class that has
-`name`, `can_read(path) -> bool` and `read(path, redact_keys) -> list[Case]`, expose it as
-`READER`, and add it to `_report_readers()` in `collect/base.py`. Put screenshots on
-`Case.screenshots` with the helpers in `collect/attachments.py`, and redact text with
-`redact_text`.
-
-**Add a probe check:** write a function in `probe/oracles.py` that takes a `Result` and returns a
-`Finding` or `None`, and add it to `ORACLES`.
-
-**Add a model call:** always go through `integrations.llm.complete(role, settings, ...)` and
-declare the data classes the payload contains. Never call a model library directly.
-
-**Add network access:** always use `net.client(allow)`. Never create an HTTP client directly.
 
 </details>
 

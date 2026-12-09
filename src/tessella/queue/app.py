@@ -6,6 +6,7 @@ Every decision is recorded in memory; approve files to Jira (and nothing else do
 from __future__ import annotations
 
 import base64
+import logging
 import secrets
 from datetime import datetime
 from pathlib import Path
@@ -19,6 +20,8 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from tessella.config import Settings
 from tessella.memory.store import Store
 from tessella.models import Action, Decision, RejectReason
+
+log = logging.getLogger(__name__)
 
 # The board could not be reached at all, as opposed to answering with a refusal.
 _UNREACHABLE = (httpx.TransportError, OSError)
@@ -136,6 +139,7 @@ def create_app(settings: Settings):
             except _UNREACHABLE:
                 return
             except Exception:  # noqa: BLE001, S112 - the card keeps saying it is not filed yet
+                log.debug("filing a pending approval failed", exc_info=True)
                 continue
             decision.board, decision.pending = settings.board, False
             store.mark_filed(case, decision)
