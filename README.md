@@ -35,7 +35,6 @@
 
 https://github.com/user-attachments/assets/6edfede0-52dc-4771-b125-234acbfa1e24
 
-<p align="center"><a href="docs/media/tessella-story.mp4">Download the film (MP4, 6.5 MB)</a></p>
 
 A nightly run fails 40 tests, and someone loses a morning working out which are real bugs, which are broken tests and which are the same problem 15 times. AI could help, but in many companies logs and code may not leave the building. Tessella does that investigation **inside your network**, on a small local model, and backs every conclusion with evidence you can check.
 
