@@ -54,7 +54,7 @@ _HEADER = re.compile(r"(-H\s+)(['\"])([^:'\"]+):\s*[^'\"]*\2")
 
 
 def _signature(*parts: str) -> str:
-    return hashlib.sha1("|".join(parts).encode()).hexdigest()[:16]
+    return hashlib.sha1("|".join(parts).encode(), usedforsecurity=False).hexdigest()[:16]
 
 
 def redact_curl(command: str, keys: list[str]) -> str:

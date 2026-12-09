@@ -1,0 +1,40 @@
+name: Security
+
+# Every push, every pull request, and once a week so newly published vulnerabilities in
+# the pinned dependencies show up even when the code did not change.
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependencies:
+    name: Known vulnerabilities in dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pip-audit
+      # requirements.lock pins every dependency of the image by hash.
+      - run: pip-audit --disable-pip --no-deps -r requirements.lock
+
+  code:
+    name: Code scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install bandit
+      # Fails on high-severity findings; medium and low ones are listed in the log.
+      - run: bandit -r src -lll
+      - if: always()
+        run: bandit -r src -ll --exit-zero

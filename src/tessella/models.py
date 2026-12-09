@@ -185,4 +185,4 @@ class Case(BaseModel):
 
     @staticmethod
     def make_id(*parts: str) -> str:
-        return hashlib.sha1("|".join(parts).encode()).hexdigest()[:12]
+        return hashlib.sha1("|".join(parts).encode(), usedforsecurity=False).hexdigest()[:12]

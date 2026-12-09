@@ -51,7 +51,7 @@ def top_project_frame(stack: str) -> str:
 
 def signature(case: Case) -> str:
     base = f"{normalize(case.message or case.stack)}|{top_project_frame(case.stack)}"
-    return hashlib.sha1(base.encode()).hexdigest()[:16]
+    return hashlib.sha1(base.encode(), usedforsecurity=False).hexdigest()[:16]
 
 
 def cluster(cases: list[Case]) -> dict[str, list[Case]]:

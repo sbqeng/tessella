@@ -246,7 +246,7 @@ def _app(settings: Settings, copy: Path):
 
     port = _free_port()
     errors = tempfile.TemporaryFile(mode="w+")  # why it died, if it does
-    proc = subprocess.Popen(f.app_command.format(port=port), shell=True, cwd=copy,
+    proc = subprocess.Popen(f.app_command.format(port=port), shell=True, cwd=copy,  # nosec B602: the user's own fix.app_command
                             stdout=subprocess.DEVNULL, stderr=errors, start_new_session=True)
     url = f"http://127.0.0.1:{port}"
     try:
@@ -281,7 +281,7 @@ def _suite(settings: Settings, cwd: Path, env: dict) -> set[str] | None:
     if not settings.fix.suite_command:
         return None
     try:
-        proc = subprocess.run(settings.fix.suite_command, shell=True, cwd=cwd, env=env,
+        proc = subprocess.run(settings.fix.suite_command, shell=True, cwd=cwd, env=env,  # nosec B602: the user's own fix.suite_command
                               capture_output=True, text=True, timeout=1800, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return None

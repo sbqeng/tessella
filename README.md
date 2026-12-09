@@ -1630,6 +1630,11 @@ tickets without log lines, stacks or the reproduce request. Example client entry
 - **Storage:** everything stays in `.tessella/` on the machine that runs Tessella. Nothing is sent
   to the Tessella authors: there is no telemetry.
 - **Review:** nothing is filed to Jira or written to your repository without a person's approval.
+- **Checked on every change:** a security workflow scans the pinned dependencies for known
+  vulnerabilities and the code for risky patterns on every push and pull request, and again
+  every week. Cloudflare's security audit skill ships in `.claude/skills/security-audit`, so a
+  coding assistant opened in this repository can run a full audit when asked ("run a security
+  audit of this repo").
 
 Known gap: for cloud roles, LiteLLM's own HTTP traffic does not go through `net.py` (the gateway
 checks the model host against the allowlist before every call). Local roles do go through

@@ -76,7 +76,7 @@ def redact_image(path: str, keys: list[str], out_dir: str | Path) -> tuple[str |
         draw.rectangle((x0 - 2, y0 - 2, x1 + 2, y1 + 2), fill="black")
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    target = out / f"{hashlib.sha1(Path(path).read_bytes()).hexdigest()[:16]}.png"
+    target = out / f"{hashlib.sha1(Path(path).read_bytes(), usedforsecurity=False).hexdigest()[:16]}.png"
     img.save(target)
     return str(target), len(boxes)
 
