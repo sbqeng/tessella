@@ -56,8 +56,7 @@ after one night with it.
 
 - ✅ The release ships on **Tuesday**, two days earlier than the slipped date
 - 🔒 Everything ran **inside the team's network**, on a small local model
-- 📬 It ran **by itself** for **FREE**: the results were in the team's inbox by 8:55, Maya
-  reviewed them in minutes and approved each ticket with one click so Leo could focus on root cause
+- 📬 It ran **by itself** for **FREE**: the results were in the team's inbox by 8:55 with all the details for Leo
 
 https://github.com/user-attachments/assets/6edfede0-52dc-4771-b125-234acbfa1e24
 
