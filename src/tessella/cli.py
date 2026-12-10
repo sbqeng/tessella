@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -509,7 +510,6 @@ def merge(
 def snapshot(out: Path = typer.Argument(Path(".tessella/ci-export"), help="Folder to write."),
              cfg: Optional[Path] = typer.Option(None, "--config", "-c")):
     """Copy the database and its screenshots into one folder, for CI to publish as an artifact named tessella-db."""
-    import shutil
 
     from tessella.memory.store import Store
 
@@ -974,7 +974,6 @@ def fix_apply(which: str = typer.Argument(..., help="Ticket key (KAN-8) or signa
               cfg: Optional[Path] = typer.Option(None, "--config", "-c")):
     """Put a checked fix on a new git branch, as one commit. Never pushes; never touches a
     branch with uncommitted changes."""
-    import shutil
     import subprocess
 
     from tessella.draft.fixer_agent import target_of
