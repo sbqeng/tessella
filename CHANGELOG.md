@@ -23,6 +23,7 @@
 - On the drafts page, Approve opens Jira's Create page filled in, and the other decisions commit a small file through GitHub, so neither needs Tessella running. The dashboard marks a ticket created that way as filed.
 
 ### Changed
+- Every run keeps its full log, redacted, as JSON lines in `.tessella/logs` (the newest 20 runs); `--verbose` prints every record on stderr.
 - Opening the dashboard only reads. Checking Jira for deleted or label-found tickets, filing approvals made while the board was unreachable, and drafting older flaky failures now run in the background every two minutes while the dashboard runs.
 - The local database gives each thread its own connection: the dashboard and a running triage read side by side instead of queueing behind one lock; writes still take turns.
 - `tessella.yaml` is checked strictly: an unknown or misspelt setting stops the command with one clear message naming the nearest known key (`jira.tokn_env: unknown setting (did you mean token_env?)`), instead of being silently ignored.

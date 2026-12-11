@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import shutil
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -15,7 +16,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from tessella import __version__, config
+from tessella import __version__, config, runlog
 
 log = logging.getLogger(__name__)
 
@@ -32,7 +33,12 @@ def _main(offline: bool = typer.Option(
         False, "--show-thinking", envvar="TESSELLA_SHOW_THINKING",
         help="Turn thinking on for this run (think: true for every Ollama call, whatever the "
              "config says) and print each local model's thinking live on stderr while it "
-             "answers; keep it in .tessella/thinking.jsonl.")):
+             "answers; keep it in .tessella/thinking.jsonl."),
+        verbose: bool = typer.Option(
+        False, "--verbose", "-v",
+        help="Print every log record of the run on stderr, not only warnings. Every run's "
+             "full log is kept in .tessella/logs either way.")):
+    runlog.console(verbose)
     if offline:
         from tessella import egress
 
@@ -1205,6 +1211,7 @@ def export_dataset(
 
 def main() -> None:
     """The `tessella` command: a config problem is one clear message, not a traceback."""
+    runlog.start(next((a for a in sys.argv[1:] if not a.startswith("-")), ""))
     try:
         app()
     except config.ConfigError as exc:
