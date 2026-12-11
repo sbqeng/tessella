@@ -207,7 +207,7 @@ def test_note_duplicates_adds_keys_and_body_lines():
 @respx.mock
 def test_board_check_reads_only_and_names_the_problem(monkeypatch, tmp_path):
     from tessella.config import Settings
-    from tessella.integrations import board_check
+    from tessella import board_check
 
     settings = Settings(board="jira", jira=CFG, network={"allow": ALLOW},
                         storage={"path": str(tmp_path / "t.sqlite")})
@@ -230,7 +230,7 @@ def test_board_check_verifies_link_back_and_duplicate_search_per_filed_ticket(mo
     from datetime import datetime
 
     from tessella.config import Settings
-    from tessella.integrations import board_check
+    from tessella import board_check
     from tessella.memory.store import Store
     from tessella.models import Action, Decision
 

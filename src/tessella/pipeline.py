@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from tessella.cluster import cluster
-from tessella.cluster.recall import recall
+from tessella.memory.recall import recall
 from tessella.collect import collect_cases, collect_flows
 from tessella.collect.findings import at_least
 from tessella.config import Settings
@@ -211,7 +211,7 @@ def _vision_reading(case: Case, settings: Settings) -> None:
     if not case.screenshots or settings.models.vision is None:
         return
     from tessella.integrations.llm import PolicyViolation
-    from tessella.verdict.vision import describe
+    from tessella.investigate.vision import describe
 
     try:
         ev = describe(case, settings)
@@ -315,7 +315,7 @@ class _Memory:
     def recall(self, lead: Case, settings: Settings, store: Store) -> None:
         """Embed the lead, cite a near-duplicate decision, pick examples. Fails open: memory
         only ever adds evidence, so an embedder that is down changes nothing else."""
-        from tessella.cluster.recall import (
+        from tessella.memory.recall import (
             duplicate_evidence,
             duplicate_keys,
             examples_text,

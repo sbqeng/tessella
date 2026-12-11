@@ -824,7 +824,7 @@ def doctor(egress: bool = typer.Option(False, "--egress"),
         if any(c.ok is False for c in checks):
             raise typer.Exit(1)
     if board:
-        from tessella.integrations import board_check
+        from tessella import board_check
 
         console.print(f"[bold]Board ({s.board or 'not set'})[/]")
         checks = board_check.check(s)

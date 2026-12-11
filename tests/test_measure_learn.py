@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from tessella import dataset, evaluate, pipeline
-from tessella.cluster import recall as recall_mod
+from tessella.memory import recall as recall_mod
 from tessella.config import ModelSettings, Settings
 from tessella.integrations import llm, local_llm
 from tessella.memory import vectors

@@ -7,6 +7,9 @@ from dataclasses import dataclass
 
 from tessella import net
 from tessella.config import Settings
+from tessella.draft.duplicates import jira_duplicates
+from tessella.integrations.jira import auth_header, find_by_signature, search_text
+from tessella.memory.store import Store
 
 
 @dataclass
@@ -22,8 +25,6 @@ def _get(url: str, headers: dict, allow: list[str], **params):
 
 
 def jira(s: Settings) -> list[Check]:
-    from tessella.integrations.jira import _auth_header, search_text
-
     j, out = s.jira, []
     if not (j.url and j.project):
         return [Check("config", False, "set jira.url and jira.project")]
@@ -32,7 +33,7 @@ def jira(s: Settings) -> list[Check]:
     if not net.is_allowed(j.url, s.network.allow):
         return [Check("network", False, f"add {j.url.split('//')[-1].rstrip('/')} to network.allow")]
     base = j.url.rstrip("/")
-    headers = {"Authorization": _auth_header(j), "Accept": "application/json"}
+    headers = {"Authorization": auth_header(j), "Accept": "application/json"}
     try:
         r = _get(f"{base}/rest/api/2/myself", headers, s.network.allow)
         if r.status_code >= 400:
@@ -95,10 +96,6 @@ def github(s: Settings) -> list[Check]:
 def filed(s: Settings) -> list[Check]:
     """For every ticket the store says was filed: would approving that failure again link
     back to it (its signature label), and does duplicate search list it for the failure?"""
-    from tessella.draft.duplicates import jira_duplicates
-    from tessella.integrations.jira import find_by_signature
-    from tessella.memory.store import Store
-
     out = []
     seen: set[str] = set()
     for case, d in Store(s.storage.path).recent_decisions(limit=200):

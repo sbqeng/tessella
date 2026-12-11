@@ -9,11 +9,15 @@ product and test bugs. A verdict near min_confidence is sampled again and the ma
 """
 
 from __future__ import annotations
+
 import json
 from collections import Counter
 from typing import Literal
+
 from pydantic import BaseModel, create_model
+
 from tessella.config import ModelSettings, Settings
+from tessella.investigate import tools
 from tessella.models import Case, Category, EvidenceKind, Verdict
 from tessella.verdict import prompts
 from tessella.verdict.budget import Budget, BudgetExceeded
@@ -55,7 +59,7 @@ def _data_classes(case: Case):
 def _ask(case: Case, settings: Settings, reader: ModelSettings, approver,
          temperature: float = 0, examples: str = "") -> tuple[Verdict | None, int, str]:
     """One verdict from the reader: classification only (two-step) or everything (one-step).
-    `examples` (similar reviewed failures, cluster.recall.examples_text) follow the pack."""
+    `examples` (similar reviewed failures, memory.recall.examples_text) follow the pack."""
     from tessella.integrations import llm
 
     pack = prompts.evidence_pack(case, budget_chars(reader) - len(examples))
@@ -112,7 +116,6 @@ def _investigate(case: Case, settings: Settings, reader: ModelSettings, v: Verdi
     a fixed menu (investigate/tools.py), then read everything again. Each round is two calls
     within the cluster's budget; every tool result is numbered evidence like the rest."""
     from tessella.integrations import llm
-    from tessella.investigate import tools
 
     tried: list[str] = []
     used: set[str] = set()

@@ -389,7 +389,7 @@ def test_reader_declares_the_test_file_when_it_sends_it(tmp_path, monkeypatch):
 
 def test_vision_images_are_scaled_and_the_changed_region_cropped(tmp_path):
     Image = pytest.importorskip("PIL.Image")
-    from tessella.verdict import vision
+    from tessella.investigate import vision
 
     shot = tmp_path / "shot.png"
     Image.new("RGB", (3000, 2000), "white").save(shot)

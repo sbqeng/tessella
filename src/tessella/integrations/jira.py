@@ -41,7 +41,7 @@ def wiki(markdown: str) -> str:
     return "\n".join(out)
 
 
-def _auth_header(cfg: Jira) -> str:
+def auth_header(cfg: Jira) -> str:
     """Atlassian Cloud: Basic auth with the account email + API token.
     Self-hosted Server/Data Center (no email set): a Bearer personal access token."""
     if cfg.email:
@@ -88,7 +88,7 @@ def create_or_link(cfg: Jira, draft: Draft, allow: list[str]) -> tuple[str, str,
                           "description": wiki(draft.body), "issuetype": {"name": cfg.issue_type},
                           "labels": labels}}
     base = cfg.url.rstrip("/")
-    headers = {"Authorization": _auth_header(cfg), "Content-Type": "application/json",
+    headers = {"Authorization": auth_header(cfg), "Content-Type": "application/json",
                "Accept": "application/json"}
     with net.client(allow, timeout=20, headers=headers, follow_redirects=True) as c:
         r = c.post(f"{base}/rest/api/2/issue", json=payload)
@@ -122,7 +122,7 @@ def _attach(cfg: Jira, base: str, key: str, images: list[str], allow: list[str])
         return
     # Multipart upload needs its own client: no application/json Content-Type, and Jira
     # requires the X-Atlassian-Token: no-check header for attachment endpoints.
-    headers = {"Authorization": _auth_header(cfg), "X-Atlassian-Token": "no-check"}
+    headers = {"Authorization": auth_header(cfg), "X-Atlassian-Token": "no-check"}
     with net.client(allow, timeout=30, headers=headers) as c:
         for p in files:
             ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
@@ -146,7 +146,7 @@ def issue_exists(cfg: Jira, key: str, allow: list[str]) -> bool:
     """Does this issue still exist in Jira? False only on a hard 404 (deleted). Any other
     outcome — 2xx, auth error, 5xx, network — returns True so we never re-file on doubt."""
     base = cfg.url.rstrip("/")
-    headers = {"Authorization": _auth_header(cfg), "Accept": "application/json"}
+    headers = {"Authorization": auth_header(cfg), "Accept": "application/json"}
     with net.client(allow, timeout=15, headers=headers, follow_redirects=True) as c:
         r = c.get(f"{base}/rest/api/2/issue/{key}", params={"fields": "key"})
         return r.status_code != 404
@@ -158,7 +158,7 @@ def find_by_signature(cfg: Jira, signature: str, allow: list[str]) -> tuple[str,
     if not signature:
         return None
     base = cfg.url.rstrip("/")
-    headers = {"Authorization": _auth_header(cfg), "Accept": "application/json"}
+    headers = {"Authorization": auth_header(cfg), "Accept": "application/json"}
     jql = f'project = "{cfg.project}" AND labels = "{_label(signature)}"'
     try:
         with net.client(allow, timeout=15, headers=headers, follow_redirects=True) as c:
@@ -184,7 +184,7 @@ def ticket_status(cfg: Jira, key: str, allow: list[str]) -> dict | None:
     if not (cfg.url and cfg.token):
         return None
     base = cfg.url.rstrip("/")
-    headers = {"Authorization": _auth_header(cfg), "Accept": "application/json"}
+    headers = {"Authorization": auth_header(cfg), "Accept": "application/json"}
     try:
         with net.client(allow, timeout=15, headers=headers, follow_redirects=True) as c:
             r = c.get(f"{base}/rest/api/2/issue/{key}",
@@ -224,7 +224,7 @@ def search(cfg: Jira, clause: str, allow: list[str], limit: int = 20) -> list[di
     if not (cfg.url and cfg.project and cfg.token):
         return []
     base = cfg.url.rstrip("/")
-    headers = {"Authorization": _auth_header(cfg), "Accept": "application/json"}
+    headers = {"Authorization": auth_header(cfg), "Accept": "application/json"}
     jql = f'project = "{cfg.project}" AND {clause} ORDER BY updated DESC'
     try:
         with net.client(allow, timeout=15, headers=headers, follow_redirects=True) as c:

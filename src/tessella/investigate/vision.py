@@ -13,6 +13,8 @@ import re
 from pathlib import Path
 
 from tessella.config import Settings
+from tessella.integrations import llm
+from tessella.integrations.llm import DataClass
 from tessella.models import Case, Evidence, EvidenceKind
 
 PROMPT = """You see the screenshot taken when an automated UI test failed.
@@ -70,9 +72,6 @@ def describe(case: Case, settings: Settings, approver=None) -> Evidence | None:
     vision = settings.models.vision
     if not case.screenshots or vision is None:
         return None
-    from tessella.integrations import llm
-    from tessella.integrations.llm import DataClass
-
     image = case.screenshots[-1]
     images = prepare(image, vision.max_image_px, _changed_box(case))
     prompt = PROMPT.format(title=case.title, message=case.message[:300])
@@ -125,8 +124,6 @@ def describe_region(case: Case, settings: Settings, spec: str, approver=None,
         from PIL import Image
     except ImportError:
         return None
-    from tessella.integrations import llm
-    from tessella.integrations.llm import DataClass
 
     image = case.screenshots[-1]
     src = Image.open(image).convert("RGB")
