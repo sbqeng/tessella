@@ -2,15 +2,27 @@
 
 from __future__ import annotations
 
+import difflib
 import os
 from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 
-class Inputs(BaseModel):
+
+class ConfigError(ValueError):
+    """tessella.yaml has a setting Tessella does not know, or a value of the wrong kind."""
+
+
+class _Section(BaseModel):
+    """A block of tessella.yaml. An unknown key is an error: a typo must never be ignored."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class Inputs(_Section):
     reports: list[str] = Field(default_factory=lambda: ["playwright-report/", "test-results/*.xml"])
     traces: list[str] = Field(default_factory=lambda: ["test-results/**/trace.zip"])
     repo: str = "."
@@ -22,7 +34,7 @@ class Inputs(BaseModel):
 LOCAL_PROVIDERS = {"ollama", "ollama_chat", "vllm", "hosted_vllm", "lm_studio"}
 
 
-class ModelSettings(BaseModel):
+class ModelSettings(_Section):
     provider: str = "ollama_chat"
     # Small enough for a CPU-only laptop with 16 GB RAM, reads images too (reader + vision).
     name: str = "qwen3.5:4b"
@@ -79,7 +91,7 @@ class ModelSettings(BaseModel):
         return self.provider not in LOCAL_PROVIDERS
 
 
-class Models(BaseModel):
+class Models(_Section):
     """Model roles. 'Local reads, cloud writes' is one sensible split:
     reader (sees logs and evidence) and vision (sees screenshots) local,
     fixer (writes patches from a redacted summary) cloud."""
@@ -95,7 +107,7 @@ class Models(BaseModel):
         return getattr(self, role, None)
 
 
-class DataPolicy(BaseModel):
+class DataPolicy(_Section):
     """What may be sent to a cloud model. Local models see everything.
 
     A data class goes to the cloud only if it is in may_leave AND not in never_leaves."""
@@ -113,7 +125,7 @@ class DataPolicy(BaseModel):
         return data_class in self.may_leave and data_class not in self.never_leaves
 
 
-class Rerun(BaseModel):
+class Rerun(_Section):
     command: str = "pytest {test_id} -q"
     attempts: int = 2
     # Appended for the investigator's "re-run with more detail" tool and for checking a
@@ -121,7 +133,7 @@ class Rerun(BaseModel):
     detail_args: str = "-vv --tb=long"
 
 
-class Logs(BaseModel):
+class Logs(_Section):
     """Backend logs read around the time a test failed. file: a local log file. loki and
     elasticsearch: queried through the network allowlist (add their host to network.allow)."""
 
@@ -139,7 +151,7 @@ class Logs(BaseModel):
     max_lines: int = 60
 
 
-class Identity(BaseModel):
+class Identity(_Section):
     login_url: str | None = None
     username: str | None = None
     password_env: str | None = None
@@ -149,12 +161,12 @@ class Identity(BaseModel):
         return os.environ.get(self.password_env) if self.password_env else None
 
 
-class Scope(BaseModel):
+class Scope(_Section):
     include: list[str] = Field(default_factory=lambda: ["/*"])
     exclude: list[str] = Field(default_factory=list)
 
 
-class Probe(BaseModel):
+class Probe(_Section):
     base_url: str | None = None
     scope: Scope = Field(default_factory=Scope)
     identities: dict[str, Identity] = Field(default_factory=dict)
@@ -165,7 +177,7 @@ class Probe(BaseModel):
     min_severity: Literal["info", "low", "medium", "high", "critical"] = "low"
 
 
-class Jira(BaseModel):
+class Jira(_Section):
     url: str | None = None  # site base, e.g. https://acme.atlassian.net (not a board URL)
     project: str | None = None  # project key, e.g. KAN
     # Atlassian Cloud authenticates with the account email + an API token (Basic auth).
@@ -191,7 +203,7 @@ class Jira(BaseModel):
         return os.environ.get(self.token_env)
 
 
-class GitHub(BaseModel):
+class GitHub(_Section):
     repo: str | None = None  # "owner/repo"
     token_env: str = "GITHUB_TOKEN"
     labels: list[str] = Field(default_factory=list)
@@ -201,7 +213,7 @@ class GitHub(BaseModel):
         return os.environ.get(self.token_env)
 
 
-class Fix(BaseModel):
+class Fix(_Section):
     """The fixer agent for product bugs (needs `models.fixer`). It reads the code a failure
     points to, proposes a patch, and checks it in a temporary copy of the repository: the
     failing test must pass on every re-run, and `suite_command` must fail no test that did
@@ -221,7 +233,7 @@ class Fix(BaseModel):
     suite_command: str | None = None
 
 
-class Email(BaseModel):
+class Email(_Section):
     """Where `tessella notify --email` sends a CI run's summary. The SMTP host must be in
     network.allow. The login comes from the env vars named here, never from this file."""
 
@@ -242,7 +254,7 @@ class Email(BaseModel):
         return os.environ.get(self.password_env)
 
 
-class Ci(BaseModel):
+class Ci(_Section):
     """`tessella ci`: a summary comment on the pull request (GitHub Actions) or merge request
     (GitLab CI) the job runs for, edited in place on each run. Off unless turned on here or
     with `tessella ci --comment`. The API host (api.github.com, or your GitLab host) must be
@@ -259,7 +271,7 @@ class Ci(BaseModel):
     email: Email = Field(default_factory=Email)
 
 
-class OllamaLocal(BaseModel):
+class OllamaLocal(_Section):
     """A project-scoped `ollama serve`, so a project's models live under its own
     .tessella/ instead of the user's shared ~/.ollama. On by default: Tessella starts it
     when a role points at its port. models_dir is found from the nearest folder upward
@@ -270,7 +282,7 @@ class OllamaLocal(BaseModel):
     models_dir: str = ".tessella/models"
 
 
-class Memory(BaseModel):
+class Memory(_Section):
     """What Tessella learns from past reviews. Needs `models.embedder`; without one, recall
     is exact-signature only and no examples are shown."""
 
@@ -286,7 +298,7 @@ class Memory(BaseModel):
     recheck_rejected: bool = True
 
 
-class Cache(BaseModel):
+class Cache(_Section):
     """Replies to deterministic (temperature 0) model calls, keyed by model and exact
     prompt, so re-triaging unchanged evidence costs no model time. Stays on this machine."""
 
@@ -294,14 +306,14 @@ class Cache(BaseModel):
     path: str = ".tessella/model_cache.sqlite"
 
 
-class Preflight(BaseModel):
+class Preflight(_Section):
     """URLs checked once before any model call. If one is down, every failure in the run
     is labelled environment with that evidence, instead of a pile of bug drafts."""
 
     urls: list[str] = Field(default_factory=list)
 
 
-class Screenshots(BaseModel):
+class Screenshots(_Section):
     """Screenshots attached to a filed ticket leave this machine, so text in them that
     matches the redaction rules is blacked out first (OCR, `pip install tessella[ocr]` and
     the tesseract program). auto: redact when OCR is available, else attach as they are.
@@ -311,7 +323,7 @@ class Screenshots(BaseModel):
     path: str = ".tessella/redacted"
 
 
-class Network(BaseModel):
+class Network(_Section):
     allow: list[str] = Field(default_factory=lambda: ["localhost:11435"])
     # Offline mode (`tessella --offline`) refuses every connection that is not loopback,
     # whatever `allow` says. Hosts inside your own network that it may still reach, such as
@@ -319,7 +331,7 @@ class Network(BaseModel):
     offline_allow: list[str] = Field(default_factory=list)
 
 
-class Team(BaseModel):
+class Team(_Section):
     """A review queue several people use over your network (`tessella queue --host`).
     Each reviewer signs in with their name and a password kept in an environment variable
     on the queue server; the decision records who made it."""
@@ -332,21 +344,21 @@ class Team(BaseModel):
         return os.environ.get(env) if env else None
 
 
-class Mcp(BaseModel):
+class Mcp(_Section):
     """`tessella mcp`: what a coding assistant may read. Turn excerpts off (summaries,
     verdicts and tickets only) when the assistant sends what it reads to a cloud model."""
 
     excerpts: bool = True
 
 
-class Storage(BaseModel):
+class Storage(_Section):
     path: str = ".tessella/tessella.sqlite"
     # Decisions as a small file you commit, so CI and teammates know them. Failure ids,
     # decisions and ticket keys only, never logs. Relative to inputs.repo; empty turns it off.
     decisions_file: str = "tessella-decisions.jsonl"
 
 
-class Settings(BaseModel):
+class Settings(_Section):
     inputs: Inputs = Field(default_factory=Inputs)
     models: Models = Field(default_factory=Models)
     data_policy: DataPolicy = Field(default_factory=DataPolicy)
@@ -399,4 +411,30 @@ def load(path: str | Path | None = None) -> Settings:
     if not p.exists():
         return Settings()
     data = yaml.safe_load(p.read_text()) or {}
-    return Settings.model_validate(data)
+    try:
+        return Settings.model_validate(data)
+    except ValidationError as exc:
+        problems = "\n".join(f"  - {_explain(e)}" for e in exc.errors())
+        raise ConfigError(f"{p} has settings Tessella cannot use:\n{problems}") from None
+
+
+def _explain(error: dict) -> str:
+    """One problem in plain words, with the nearest known key when a name is misspelt."""
+    where = ".".join(str(part) for part in error["loc"])
+    if error["type"] != "extra_forbidden":
+        return f"{where}: {error['msg']}"
+    known = _known_keys(error["loc"][:-1])
+    near = difflib.get_close_matches(str(error["loc"][-1]), known, n=1)
+    return f"{where}: unknown setting" + (f" (did you mean {near[0]}?)" if near else "")
+
+
+def _known_keys(loc: tuple) -> list[str]:
+    """The keys allowed at a place in the file, found by walking the settings classes."""
+    model: type[BaseModel] = Settings
+    for part in loc:
+        field = model.model_fields.get(str(part))
+        section = field.annotation if field else None
+        if not (isinstance(section, type) and issubclass(section, BaseModel)):
+            return []
+        model = section
+    return list(model.model_fields)

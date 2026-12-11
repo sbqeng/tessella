@@ -30,7 +30,7 @@ all = ["tessella[llm,queue,html,vectors,vision,mcp]"]
 dev = ["pytest>=8.2", "respx>=0.21", "ruff>=0.5", "pillow>=10.0"]
 
 [project.scripts]
-tessella = "tessella.cli:app"
+tessella = "tessella.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/tessella"]

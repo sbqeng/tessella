@@ -1203,5 +1203,14 @@ def export_dataset(
     console.print("[yellow]It holds redacted log lines and test source: keep it on your machine.[/]")
 
 
+def main() -> None:
+    """The `tessella` command: a config problem is one clear message, not a traceback."""
+    try:
+        app()
+    except config.ConfigError as exc:
+        console.print(f"[red]{exc}[/]")
+        raise SystemExit(2) from None
+
+
 if __name__ == "__main__":
-    app()
+    main()

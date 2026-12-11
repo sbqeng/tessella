@@ -23,6 +23,7 @@
 - On the drafts page, Approve opens Jira's Create page filled in, and the other decisions commit a small file through GitHub, so neither needs Tessella running. The dashboard marks a ticket created that way as filed.
 
 ### Changed
+- `tessella.yaml` is checked strictly: an unknown or misspelt setting stops the command with one clear message naming the nearest known key (`jira.tokn_env: unknown setting (did you mean token_env?)`), instead of being silently ignored.
 - The CI triage has no time limit by default; it runs to the end.
 - One screen: the dashboard replaces the review queue. Each failure's panel has the full ticket, screenshots, Edit, an Allure link and one decision control. After a decision the next failure opens.
 - A failure with no draft can become a ticket: choose "It is a bug" and fill it in.
