@@ -55,7 +55,7 @@ class RunResult:
     out_of_time: int = 0  # clusters the model did not reach within the time limit
 
 
-def _ticket_gone(settings: Settings, past) -> bool:
+def ticket_gone(settings: Settings, past) -> bool:
     """True only when a previously filed Jira ticket is confirmed deleted (404). Fails open:
     if Jira isn't the board, isn't configured, or can't be reached, returns False so triage
     keeps the existing recall and never re-files on doubt (offline/CI stay unaffected)."""
@@ -72,7 +72,7 @@ def _ticket_gone(settings: Settings, past) -> bool:
         return False
 
 
-def _filed_on_board(settings: Settings, signature: str) -> Decision | None:
+def filed_on_board(settings: Settings, signature: str) -> Decision | None:
     """The Jira ticket already labelled with this failure, for a machine with no memory of
     filing it (a CI runner). Only `tessella ci` asks: on a laptop the store knows, and
     `tessella forget` must be able to bring a failure back. Fails open."""
@@ -392,7 +392,7 @@ def _warm_models(settings: Settings) -> None:
 
 def triage(settings: Settings, rerun: bool = True, use_model: bool = True,
            ask_board: bool = False, minutes: float | None = None) -> RunResult:
-    """`ask_board` also checks the board for each failure (see _filed_on_board); `minutes`
+    """`ask_board` also checks the board for each failure (see filed_on_board); `minutes`
     stops asking the model after that long, leaving the remaining failures not judged."""
     started, model_before = time.monotonic(), llm.model_seconds()
     store = Store(settings.storage.path)
@@ -412,7 +412,7 @@ def triage(settings: Settings, rerun: bool = True, use_model: bool = True,
     for signature, members in clusters.items():
         lead = members[0]
         past = recall(lead, store)
-        if past is not None and _ticket_gone(settings, past):
+        if past is not None and ticket_gone(settings, past):
             store.forget(lead.signature)  # the filed ticket was deleted; re-surface for re-approval
             decisions_file.remove(settings, lead.signature)
             past = None
@@ -422,7 +422,7 @@ def triage(settings: Settings, rerun: bool = True, use_model: bool = True,
             result.reopened[signature] = past
             past = None
         if past is None and ask_board:
-            past = _filed_on_board(settings, lead.signature)
+            past = filed_on_board(settings, lead.signature)
         if past is not None and _worth_rechecking(settings, past, use_model):
             rechecks[signature] = past  # judged again below if there is anything new
         elif past is not None:

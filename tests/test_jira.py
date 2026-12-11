@@ -51,7 +51,7 @@ def test_create_issue_links_to_existing_duplicate_instead_of_creating(monkeypatc
 def test_queue_reconciles_deleted_ticket(tmp_path, monkeypatch):
     monkeypatch.setenv("JIRA_TOKEN", "faketoken")
     from datetime import datetime
-    from starlette.testclient import TestClient
+
     from tessella.config import Settings, Storage
     from tessella.memory.store import Store
     from tessella.models import Action, Case, Decision, Origin
@@ -68,7 +68,7 @@ def test_queue_reconciles_deleted_ticket(tmp_path, monkeypatch):
     assert seed.open_cases() == []  # filed -> hidden
 
     respx.get("https://x.atlassian.net/rest/api/2/issue/KAN-6").mock(return_value=httpx.Response(404))
-    TestClient(create_app(settings)).get("/")
+    create_app(settings).state.housekeeping.run_once()
 
     reloaded = Store(db)
     assert reloaded.recent_decisions() == []          # dropped from "Recently decided"
@@ -126,8 +126,8 @@ def test_ticket_status_reads_status_and_resolution_and_fails_open(monkeypatch):
 
 def _case_with_draft(title="test_checkout_total[chromium]",
                      message="AssertionError: checkout total ignores discount code"):
-    from tessella.models import Case, Category, Origin, Verdict
     from tessella.draft.ticket import ticket
+    from tessella.models import Case, Category, Origin, Verdict
 
     case = Case(id="c9", origin=Origin.test_failure, title=title, message=message, signature="s9")
     case.verdict = Verdict(category=Category.product_bug, confidence=0.9,

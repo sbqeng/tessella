@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import logging
 import secrets
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -20,11 +21,11 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from tessella.config import Settings
 from tessella.memory.store import Store
 from tessella.models import Action, Decision, RejectReason
+from tessella.queue.housekeeping import UNREACHABLE, Housekeeping
 
 log = logging.getLogger(__name__)
 
 # The board could not be reached at all, as opposed to answering with a refusal.
-_UNREACHABLE = (httpx.TransportError, OSError)
 # What a link from the email or the drafts page may ask, and how the confirmation reads.
 _DECISIONS = {"approve": "File this ticket", "reject:flaky": "Mark as flaky",
               "reject:already_fixed": "Mark as already fixed", "reject:wont_fix": "Mark as won't fix",
@@ -55,8 +56,16 @@ def reviewer(settings: Settings, authorization: str | None) -> str | None:
     return name
 
 
+@asynccontextmanager
+async def _housekeeping_while_serving(app):
+    """Keep the store in step with the board while the dashboard runs (see housekeeping)."""
+    stop = app.state.housekeeping.start()
+    yield
+    stop.set()
+
+
 def create_app(settings: Settings):
-    app = FastAPI(title="Tessella review queue")
+    app = FastAPI(title="Tessella review queue", lifespan=_housekeeping_while_serving)
     store = Store(settings.storage.path)
 
     if settings.team.reviewers:
@@ -85,27 +94,6 @@ def create_app(settings: Settings):
     # queue page, so it cannot know the token, and so it cannot approve and file a ticket.
     app.state.csrf = secrets.token_urlsafe(32)
 
-    def _reconcile_tickets():
-        """Drop decisions whose Jira ticket was deleted, so the queue reflects reality:
-        they leave 'Recently decided' and their cases reappear as open to re-file. Reuses
-        pipeline._ticket_gone, which fails open (no-op when Jira is unconfigured/offline)."""
-        from tessella.memory import decisions_file
-        from tessella.pipeline import _ticket_gone
-
-        for case, decision in store.recent_decisions():
-            if _ticket_gone(settings, decision):
-                store.forget(case.signature)
-                decisions_file.remove(settings, case.signature)
-        # A ticket someone created in Jira from the drafts page carries the failure's label.
-        from tessella.pipeline import _filed_on_board
-
-        for case in [c for c in store.open_cases() if c.draft][:25]:
-            filed = _filed_on_board(settings, case.signature)
-            if filed is not None:
-                filed.by = "Jira"
-                store.record(case, filed)
-                decisions_file.save(settings, case, filed)
-
     def _file(case):
         """File a case's draft on the board. Screenshots leave the machine here."""
         from tessella.integrations import github, jira
@@ -116,36 +104,7 @@ def create_app(settings: Settings):
             return jira.create_or_link(settings.jira, draft, settings.network.allow)
         return (*github.create_issue(settings.github, draft, settings.network.allow), False)
 
-    def _draft_flaky():
-        """Flaky failures stored before they got drafts, or merged from such a store."""
-        from tessella.draft.ticket import ticket
-        from tessella.models import Category
-
-        for case in store.open_cases():
-            if case.verdict and case.verdict.category == Category.flaky and not case.draft:
-                case.draft = ticket(case)
-                store.save_case(case)
-
-    def _file_pending():
-        """File what was approved while the board could not be reached. Stops at the first
-        sign that it still cannot be; anything else stays pending and is tried on the next load."""
-        from tessella import egress
-
-        if not settings.board or egress.active():
-            return
-        for case, decision in store.pending_filings():
-            try:
-                decision.ticket_key, decision.ticket_url, decision.linked_existing = _file(case)
-            except _UNREACHABLE:
-                return
-            except Exception:  # noqa: BLE001, S112 - the card keeps saying it is not filed yet
-                log.debug("filing a pending approval failed", exc_info=True)
-                continue
-            decision.board, decision.pending = settings.board, False
-            store.mark_filed(case, decision)
-            from tessella.memory import decisions_file
-
-            decisions_file.save(settings, case, decision)
+    app.state.housekeeping = Housekeeping(settings, store, _file)
 
     @app.get("/", response_class=HTMLResponse)
     @app.get("/report", response_class=HTMLResponse)
@@ -155,9 +114,6 @@ def create_app(settings: Settings):
         from tessella import report
 
         if view == "full":
-            _reconcile_tickets()
-            _file_pending()
-            _draft_flaky()
             store.mark_shown([c.id for c in store.open_cases()])  # starts the review clock for "time saved"
         data = report.build(settings, store)
         for cluster in data["clusters"]:
@@ -197,7 +153,7 @@ def create_app(settings: Settings):
                 if egress.active():
                     raise httpx.ConnectError("offline mode")
                 decision.ticket_key, decision.ticket_url, decision.linked_existing = _file(case)
-            except _UNREACHABLE:  # no internet: the decision stands and is filed later
+            except UNREACHABLE:  # no internet: the decision stands and is filed later
                 decision.pending = True
             except Exception as exc:  # noqa: BLE001 - say why, and record nothing
                 return PlainTextResponse(f"Not filed: {exc}", status_code=502)

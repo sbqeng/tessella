@@ -301,11 +301,11 @@ def test_flaky_tests_always_get_a_draft_to_review(tmp_path, report, monkeypatch)
     assert "1 flaky, drafted for review" in board.headline(result)
 
 
-def test_the_dashboard_drafts_flaky_failures_stored_before(queue):
-    client, _app, store = queue
+def test_housekeeping_drafts_flaky_failures_stored_before(queue):
+    _client, app, store = queue
     store.save_case(Case(id="old", origin=Origin.test_failure, title="t", signature="f",
                          verdict=Verdict(category=Category.flaky, confidence=0.9, root_cause="timing")))
-    client.get("/")
+    app.state.housekeeping.run_once()
     assert store.get_case("old").draft is not None
 
 
