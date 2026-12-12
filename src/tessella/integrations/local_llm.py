@@ -32,7 +32,7 @@ OLLAMA_PROVIDERS = {"ollama", "ollama_chat"}
 def _ok(r, ms: ModelSettings) -> None:
     """raise_for_status, except that a model the server does not have says so in plain words."""
     if r.status_code == 404:
-        raise RuntimeError(f"the model {ms.name} is not on the model server at {_base(ms)}: "
+        raise RuntimeError(f"the model {ms.name} is not on the model server at {base_url(ms)}: "
                            "run tessella models pull")
     r.raise_for_status()
 
@@ -48,8 +48,11 @@ def headers(ms: ModelSettings) -> dict[str, str]:
     return {"Authorization": f"Bearer {key}"}
 
 
-def _base(ms: ModelSettings) -> str:
-    return (ms.base_url or "http://127.0.0.1:11435").rstrip("/")
+DEFAULT_URL = "http://127.0.0.1:11435"  # the project's own Ollama (ollama.port)
+
+
+def base_url(ms: ModelSettings) -> str:
+    return (ms.base_url or DEFAULT_URL).rstrip("/")
 
 
 def _ollama_messages(messages: list[dict]) -> list[dict]:
@@ -87,7 +90,7 @@ def ollama_chat(ms: ModelSettings, messages: list[dict], allow: list[str],
     if watch is not None and watch.live:
         return _ollama_stream(ms, body, allow, watch)
     with net.client(allow, timeout=ms.timeout_s, headers=headers(ms)) as c:
-        r = c.post(f"{_base(ms)}/api/chat", json=body)
+        r = c.post(f"{base_url(ms)}/api/chat", json=body)
         _ok(r, ms)
         data = r.json()
     tokens = (data.get("prompt_eval_count") or 0) + (data.get("eval_count") or 0)
@@ -104,7 +107,7 @@ def _ollama_stream(ms: ModelSettings, body: dict, allow: list[str],
     content: list[str] = []
     last: dict = {}
     with (net.client(allow, timeout=ms.timeout_s, headers=headers(ms)) as c,
-          c.stream("POST", f"{_base(ms)}/api/chat", json=body) as r):
+          c.stream("POST", f"{base_url(ms)}/api/chat", json=body) as r):
         _ok(r, ms)
         for line in r.iter_lines():
             if not line.strip():
@@ -127,7 +130,7 @@ def _ollama_stream(ms: ModelSettings, body: dict, allow: list[str],
 def openai_chat(ms: ModelSettings, messages: list[dict], allow: list[str],
                 schema: dict | None = None, temperature: float = 0,
                 watch: Call | None = None) -> tuple[str, int]:
-    base = _base(ms)
+    base = base_url(ms)
     url = f"{base}/chat/completions" if base.endswith("/v1") else f"{base}/v1/chat/completions"
     body: dict = {"model": ms.name, "messages": messages, "temperature": temperature}
     if schema:
@@ -150,7 +153,7 @@ def chat(ms: ModelSettings, messages: list[dict], allow: list[str],
 
 def embed(ms: ModelSettings, texts: list[str], allow: list[str]) -> list[list[float]]:
     """One vector per text: Ollama /api/embed, or /v1/embeddings on other local servers."""
-    base = _base(ms)
+    base = base_url(ms)
     with net.client(allow, timeout=ms.timeout_s, headers=headers(ms)) as c:
         if ms.provider in OLLAMA_PROVIDERS:
             r = c.post(f"{base}/api/embed", json={"model": ms.name, "input": texts,
@@ -174,7 +177,7 @@ def generate_stats(ms: ModelSettings, prompt: str, allow: list[str],
     if ms.think is not None:
         body["think"] = ms.think
     with net.client(allow, timeout=ms.timeout_s, headers=headers(ms)) as c:
-        r = c.post(f"{_base(ms)}/api/generate", json=body)
+        r = c.post(f"{base_url(ms)}/api/generate", json=body)
         _ok(r, ms)
         d = r.json()
     return {"load_s": (d.get("load_duration") or 0) / 1e9,
@@ -196,7 +199,7 @@ def warm(ms: ModelSettings, allow: list[str]) -> None:
         return
     try:
         with net.client(allow, timeout=ms.timeout_s, headers=headers(ms)) as c:
-            c.post(f"{_base(ms)}/api/generate",
+            c.post(f"{base_url(ms)}/api/generate",
                    json={"model": ms.name, "keep_alive": ms.keep_alive or "5m"})
     except Exception:  # noqa: BLE001, S110 - warm-up is an optimisation only
         log.debug("model warm-up failed", exc_info=True)

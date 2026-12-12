@@ -1,0 +1,147 @@
+"""`tessella models`: choose, fetch and measure local models for this machine."""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+import typer
+from rich.table import Table
+
+from tessella import config, net
+from tessella.bundle import BundleError
+from tessella.cli.common import CONFIG, app, console, local_models, settings
+from tessella.cli.evaluation import eval_
+from tessella.integrations import local_llm, ollama_runtime
+from tessella.setup import recommend as rec
+
+log = logging.getLogger(__name__)
+
+models_app = typer.Typer(help="Choose and measure local models for this machine.", no_args_is_help=True)
+app.add_typer(models_app, name="models")
+
+_GPUS = {"nvidia": "NVIDIA", "amd": "AMD", "apple": "Apple silicon"}
+
+
+def _pulled(s: config.Settings) -> list[str] | None:
+    """The models the reader's Ollama already has, or None if it can't be asked."""
+    ms = s.models.reader
+    if ms.provider not in local_llm.OLLAMA_PROVIDERS:
+        return None
+    try:
+        with net.client(s.network.allow, timeout=5) as c:
+            tags = c.get(f"{local_llm.base_url(ms)}/api/tags").json().get("models") or []
+    except Exception:  # noqa: BLE001 - Ollama not running: recommend without it
+        log.debug("no local Ollama to list pulled models", exc_info=True)
+        return None
+    return [t.get("name", "") for t in tags]
+
+
+@models_app.command("recommend")
+def models_recommend(cfg: Path | None = CONFIG):
+    """Suggest the reader, vision and embedder models that fit this machine's memory."""
+    hw = rec.detect()
+    s = config.load(cfg)
+    ms = s.models.reader
+    gpu = _GPUS.get(hw.gpu or "", "none found")
+    console.print(f"RAM {hw.ram_gb or 0:.0f} GB, {hw.cpus} CPU cores, GPU: {gpu}"
+                  + (f" ({hw.vram_gb:.0f} GB)" if hw.vram_gb else ""))
+    r = rec.recommend(hw, _pulled(s))
+    for note in r.notes:
+        console.print(f"  {note}")
+    if r.reader:
+        console.print("\nPut this in tessella.yaml (and add the server to network.allow):")
+        print(r.yaml(local_llm.base_url(ms) if ms.provider in local_llm.OLLAMA_PROVIDERS
+                     else local_llm.DEFAULT_URL))  # plain print: rich would wrap the yaml
+        console.print("Then check speed with `tessella models bench` and accuracy with `tessella eval`.")
+
+
+def _import_one(name: str, source: Path | None, s: config.Settings, target: Path) -> bool:
+    """Copy one model into the project; False (and the reason printed) if it could not."""
+    folder = source or ollama_runtime.find_installed(name)
+    if folder is None:
+        console.print(f"[red]{name}: not found in any Ollama models folder.[/] Pull it into "
+                      f"the project instead: tessella models pull {name}")
+        return False
+    try:
+        files, size = ollama_runtime.import_model(name, folder, s.ollama, s.inputs.repo)
+    except PermissionError as exc:
+        console.print(f"[red]{name}: cannot read {exc.filename}.[/] The system service's "
+                      "files may need: sudo chmod -R a+rX /usr/share/ollama/.ollama/models")
+        return False
+    except BundleError as exc:
+        console.print(f"[red]{exc}[/]")
+        return False
+    console.print(f"{name}: {files} file(s), {size / 2**30:.1f} GB copied from {folder} "
+                  f"to {target}" if files else f"{name}: already in {target}")
+    return True
+
+
+@models_app.command("import")
+def models_import(
+    names: list[str] = typer.Argument(None, help="Models to copy, e.g. qwen3.5:4b. Default: the Ollama models your roles use."),
+    source: Path | None = typer.Option(None, "--from", help="An Ollama models folder. Default: $OLLAMA_MODELS, then the system service's (/usr/share/ollama/.ollama/models), then ~/.ollama/models."),
+    cfg: Path | None = CONFIG,
+):
+    """Copy models you already pulled with another Ollama into this project's .tessella/models,
+    so the project's own server runs them. Nothing is downloaded."""
+    s = config.load(cfg)
+    target = ollama_runtime.models_dir(s.ollama, s.inputs.repo)
+    copied = [_import_one(name, source, s, target) for name in names or local_models(s)]
+    if not all(copied):
+        raise typer.Exit(1)
+    console.print(f"Models for this project are in {target}; the project's server "
+                  f"(port {s.ollama.port}) runs them.")
+
+
+@models_app.command("pull")
+def models_pull(
+    names: list[str] = typer.Argument(None, help="Models to download, e.g. qwen3.5:4b. Default: the Ollama models your roles use."),
+    cfg: Path | None = CONFIG,
+):
+    """Download models from the Ollama library into this project's .tessella/models."""
+    s = config.load(cfg)
+    try:
+        ollama_runtime.ensure_running(s.ollama, repo=s.inputs.repo)
+    except RuntimeError as exc:
+        console.print(f"[red]{exc}[/]")
+        raise typer.Exit(1)
+    for name in names or local_models(s):
+        ollama_runtime.pull(name, s.ollama, s.inputs.repo)
+
+
+def _speed(x) -> str:
+    return "—" if x is None else f"{x:.1f}"
+
+
+@models_app.command("bench")
+def models_bench(
+    names: list[str] = typer.Argument(None, help="Ollama model names. Default: the configured reader (and vision, if different)."),
+    runs: int = typer.Option(2, "--runs", "-n", min=1),
+    golden: Path | None = typer.Option(None, "--golden", "-g", help="Also run `tessella eval` with this golden file."),
+    cfg: Path | None = CONFIG,
+):
+    """Time each local model on this machine: load, prompt and generation speed."""
+    s = settings(cfg, models=True)
+    reader = s.models.reader
+    if reader.provider not in local_llm.OLLAMA_PROVIDERS:
+        console.print("[yellow]bench times Ollama models; the reader is not served by Ollama.[/]")
+        raise typer.Exit(1)
+    if not names:
+        names = [reader.name] + [m.name for m in (s.models.vision,) if m and m.name != reader.name
+                                 and m.provider in local_llm.OLLAMA_PROVIDERS]
+    table = Table(title="Local model speed (a made-up failure; none of your data is sent)")
+    for col in ("Model", "Load s", "Prompt tok/s", "Reply tok/s", "~s per judgement"):
+        table.add_column(col)
+    for name in names:
+        try:
+            st = rec.bench(reader.model_copy(update={"name": name}), s.network.allow, runs)
+        except Exception as exc:  # noqa: BLE001 - one model failing still times the others
+            table.add_row(name, "[red]failed[/]", f"{type(exc).__name__}: {str(exc)[:60]}", "", "")
+            continue
+        table.add_row(name, _speed(st["load_s"]), _speed(st["prompt_tps"]), _speed(st["gen_tps"]),
+                      _speed(rec.estimate_seconds(st)))
+    console.print(table)
+    if golden:
+        eval_(reports=None, golden=golden, model=names, runs=1, rerun=False, cache=False,
+              as_json=False, show_prompts=False, min_accuracy=None, cfg=cfg)

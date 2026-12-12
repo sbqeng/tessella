@@ -74,12 +74,12 @@ def test_post_creates_then_edits_its_own_comment():
 def test_ci_command_comments_only_when_asked(monkeypatch, tmp_path):
     from typer.testing import CliRunner
 
-    from tessella import cli
-    from tessella import pipeline
+    from tessella import cli, pipeline
+    from tessella.cli import common
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(pipeline, "triage", lambda s, **kw: pipeline.RunResult(cases=_cases()))
-    monkeypatch.setattr(cli, "_start_project_ollama", lambda s: None)
+    monkeypatch.setattr(common, "start_project_ollama", lambda s: None)
     posted = []
     monkeypatch.setattr(ci_comment, "post", lambda t, body, allow: posted.append(body) or "created")
     for k in ("GITHUB_ACTIONS", "GITLAB_CI"):

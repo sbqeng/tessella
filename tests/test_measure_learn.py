@@ -347,15 +347,15 @@ def test_triage_records_no_calls(tmp_path, monkeypatch):
 def _cli_eval(tmp_path, monkeypatch, *args):
     from typer.testing import CliRunner
 
-    from tessella import cli
+    from tessella.cli import app, evaluation
 
     s, _calls = _eval_setup(tmp_path, monkeypatch,
                             lambda m, u: _reply("test_bug" if "login" in u else "product_bug"))
-    monkeypatch.setattr(cli, "_settings", lambda *a, **kw: s)
+    monkeypatch.setattr(evaluation, "settings", lambda *a, **kw: s)
     monkeypatch.chdir(tmp_path)
     golden = tmp_path / "golden.yaml"
     _golden(tmp_path)
-    return CliRunner().invoke(cli.app, ["eval", "-g", str(golden), *args],
+    return CliRunner().invoke(app, ["eval", "-g", str(golden), *args],
                               env={"COLUMNS": "200"})
 
 

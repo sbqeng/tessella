@@ -889,7 +889,8 @@ tessella/
 ├── deploy/team/              team server: vLLM behind an API key, the queue with reviewer sign-in
 ├── scripts/zero-egress.sh    run Tessella in a network namespace with only loopback
 ├── src/tessella/
-│   ├── cli.py                commands: init, triage, probe, ci, queue, report, calibrate, sync, merge, forget, baseline, export, doctor, bundle, install, mcp
+│   ├── cli/                  the commands, one module per group: triage, ci, dashboard, records, machine, eval, fix, models
+│   ├── ports.py              the interfaces the core depends on (the board)
 │   ├── config.py             tessella.yaml → typed settings (model roles, data policy, ...)
 │   ├── setup/                wizard: the `tessella init` question flow and YAML writer
 │   ├── models.py             Case, Flow, Step, Evidence, Verdict, Draft, Decision

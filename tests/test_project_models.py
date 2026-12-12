@@ -90,10 +90,10 @@ def test_models_import_command(tmp_path, monkeypatch):
 
 
 def test_a_config_on_another_server_does_not_start_the_project_one():
-    from tessella.cli import _uses_project_ollama
+    from tessella.cli.common import uses_project_ollama
 
     s = Settings()
-    assert _uses_project_ollama(s)
+    assert uses_project_ollama(s)
     s.models.reader.base_url = "http://localhost:11434"
     s.models.vision = None
-    assert not _uses_project_ollama(s)
+    assert not uses_project_ollama(s)
