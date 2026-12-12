@@ -156,6 +156,7 @@ def model_seconds() -> float:
 
 
 def _add_model_time(started: float) -> None:
+    """Add the time since `started` to the process's model time."""
     global _model_seconds
     with _model_seconds_lock:
         _model_seconds += time.monotonic() - started
@@ -190,6 +191,7 @@ class _SilentThinking:
         """The answer started; nothing to do when nothing is printed."""
 
     def thoughts(self) -> list[str]:
+        """The pieces of thinking received so far."""
         return self.parts
 
 

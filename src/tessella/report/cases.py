@@ -6,7 +6,8 @@ from pathlib import Path
 
 from tessella.report.data import LABELS, MAX_CASE_ROWS
 from tessella.report.panels import swatch
-from tessella.report.text import esc, hours, plural, safe_url, when
+from tessella.report.text import esc, hours, safe_url, when
+from tessella.words import plural
 
 BOARD_LABELS = {"on_board": "Already on the board", "likely_on_board": "Probably on the board",
                 "new": "New: draft ready", "your_call": "Needs your decision", "decided": "Decided",

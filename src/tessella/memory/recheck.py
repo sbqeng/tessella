@@ -25,6 +25,7 @@ def fingerprint(case: Case) -> str:
 
 
 def said(past: Decision) -> str:
+    """The earlier rejection in words, e.g. "rejected as flaky on 12 Dec 2026"."""
     reason = f" as {str(past.reason).replace('_', ' ')}" if past.reason else ""
     return f"rejected{reason} on {past.at:%d %b %Y}"
 

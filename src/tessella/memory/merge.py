@@ -20,10 +20,13 @@ def _edited(payload: str) -> bool:
 
 
 def _judged(payload: str) -> bool:
+    """Does this stored case have a verdict?"""
     return _NO_VERDICT not in payload.replace(" ", "")
 
 
 def _cases(mine: Connection, theirs: Connection) -> int:
+    """Copy the cases this database lacks, and newer or judged copies of ones it has (see the
+    module rules). Returns how many were added."""
     here = {cid: (payload, created, sig) for cid, payload, created, sig in
             mine.execute("SELECT id, payload, created_at, signature FROM cases")}
     decided_here = {r[0] for r in mine.execute("SELECT case_id FROM decisions WHERE action != 'delete'")}
@@ -47,6 +50,8 @@ def _cases(mine: Connection, theirs: Connection) -> int:
 
 
 def _decisions(mine: Connection, theirs: Connection) -> int:
+    """Copy the decisions this database lacks, matched on case, action and time. Returns how many
+    were added."""
     seen = {(c, a, t) for c, a, t in mine.execute("SELECT case_id, action, at FROM decisions")}
     added = 0
     for row in theirs.execute(
@@ -70,6 +75,7 @@ def _undo_reopened(mine: Connection, theirs: Connection) -> None:
 
 
 def _runs(mine: Connection, theirs: Connection) -> int:
+    """Copy the triage runs this database lacks, matched on time. Returns how many were added."""
     seen = {r[0] for r in mine.execute("SELECT at FROM runs")}
     added = 0
     for row in theirs.execute("SELECT at, failures, clusters, recalled, drafted, detail, duration_s, "
@@ -95,6 +101,7 @@ def _events(mine: Connection, theirs: Connection) -> int:
 
 
 def _samples(mine: Connection, theirs: Connection) -> int:
+    """Copy the timed manual investigations this database lacks. Returns how many were added."""
     seen = {(a, s, b) for a, s, b in mine.execute("SELECT at, seconds, by FROM manual_samples")}
     added = 0
     for row in theirs.execute("SELECT at, seconds, filed, signature, note, by, source "
@@ -121,6 +128,7 @@ def _outcomes(mine: Connection, theirs: Connection) -> int:
 
 
 def _probes(mine: Connection, theirs: Connection) -> int:
+    """Copy the probe plans this database lacks. Returns how many were added."""
     seen = {(a, f) for a, f in mine.execute("SELECT at, flow FROM probe_plans")}
     added = 0
     for row in theirs.execute("SELECT at, flow, steps, linked, mutations, kinds "

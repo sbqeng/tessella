@@ -4,7 +4,8 @@ input says whether it was measured, calibrated or assumed (see `timevalue`)."""
 from __future__ import annotations
 
 from tessella.report import timevalue
-from tessella.report.text import esc, hours, mins, plural
+from tessella.report.text import esc, hours, mins
+from tessella.words import plural
 
 
 def _basis(kind: str, detail: str = "") -> str:

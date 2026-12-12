@@ -22,6 +22,8 @@ OLLAMA = {"ollama", "ollama_chat"}
 
 @dataclass
 class Check:
+    """The result of one check of one role: passed, failed, or a note (None)."""
+
     role: str
     ok: bool | None  # None = not checked (cloud) or only a warning
     message: str
@@ -44,63 +46,68 @@ def _tagged(name: str) -> str:
 
 
 def _same_model(wanted: str, listed: str) -> bool:
+    """Do two Ollama model names mean the same model (qwen3.5 and qwen3.5:latest do)?"""
     return _tagged(wanted) == _tagged(listed)
 
 
-def _ollama(role: str, ms: ModelSettings, c: httpx.Client, base: str) -> list[Check]:
-    tags = c.get(f"{base}/api/tags").json().get("models") or []
-    pulled = next((m for m in tags if _same_model(ms.name, m.get("name", ""))), None)
+def _check_ollama(role: str, model: ModelSettings, client: httpx.Client, base: str) -> list[Check]:
+    """Is the model pulled on this Ollama server, and can it read images and hold the context it
+    is given?"""
+    tags = client.get(f"{base}/api/tags").json().get("models") or []
+    pulled = next((m for m in tags if _same_model(model.name, m.get("name", ""))), None)
     if pulled is None:
-        return [Check(role, False, f"{ms.name} is not pulled on {base}; run `ollama pull {ms.name}`"
+        return [Check(role, False, f"{model.name} is not pulled on {base}; run `ollama pull {model.name}`"
                                    " (with OLLAMA_HOST set to that server)")]
-    out = [Check(role, True, f"{ms.name} is pulled on {base}")]
+    out = [Check(role, True, f"{model.name} is pulled on {base}")]
 
-    show = c.post(f"{base}/api/show", json={"model": ms.name}).json()
+    show = client.post(f"{base}/api/show", json={"model": model.name}).json()
     caps = show.get("capabilities")
     if role == "vision" and caps is not None:
         if "vision" in caps:
-            out.append(Check(role, True, f"{ms.name} reads images"))
+            out.append(Check(role, True, f"{model.name} reads images"))
         else:
-            out.append(Check(role, False, f"{ms.name} cannot read images; pick a vision model"))
+            out.append(Check(role, False, f"{model.name} cannot read images; pick a vision model"))
     context = next((v for k, v in (show.get("model_info") or {}).items()
                     if k.endswith(".context_length")), None)
-    if context and ms.num_ctx and ms.num_ctx > context:
-        out.append(Check(role, False, f"num_ctx {ms.num_ctx} is larger than the model's "
+    if context and model.num_ctx and model.num_ctx > context:
+        out.append(Check(role, False, f"num_ctx {model.num_ctx} is larger than the model's "
                                       f"context length {context}"))
 
     size, free = pulled.get("size"), _free_memory_bytes()
     if size and free is not None and size * 1.2 > free:
-        out.append(Check(role, None, f"{ms.name} needs about {size * 1.2 / 2**30:.1f} GiB; "
+        out.append(Check(role, None, f"{model.name} needs about {size * 1.2 / 2**30:.1f} GiB; "
                                      f"{free / 2**30:.1f} GiB is free now, so it may swap or fail"))
     return out
 
 
-def _openai_compatible(role: str, ms: ModelSettings, c: httpx.Client, base: str) -> list[Check]:
+def _check_openai_compatible(role: str, model: ModelSettings, client: httpx.Client, base: str) -> list[Check]:
+    """Is the model served by this OpenAI-compatible server?"""
     url = f"{base}/models" if base.endswith("/v1") else f"{base}/v1/models"
-    ids = [m.get("id", "") for m in c.get(url).json().get("data") or []]
-    if ms.name not in ids:
-        return [Check(role, False, f"{ms.name} is not served at {url} (served: "
+    ids = [m.get("id", "") for m in client.get(url).json().get("data") or []]
+    if model.name not in ids:
+        return [Check(role, False, f"{model.name} is not served at {url} (served: "
                                    f"{', '.join(ids) or 'nothing'})")]
-    return [Check(role, True, f"{ms.name} is served at {url}")]
+    return [Check(role, True, f"{model.name} is served at {url}")]
 
 
-def check_role(role: str, ms: ModelSettings, settings: Settings) -> list[Check]:
-    if ms.is_cloud:
+def check_role(role: str, model: ModelSettings, settings: Settings) -> list[Check]:
+    """Every check for one role. A cloud model is not called, only noted."""
+    if model.is_cloud:
         return [Check(role, None,
-                      f"cloud model {ms.provider}/{ms.name}: not checked, no call made")]
-    if not ms.base_url:
+                      f"cloud model {model.provider}/{model.name}: not checked, no call made")]
+    if not model.base_url:
         return [Check(role, False, "local model has no base_url")]
-    base = ms.base_url.rstrip("/")
+    base = model.base_url.rstrip("/")
     if not net.is_allowed(base, settings.network.allow):
         return [Check(role, False,
                       f"{base} is not in network.allow, so every call would be refused")]
     try:
         from tessella.integrations.local_llm import headers
 
-        with net.client(settings.network.allow, timeout=5, headers=headers(ms)) as c:
-            if ms.provider in OLLAMA:
-                return _ollama(role, ms, c, base)
-            return _openai_compatible(role, ms, c, base)
+        with net.client(settings.network.allow, timeout=5, headers=headers(model)) as client:
+            if model.provider in OLLAMA:
+                return _check_ollama(role, model, client, base)
+            return _check_openai_compatible(role, model, client, base)
     except (httpx.HTTPError, net.EgressBlocked, ValueError) as exc:
         return [Check(role, False, f"no answer from {base} ({type(exc).__name__}); is the "
                                    "model server running?")]
@@ -109,9 +116,10 @@ def check_role(role: str, ms: ModelSettings, settings: Settings) -> list[Check]:
 
 
 def check(settings: Settings) -> list[Check]:
+    """Every check for every configured role (`tessella doctor --models`)."""
     out: list[Check] = []
     for role in ("reader", "vision", "fixer", "embedder"):
-        ms = settings.models.get(role)
-        if ms is not None:
-            out += check_role(role, ms, settings)
+        model = settings.models.get(role)
+        if model is not None:
+            out += check_role(role, model, settings)
     return out

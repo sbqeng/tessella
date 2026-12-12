@@ -10,10 +10,6 @@ def esc(value: object) -> str:
     return escape("" if value is None else str(value), quote=True)
 
 
-def plural(n: int, one: str, many: str | None = None) -> str:
-    return f"{n} {one if n == 1 else (many or one + 's')}"
-
-
 def hours(minutes: float) -> str:
     """'45 min' or '2.3 hours'; a loss keeps its minus sign."""
     sign = "\u2212" if minutes < -0.5 else ""

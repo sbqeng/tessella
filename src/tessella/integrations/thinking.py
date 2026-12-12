@@ -66,53 +66,54 @@ def config_path() -> str:
     return str(p) if p.exists() else f"{p} (not found, defaults)"
 
 
-def effective(ms: ModelSettings, role_name: str | None = None) -> ModelSettings:
-    """`ms` as it is sent: with --show-thinking, an Ollama role gets think: true for this
+def effective(model: ModelSettings, role_name: str | None = None) -> ModelSettings:
+    """The role's settings as they are sent: with --show-thinking, an Ollama role gets think: true for this
     run whatever the config says (said once, naming the config and its value). The reply
     cache keys on this, so a forced-think reply is never mixed with a config-think one."""
-    if not enabled or ms.provider not in OLLAMA_PROVIDERS:
-        return ms
+    if not enabled or model.provider not in OLLAMA_PROVIDERS:
+        return model
     global _forced
     with _lock:
         if not _forced:
             _forced = True
-            value = "unset" if ms.think is None else str(ms.think).lower()
+            value = "unset" if model.think is None else str(model.think).lower()
             name = role_name or role.get()
             who = f" for {name}" if name else ""
             _print(f"--show-thinking: thinking turned on for this run (config "
                    f"{config_path()} has think: {value}{who})")
-    return ms if ms.think is True else ms.model_copy(update={"think": True})
+    return model if model.think is True else model.model_copy(update={"think": True})
 
 
 def _print(text: str, style: str = "dim") -> None:
+    """Print one line of thinking output on stderr, dimmed."""
     console.print(text, style=style, markup=False, soft_wrap=True)
 
 
-def cached(ms: ModelSettings) -> None:
+def cached(model: ModelSettings) -> None:
     """A reply served from the reply cache: no model ran, so there is nothing to show."""
     if enabled:
         with _lock:
-            _print(f"── {ms.name} (cached reply: no thinking) ──")
+            _print(f"── {model.name} (cached reply: no thinking) ──")
 
 
-def watch(ms: ModelSettings) -> Call | None:
+def watch(model: ModelSettings) -> Call | None:
     """A watcher for one model call, or None when --show-thinking is off."""
-    return Call(ms) if enabled else None
+    return Call(model) if enabled else None
 
 
 class Call:
     """One model call being watched: its header, its thinking as it arrives, the answer."""
 
-    def __init__(self, ms: ModelSettings) -> None:
+    def __init__(self, model: ModelSettings) -> None:
         global _calls, _active
         with _lock:
             _calls += 1
             _active += 1
             self.tag = f"call {_calls}"
-            _print(f"── {ms.name} thinking [{self.tag}] ──")
-        self.ms = ms
+            _print(f"── {model.name} thinking [{self.tag}] ──")
+        self.ms = model
         self.role = role.get()
-        self.live = ms.provider in OLLAMA_PROVIDERS  # Ollama can stream it
+        self.live = model.provider in OLLAMA_PROVIDERS  # Ollama can stream it
         self.prompt_tokens: int | None = None
         self.eval_tokens: int | None = None
         self._parts: list[str] = []
@@ -193,6 +194,7 @@ class Call:
             _print(f"── failed [{self.tag}]: {str(exc)[:200]} ──")
 
     def _close(self) -> None:
+        """Mark the call finished, once."""
         global _active
         if not self._closed:
             self._closed = True
@@ -200,10 +202,12 @@ class Call:
                 _active -= 1
 
     def _flush(self) -> None:
+        """Print what is left of the current line."""
         if self._line.strip():
             self._emit(self._line.rstrip())
         self._line = ""
 
     def _emit(self, line: str) -> None:
+        """Print one line, tagged with the call when several run at once."""
         with _lock:
             _print(f"[{self.tag}] {line}" if _active > 1 else f"  {line}")

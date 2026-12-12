@@ -14,6 +14,7 @@ from tessella.ports import Board
 
 
 def can_ask_board(board: Board | None) -> bool:
+    """Can the board be asked about tickets now: set up for reading, and not in offline mode?"""
     return bool(board and board.can_read()) and not egress.active()
 
 

@@ -27,6 +27,8 @@ def recall(case: Case, store: Store) -> Decision | None:
 
 @dataclass
 class Similar:
+    """An earlier failure that reads like this one, its decision, and how similar it is (0 to 1)."""
+
     case: Case  # the earlier failure, as it was stored (with its verdict)
     decision: Decision
     similarity: float
@@ -45,6 +47,7 @@ def similar_decided(vector: list[float], case: Case, store: Store, index, model:
 
 
 def _outcome(d: Decision) -> str:
+    """What became of an earlier decision, in words: approved as KAN-7, rejected as flaky."""
     if d.action == "approve":
         return "approved" + (f" as {d.ticket_key}" if d.ticket_key else "")
     return "rejected" + (f" as {d.reason}" if d.reason else "")
@@ -83,6 +86,7 @@ def examples_text(matches: list[Similar], k: int, threshold: float) -> str:
 
 
 def duplicate_keys(matches: list[Similar], threshold: float) -> list[str]:
+    """The tickets of earlier failures similar enough to count as possible duplicates."""
     return [m.decision.ticket_key for m in matches
             if m.similarity >= threshold and m.decision.ticket_key]
 
@@ -100,6 +104,7 @@ class SimilarRecall:
 
     @classmethod
     def open(cls, settings: Settings) -> SimilarRecall | None:
+        """Recall for one triage, or None when no embedder role is set up."""
         ms = settings.models.embedder
         if ms is None:
             return None
@@ -122,6 +127,7 @@ class SimilarRecall:
         self.duplicates[lead.signature] = duplicate_keys(matches, m.similar_threshold)
 
     def remember(self, lead: Case) -> None:
+        """Add the lead's vector to the index, so later failures can be compared with it."""
         vector = self.vectors.get(lead.signature)
         if vector:
             self.index.add(lead.signature, lead.id, vector, self.model)

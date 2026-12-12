@@ -35,6 +35,8 @@ _KINDS = (  # (pattern in the error, plain name), first match wins
 
 
 def _one_line(text: str, limit: int = 160) -> str:
+    """Text squeezed onto one line and made safe for a Markdown table cell, cut at `limit`
+    characters."""
     line = " ".join((text or "").split())
     line = line.replace("|", "\\|").replace("<", "&lt;")  # inside a Markdown table cell
     return line if len(line) <= limit else line[:limit - 1] + "…"
@@ -85,7 +87,7 @@ def digest(cases: list[Case], queue_url: str | None = None, result=None) -> dict
     out["drafted"] = sum(1 for m in clusters.values() if m[0].draft and m[0].verdict
                          and m[0].verdict.category in _ACTIONABLE)
     for members in list(clusters.values())[:_ROWS]:
-        lead, v, d = members[0], members[0].verdict, members[0].draft
+        lead, v, draft = members[0], members[0].verdict, members[0].draft
         past = getattr(result, "decisions", {}).get(lead.signature) if result is not None else None
         if lead.signature in on_board:
             verdict, category = "already filed", "filed"
@@ -94,9 +96,9 @@ def digest(cases: list[Case], queue_url: str | None = None, result=None) -> dict
         else:
             verdict, category = f"{kind(lead.message)}, not judged", "none"
         cause = v.root_cause if v else lead.message
-        if d and d.possible_duplicates:
-            cause += f" Possible duplicate of {', '.join(d.possible_duplicates)}."
-        board_note = status.get(lead.signature, "new draft" if d else "not filed")
+        if draft and draft.possible_duplicates:
+            cause += f" Possible duplicate of {', '.join(draft.possible_duplicates)}."
+        board_note = status.get(lead.signature, "new draft" if draft else "not filed")
         if not v and result is not None and lead.signature not in on_board:
             board_note = "no ticket for this failure yet" if checked else "board not checked"
         out["rows"].append({
@@ -106,8 +108,8 @@ def digest(cases: list[Case], queue_url: str | None = None, result=None) -> dict
             "title": lead.title, "tests": [c.title for c in members], "verdict": verdict,
             "category": category, "cause": cause, "board": board_note,
             "seen": _seen(history.get(lead.signature)),
-            "actual": d.actual_result if d else "", "expected": d.expected_result if d else "",
-            "fix": d.suggested_fix if d else "", "checked_fix": d.patch_status if d else ""})
+            "actual": draft.actual_result if draft else "", "expected": draft.expected_result if draft else "",
+            "fix": draft.suggested_fix if draft else "", "checked_fix": draft.patch_status if draft else ""})
     return out
 
 
@@ -142,9 +144,9 @@ def allure_uids(single_file: str | None) -> dict[str, str]:
     return out
 
 
-def add_allure_links(d: dict, allure: str | None, uids: dict[str, str] | None = None) -> None:
+def add_allure_links(findings: dict, allure: str | None, uids: dict[str, str] | None = None) -> None:
     """Point each failure at its test in the run's Allure report (a single-file report)."""
-    for row in d["rows"]:
+    for row in findings["rows"]:
         uid = (uids or {}).get(row["title"]) or (None if uids else row.get("allure_uid"))
         if allure and uid:
             row["allure"] = f"{allure}#testresult/{uid}"
@@ -180,42 +182,42 @@ def _detail(row: dict, drafts: str | None = None) -> list[str]:
     return [*out, "</details>", ""]
 
 
-def markdown(d: dict, run_link: str | None = None, links: list[tuple[str, str]] | None = None,
+def markdown(findings: dict, run_link: str | None = None, links: list[tuple[str, str]] | None = None,
              drafts: str | None = None) -> str:
     """The digest as the comment GitHub or GitLab shows, and as the CI run's summary page."""
     lines = [MARKER, "### Tessella run summary", ""]
-    if d["headline"]:
-        lines += [f"**{d['headline']}**", ""]
-    if d["note"]:
-        more = f" [Add a model to CI]({_HOW_TO_ADD_A_MODEL})." if "no model" in d["note"] else ""
-        lines += [f"_{d['note']}{more}_", ""]
+    if findings["headline"]:
+        lines += [f"**{findings['headline']}**", ""]
+    if findings["note"]:
+        more = f" [Add a model to CI]({_HOW_TO_ADD_A_MODEL})." if "no model" in findings["note"] else ""
+        lines += [f"_{findings['note']}{more}_", ""]
     reports = [*(links or []), *([("CI run", run_link)] if run_link else [])]
     if reports:
         lines += ["**Reports:** " + " · ".join(f"[{name}]({url})" for name, url in reports), ""]
-    if run_link and any(r.get("open") for r in d["rows"]):
+    if run_link and any(r.get("open") for r in findings["rows"]):
         lines += [f"**Review on your machine:** `tessella review {run_link}`", ""]
-    if not d["rows"]:
+    if not findings["rows"]:
         lines += ["No failures in the reports.", ""]
-    lines += [f"- **{cat}**: {n}" for cat, n in d["counts"].items()]
-    if d["rows"]:
+    lines += [f"- **{cat}**: {n}" for cat, n in findings["counts"].items()]
+    if findings["rows"]:
         head, rule = "| Failure | Tests | Verdict | Suspected cause | Board |", "| --- | --- | --- | --- | --- |"
-        if d["show_seen"]:
+        if findings["show_seen"]:
             head, rule = head + " Seen before |", rule + " --- |"
         lines += ["", head, rule]
-        for r in d["rows"]:
+        for r in findings["rows"]:
             row = (f"| {_one_line(r['title'], 80)} | {len(r['tests'])} | {r['verdict']} "
                    f"| {_one_line(r['cause'])} | {_one_line(r['board'], 100)} |")
-            lines.append(row + (f" {r['seen']} |" if d["show_seen"] else ""))
-        if d["more"]:
-            lines.append(f"\n_And {d['more']} more failures: see the full report._")
-        details = [line for r in d["rows"][:_DETAILS] for line in _detail(r, drafts)]
+            lines.append(row + (f" {r['seen']} |" if findings["show_seen"] else ""))
+        if findings["more"]:
+            lines.append(f"\n_And {findings['more']} more failures: see the full report._")
+        details = [line for r in findings["rows"][:_DETAILS] for line in _detail(r, drafts)]
         if details:
             lines += ["", *details]
-    if d["queue_url"]:
-        lines += ["", f"Drafts are waiting for review: {d['queue_url']}"]
-    elif d["drafted"]:
+    if findings["queue_url"]:
+        lines += ["", f"Drafts are waiting for review: {findings['queue_url']}"]
+    elif findings["drafted"]:
         where = f"`tessella review {run_link}`" if run_link else "`tessella dashboard`"
-        lines += ["", f"{d['drafted']} ticket draft(s) are waiting for review: {where}."]
+        lines += ["", f"{findings['drafted']} ticket draft(s) are waiting for review: {where}."]
     lines += ["", "_Nothing is filed to Jira without SDET approval._"]
     return "\n".join(lines)
 
@@ -310,6 +312,8 @@ class Target:
 
 
 def _github_pr_number(env: dict[str, str]) -> int | None:
+    """The pull request number of this GitHub Actions run, from GITHUB_REF or the event file, or
+    None."""
     ref = env.get("GITHUB_REF", "")  # refs/pull/42/merge on pull_request events
     if ref.startswith("refs/pull/"):
         part = ref.split("/")[2]

@@ -6,7 +6,8 @@ import math
 
 from tessella import outcomes as outcomes_mod
 from tessella.report.data import LABELS, MIN_DECISIONS_FOR_TREND, MIN_OUTCOMES_FOR_RATE
-from tessella.report.text import esc, hours, plural, when
+from tessella.report.text import esc, hours, when
+from tessella.words import plural
 
 # Panels in their default order: (id, title). The page lets the reader hide and reorder them.
 PANELS = [

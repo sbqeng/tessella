@@ -26,21 +26,21 @@ if TYPE_CHECKING:
     from tessella.integrations.thinking import Call
 
 
-def _ok(r, ms: ModelSettings) -> None:
+def _ok(r, model: ModelSettings) -> None:
     """raise_for_status, except that a model the server does not have says so in plain words."""
     if r.status_code == 404:
-        raise RuntimeError(f"the model {ms.name} is not on the model server at {base_url(ms)}: "
+        raise RuntimeError(f"the model {model.name} is not on the model server at {base_url(model)}: "
                            "run tessella models pull")
     r.raise_for_status()
 
-def headers(ms: ModelSettings) -> dict[str, str]:
+def headers(model: ModelSettings) -> dict[str, str]:
     """The API key header for a shared model server (vLLM `--api-key`, or Ollama behind a
     proxy that checks one). The key is read from the environment, never from the config."""
-    if not ms.api_key_env:
+    if not model.api_key_env:
         return {}
-    key = os.environ.get(ms.api_key_env)
+    key = os.environ.get(model.api_key_env)
     if not key:
-        raise RuntimeError(f"model server key missing: set the {ms.api_key_env} "
+        raise RuntimeError(f"model server key missing: set the {model.api_key_env} "
                            "environment variable")
     return {"Authorization": f"Bearer {key}"}
 
@@ -48,8 +48,10 @@ def headers(ms: ModelSettings) -> dict[str, str]:
 DEFAULT_URL = "http://127.0.0.1:11435"  # the project's own Ollama (ollama.port)
 
 
-def base_url(ms: ModelSettings) -> str:
-    return (ms.base_url or DEFAULT_URL).rstrip("/")
+def base_url(model: ModelSettings) -> str:
+    """The model server's address without a trailing slash; the project's Ollama when none is
+    set."""
+    return (model.base_url or DEFAULT_URL).rstrip("/")
 
 
 def _ollama_messages(messages: list[dict]) -> list[dict]:
@@ -67,28 +69,28 @@ def _ollama_messages(messages: list[dict]) -> list[dict]:
     return out
 
 
-def ollama_chat(ms: ModelSettings, messages: list[dict], allow: list[str],
+def ollama_chat(model: ModelSettings, messages: list[dict], allow: list[str],
                 schema: dict | None = None, temperature: float = 0,
                 watch: Call | None = None) -> tuple[str, int]:
     """`watch` (--show-thinking) streams the reply so its thinking is shown as it arrives.
     --show-thinking also sends think: true, whatever the config says."""
-    ms = thinking.effective(ms)
+    model = thinking.effective(model)
     options: dict = {"temperature": temperature}
-    if ms.num_ctx:
-        options["num_ctx"] = ms.num_ctx
-    body: dict = {"model": ms.name, "messages": _ollama_messages(messages), "stream": False,
+    if model.num_ctx:
+        options["num_ctx"] = model.num_ctx
+    body: dict = {"model": model.name, "messages": _ollama_messages(messages), "stream": False,
                   "options": options}
-    if ms.think is not None:
-        body["think"] = ms.think
-    if ms.keep_alive:
-        body["keep_alive"] = ms.keep_alive
+    if model.think is not None:
+        body["think"] = model.think
+    if model.keep_alive:
+        body["keep_alive"] = model.keep_alive
     if schema:
         body["format"] = schema
     if watch is not None and watch.live:
-        return _ollama_stream(ms, body, allow, watch)
-    with net.client(allow, timeout=ms.timeout_s, headers=headers(ms)) as c:
-        r = c.post(f"{base_url(ms)}/api/chat", json=body)
-        _ok(r, ms)
+        return _ollama_stream(model, body, allow, watch)
+    with net.client(allow, timeout=model.timeout_s, headers=headers(model)) as c:
+        r = c.post(f"{base_url(model)}/api/chat", json=body)
+        _ok(r, model)
         data = r.json()
     tokens = (data.get("prompt_eval_count") or 0) + (data.get("eval_count") or 0)
     if watch is not None:
@@ -96,16 +98,16 @@ def ollama_chat(ms: ModelSettings, messages: list[dict], allow: list[str],
     return (data.get("message") or {}).get("content") or "", tokens
 
 
-def _ollama_stream(ms: ModelSettings, body: dict, allow: list[str],
+def _ollama_stream(model: ModelSettings, body: dict, allow: list[str],
                    watch: Call) -> tuple[str, int]:
     """Ollama's NDJSON stream: thinking chunks go to `watch`, content is collected, and the
     token counts come from the final `done` chunk."""
     body = {**body, "stream": True}
     content: list[str] = []
     last: dict = {}
-    with (net.client(allow, timeout=ms.timeout_s, headers=headers(ms)) as c,
-          c.stream("POST", f"{base_url(ms)}/api/chat", json=body) as r):
-        _ok(r, ms)
+    with (net.client(allow, timeout=model.timeout_s, headers=headers(model)) as c,
+          c.stream("POST", f"{base_url(model)}/api/chat", json=body) as r):
+        _ok(r, model)
         for line in r.iter_lines():
             if not line.strip():
                 continue
@@ -124,58 +126,62 @@ def _ollama_stream(ms: ModelSettings, body: dict, allow: list[str],
     return "".join(content), watch.prompt_tokens + watch.eval_tokens
 
 
-def openai_chat(ms: ModelSettings, messages: list[dict], allow: list[str],
+def openai_chat(model: ModelSettings, messages: list[dict], allow: list[str],
                 schema: dict | None = None, temperature: float = 0,
                 watch: Call | None = None) -> tuple[str, int]:
-    base = base_url(ms)
+    """One chat call to an OpenAI-compatible server (vLLM, llama.cpp, LM Studio). Returns (reply,
+    tokens)."""
+    base = base_url(model)
     url = f"{base}/chat/completions" if base.endswith("/v1") else f"{base}/v1/chat/completions"
-    body: dict = {"model": ms.name, "messages": messages, "temperature": temperature}
+    body: dict = {"model": model.name, "messages": messages, "temperature": temperature}
     if schema:
         body["response_format"] = {"type": "json_schema",
                                    "json_schema": {"name": "reply", "schema": schema}}
-    with net.client(allow, timeout=ms.timeout_s, headers=headers(ms)) as c:
+    with net.client(allow, timeout=model.timeout_s, headers=headers(model)) as c:
         r = c.post(url, json=body)
-        _ok(r, ms)
+        _ok(r, model)
         data = r.json()
     text = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
     return text, (data.get("usage") or {}).get("total_tokens") or 0
 
 
-def chat(ms: ModelSettings, messages: list[dict], allow: list[str],
+def chat(model: ModelSettings, messages: list[dict], allow: list[str],
          schema: dict | None = None, temperature: float = 0,
          watch: Call | None = None) -> tuple[str, int]:
-    send = ollama_chat if ms.provider in OLLAMA_PROVIDERS else openai_chat
-    return send(ms, messages, allow, schema=schema, temperature=temperature, watch=watch)
+    """One chat call to a local server, Ollama's own API or the OpenAI-compatible one. Returns
+    (reply, tokens)."""
+    send = ollama_chat if model.provider in OLLAMA_PROVIDERS else openai_chat
+    return send(model, messages, allow, schema=schema, temperature=temperature, watch=watch)
 
 
-def embed(ms: ModelSettings, texts: list[str], allow: list[str]) -> list[list[float]]:
+def embed(model: ModelSettings, texts: list[str], allow: list[str]) -> list[list[float]]:
     """One vector per text: Ollama /api/embed, or /v1/embeddings on other local servers."""
-    base = base_url(ms)
-    with net.client(allow, timeout=ms.timeout_s, headers=headers(ms)) as c:
-        if ms.provider in OLLAMA_PROVIDERS:
-            r = c.post(f"{base}/api/embed", json={"model": ms.name, "input": texts,
-                                                  **({"keep_alive": ms.keep_alive}
-                                                     if ms.keep_alive else {})})
-            _ok(r, ms)
+    base = base_url(model)
+    with net.client(allow, timeout=model.timeout_s, headers=headers(model)) as c:
+        if model.provider in OLLAMA_PROVIDERS:
+            r = c.post(f"{base}/api/embed", json={"model": model.name, "input": texts,
+                                                  **({"keep_alive": model.keep_alive}
+                                                     if model.keep_alive else {})})
+            _ok(r, model)
             return r.json()["embeddings"]
         url = f"{base}/embeddings" if base.endswith("/v1") else f"{base}/v1/embeddings"
-        r = c.post(url, json={"model": ms.name, "input": texts})
-        _ok(r, ms)
+        r = c.post(url, json={"model": model.name, "input": texts})
+        _ok(r, model)
         return [d["embedding"] for d in sorted(r.json()["data"], key=lambda d: d["index"])]
 
 
-def generate_stats(ms: ModelSettings, prompt: str, allow: list[str],
+def generate_stats(model: ModelSettings, prompt: str, allow: list[str],
                    max_tokens: int = 128) -> dict:
     """One timed Ollama generation for `tessella models bench`: load, prompt and generation
     speed as Ollama reports them (durations are in nanoseconds)."""
-    body = {"model": ms.name, "prompt": prompt, "stream": False,
+    body = {"model": model.name, "prompt": prompt, "stream": False,
             "options": {"temperature": 0, "num_predict": max_tokens,
-                        **({"num_ctx": ms.num_ctx} if ms.num_ctx else {})}}
-    if ms.think is not None:
-        body["think"] = ms.think
-    with net.client(allow, timeout=ms.timeout_s, headers=headers(ms)) as c:
-        r = c.post(f"{base_url(ms)}/api/generate", json=body)
-        _ok(r, ms)
+                        **({"num_ctx": model.num_ctx} if model.num_ctx else {})}}
+    if model.think is not None:
+        body["think"] = model.think
+    with net.client(allow, timeout=model.timeout_s, headers=headers(model)) as c:
+        r = c.post(f"{base_url(model)}/api/generate", json=body)
+        _ok(r, model)
         d = r.json()
     return {"load_s": (d.get("load_duration") or 0) / 1e9,
             "prompt_tokens": d.get("prompt_eval_count") or 0,
@@ -185,18 +191,19 @@ def generate_stats(ms: ModelSettings, prompt: str, allow: list[str],
 
 
 def _per_second(count: int | None, nanoseconds: int | None) -> float | None:
+    """Tokens per second from a count and a duration in nanoseconds, or None."""
     return count / (nanoseconds / 1e9) if count and nanoseconds else None
 
 
-def warm(ms: ModelSettings, allow: list[str]) -> None:
+def warm(model: ModelSettings, allow: list[str]) -> None:
     """Load an Ollama model before the first real call, so cluster one does not pay the
     load time inside its timeout. Sends no data. Best effort: any failure is ignored and
     the real call reports it."""
-    if ms.provider not in OLLAMA_PROVIDERS:
+    if model.provider not in OLLAMA_PROVIDERS:
         return
     try:
-        with net.client(allow, timeout=ms.timeout_s, headers=headers(ms)) as c:
-            c.post(f"{base_url(ms)}/api/generate",
-                   json={"model": ms.name, "keep_alive": ms.keep_alive or "5m"})
+        with net.client(allow, timeout=model.timeout_s, headers=headers(model)) as c:
+            c.post(f"{base_url(model)}/api/generate",
+                   json={"model": model.name, "keep_alive": model.keep_alive or "5m"})
     except Exception:  # noqa: BLE001, S110 - warm-up is an optimisation only
         log.debug("model warm-up failed", exc_info=True)

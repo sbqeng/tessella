@@ -109,6 +109,9 @@ _RECENT_CURRENT = ("SELECT c.payload, d.action, d.reason, d.by, d.at, d.board, d
                    "ORDER BY d.id DESC LIMIT ?")
 
 class Store:
+    """The SQLite database of everything Tessella keeps: failures, decisions, runs, timings,
+    ticket outcomes and probe plans. One file, on this machine."""
+
     def __init__(self, path: str | Path):
         p = Path(path)
         self._path = None if str(p) == ":memory:" else p
@@ -186,6 +189,7 @@ class Store:
             self.db.commit()
 
     def save_case(self, case: Case) -> None:
+        """Save a case, replacing an earlier copy with the same id."""
         with self._lock:
             self.db.execute(
                 "INSERT OR REPLACE INTO cases VALUES (?, ?, ?, ?, ?, ?)",
@@ -195,6 +199,7 @@ class Store:
             self.db.commit()
 
     def get_case(self, case_id: str) -> Case | None:
+        """The stored case with this id, or None."""
         with self._reading():
             row = self.db.execute("SELECT payload FROM cases WHERE id = ?", (case_id,)).fetchone()
         return Case.model_validate_json(row[0]) if row else None
@@ -472,6 +477,7 @@ class Store:
             self.db.commit()
 
     def manual_samples(self) -> list[dict]:
+        """Every timed manual investigation, oldest first (see `tessella calibrate`)."""
         with self._reading():
             rows = self.db.execute(
                 "SELECT at, seconds, filed, signature, note, by, source FROM manual_samples "
@@ -493,6 +499,7 @@ class Store:
                      status: str | None = None, resolution: str | None = None,
                      created: str | None = None, resolved: str | None = None,
                      at: datetime | None = None) -> None:
+        """Record what the board says about a filed ticket (see `tessella sync`)."""
         with self._lock:
             self.db.execute(
                 "INSERT OR REPLACE INTO ticket_outcomes (ticket_key, signature, status, resolution, "
@@ -502,6 +509,7 @@ class Store:
             self.db.commit()
 
     def outcomes(self) -> list[dict]:
+        """The last known outcome of every filed ticket."""
         with self._reading():
             rows = self.db.execute(
                 "SELECT ticket_key, signature, status, resolution, outcome, created, resolved, "
@@ -522,6 +530,7 @@ class Store:
 
     def record_probe(self, flow: str, steps: int, linked: int, kinds: dict[str, int],
                      at: datetime | None = None) -> None:
+        """Record the mutations planned for one flow, by kind."""
         with self._lock:
             self.db.execute(
                 "INSERT INTO probe_plans (at, flow, steps, linked, mutations, kinds) "
@@ -531,6 +540,7 @@ class Store:
             self.db.commit()
 
     def probes(self) -> list[dict]:
+        """Every recorded probe plan, oldest first."""
         with self._reading():
             rows = self.db.execute(
                 "SELECT at, flow, steps, linked, mutations, kinds FROM probe_plans ORDER BY id"
