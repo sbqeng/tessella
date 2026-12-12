@@ -39,7 +39,7 @@ def test_init_style_config_lets_the_reader_through(tmp_path):
         "network": {"allow": ["localhost:11435"]},
     })
     s.data_policy.audit_log = str(tmp_path / "calls.jsonl")
-    assert llm.check("reader", s, []).name == "m"
+    assert llm.authorize_call("reader", s, []).name == "m"
 
 
 # --- re-run ids -----------------------------------------------------------------------
@@ -126,7 +126,7 @@ def _boom(ms, messages, **_):
 def test_model_server_down_gives_unknown_not_a_crash(tmp_path, monkeypatch):
     s = Settings()
     s.data_policy.audit_log = str(tmp_path / "calls.jsonl")
-    monkeypatch.setattr(llm, "_call", _boom)
+    monkeypatch.setattr(llm, "_ask_model", _boom)
     v = agent.decide(_case(), s)
     assert v.category == Category.unknown and "ConnectError" in v.root_cause
 
@@ -155,7 +155,7 @@ def test_one_failing_cluster_does_not_stop_the_run(tmp_path, monkeypatch):
 
 
 def test_timeout_is_passed_to_the_model_call():
-    assert llm.call_options(ModelSettings(timeout_s=42))["timeout"] == 42
+    assert llm.litellm_options(ModelSettings(timeout_s=42))["timeout"] == 42
 
 
 # --- doctor --models ------------------------------------------------------------------

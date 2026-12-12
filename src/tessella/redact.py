@@ -29,5 +29,6 @@ def redact_text(text: str, keys: list[str] | None = None) -> str:
 
 
 def redact_headers(headers: dict[str, str], keys: list[str]) -> dict[str, str]:
+    """The headers with the value of every secret one (named in `keys`) masked."""
     lowered = {k.lower() for k in keys}
     return {h: (MASK if h.lower() in lowered else v) for h, v in headers.items()}

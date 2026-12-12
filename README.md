@@ -888,11 +888,13 @@ tessella/
 ├── deploy/team/              team server: vLLM behind an API key, the queue with reviewer sign-in
 ├── scripts/zero-egress.sh    run Tessella in a network namespace with only loopback
 ├── src/tessella/
-│   ├── cli.py                commands: init, triage, probe, ci, queue, report, calibrate, sync, merge, forget, baseline, export, doctor, bundle, install, mcp
+│   ├── cli/                  the commands, one module per group: triage, ci, dashboard, records, machine, eval, fix, models
+│   ├── ports.py              the interfaces the core depends on (the board)
 │   ├── config.py             tessella.yaml → typed settings (model roles, data policy, ...)
 │   ├── setup/                wizard: the `tessella init` question flow and YAML writer
 │   ├── models.py             Case, Flow, Step, Evidence, Verdict, Draft, Decision
-│   ├── pipeline.py           runs the loop
+│   ├── pipeline.py           runs the loop: recall, gather evidence, judge, draft
+│   ├── board_recall.py       what the board says about earlier decisions (deleted, filed elsewhere)
 │   ├── outcomes.py           what happened to filed tickets: classify Jira resolutions, `tessella sync`
 │   ├── calibrate.py          `tessella calibrate`: timed manual investigations for the time-saved baseline
 │   ├── net.py                the only HTTP client; enforces the network allowlist
@@ -908,8 +910,8 @@ tessella/
 │   ├── draft/                ticket, patch (fixer role), regression
 │   ├── memory/               store (SQLite), vectors (embedding index for similarity recall)
 │   ├── integrations/         llm (model gateway), jira, github, ollama_runtime, ci_comment
-│   ├── queue/                FastAPI + HTMX review UI and its template
-│   └── report/               `tessella report`: the offline HTML dashboard, its template, and timevalue (net time saved)
+│   ├── queue/                the live dashboard: app (wiring), cases and review_links (routes), deciding, housekeeping
+│   └── report/               the dashboard: data (build), panels, cases, saved (time saved), timevalue, the template
 ├── tests/                    unit tests per stage, plus fixtures
 └── examples/demo_shop/       Mosaic Market: a tile shop and its test suite
 ```

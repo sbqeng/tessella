@@ -36,11 +36,13 @@ LEAN_KINDS = {EvidenceKind.log, EvidenceKind.trace, EvidenceKind.artifact,
               EvidenceKind.report, EvidenceKind.rerun}
 
 
-def budget_chars(ms: ModelSettings | None) -> int:
-    ctx = (ms.num_ctx if ms and ms.num_ctx else None) or DEFAULT_CTX
-    budget = max(2000, int((ctx - RESERVED_TOKENS) * CHARS_PER_TOKEN))
-    if ms and ms.max_evidence_tokens:
-        budget = min(budget, max(2000, int(ms.max_evidence_tokens * CHARS_PER_TOKEN)))
+def budget_chars(model: ModelSettings | None) -> int:
+    """How many characters of evidence fit the model's context window, after room for the
+    prompt and the reply, capped by its max_evidence_tokens. At least 2000."""
+    context = (model.num_ctx if model and model.num_ctx else None) or DEFAULT_CTX
+    budget = max(2000, int((context - RESERVED_TOKENS) * CHARS_PER_TOKEN))
+    if model and model.max_evidence_tokens:
+        budget = min(budget, max(2000, int(model.max_evidence_tokens * CHARS_PER_TOKEN)))
     return budget
 
 
@@ -55,6 +57,8 @@ _VOLATILE = [
 
 
 def _masked(line: str) -> str:
+    """A line with the parts that change from run to run (numbers, ids, times) replaced by #, so
+    repeated lines can be folded."""
     for pattern in _VOLATILE:
         line = pattern.sub("#", line)
     return line
@@ -97,6 +101,7 @@ def _frame(line: str) -> str | None:
 
 
 def _indent(line: str) -> int:
+    """How many spaces a line starts with."""
     return len(line) - len(line.lstrip())
 
 
@@ -132,6 +137,7 @@ def shorten_traces(text: str) -> str:
 
 
 def _dropped(run: list[list[str]]) -> list[str]:
+    """A run of library frames as one marker line, unless the marker would not be shorter."""
     if sum(len(body) for body in run) <= 1:
         return [line for body in run for line in body]  # a marker would save nothing
     pad = run[0][0][:_indent(run[0][0])]
@@ -139,10 +145,12 @@ def _dropped(run: list[list[str]]) -> list[str]:
 
 
 def lean(text: str) -> str:
+    """A stack trace or log excerpt with library frames shortened and repeated lines folded."""
     return fold(shorten_traces(text))
 
 
 def trim(text: str, limit: int) -> str:
+    """The text cut to `limit` characters, keeping its start and end and saying how much was cut."""
     if len(text) <= limit:
         return text
     if limit < 80:
@@ -173,6 +181,8 @@ def _shares(case: Case, excerpts: list[str], room: int) -> list[int]:
 
 
 def evidence_pack(case: Case, budget: int | None = None) -> str:
+    """What the reader is sent: the case, then each piece of evidence numbered so the verdict can
+    cite it, fitted into `budget` characters."""
     budget = budget or budget_chars(None)
     head = [f"Case: {case.title}", f"Origin: {case.origin}", f"Message: {case.message}", ""]
     labels = [f"[{i}] {ev.kind}: {ev.summary}" for i, ev in enumerate(case.evidence)]

@@ -45,6 +45,8 @@ def test_file_of(case: Case, repo: str) -> Path | None:
 
 
 def propose(case: Case, settings: Settings, approver=None) -> Draft | None:
+    """A patch to the failing test from the fixer role, as a draft, or None when there is no
+    fixer or no test file."""
     from tessella.integrations import llm
     from tessella.integrations.llm import DataClass
 
@@ -117,6 +119,8 @@ def apply_diff(original: str, diff: str) -> str | None:
 
 
 def _size(root: Path) -> int:
+    """The size of the repository in bytes, without the folders never copied, counting only until
+    it passes MAX_COPY_BYTES."""
     total = 0
     for p in root.rglob("*"):
         if any(part in SKIP for part in p.relative_to(root).parts):

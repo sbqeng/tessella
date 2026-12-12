@@ -15,10 +15,13 @@ log = logging.getLogger("tessella.net")
 
 
 class EgressBlocked(RuntimeError):
+    """A connection to a host that is not on the network allowlist (or not allowed offline)."""
+
     pass
 
 
 def _host_key(url: str) -> tuple[str, str]:
+    """The host of a URL, and the host with its port when the URL names one."""
     parts = urlsplit(url)
     host = parts.hostname or ""
     port = f"{host}:{parts.port}" if parts.port else host
@@ -31,10 +34,14 @@ LOOPBACK = ("localhost", "127.0.0.1", "::1")
 
 
 def _spellings(host: str) -> tuple[str, ...]:
+    """The ways this host may be written in the allowlist: every loopback name for a loopback
+    host."""
     return LOOPBACK if host.lower() in LOOPBACK else (host,)
 
 
 def is_allowed(url: str, allow: list[str]) -> bool:
+    """May Tessella connect to this URL? The host, or host:port, must be on the allowlist;
+    localhost, 127.0.0.1 and ::1 count as one host."""
     host, host_port = _host_key(url)
     port = host_port[len(host):]  # ":11435" or ""
     for name in _spellings(host):
@@ -45,11 +52,14 @@ def is_allowed(url: str, allow: list[str]) -> bool:
 
 
 class GuardedTransport(httpx.HTTPTransport):
+    """An HTTP transport that refuses every request to a host not on the allowlist."""
+
     def __init__(self, allow: list[str], **kw):
         super().__init__(**kw)
         self.allow = allow
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
+        """Send the request if its host is allowed; raise EgressBlocked if not."""
         if not is_allowed(str(request.url), self.allow):
             log.warning("blocked outbound call to %s", request.url.host)
             raise EgressBlocked(f"{request.url.host} is not in network.allow")

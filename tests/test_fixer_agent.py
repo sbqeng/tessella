@@ -62,7 +62,7 @@ def _replies(monkeypatch, *steps):
         sent.append(messages[-1]["content"])
         return json.dumps(next(it)), 1
 
-    monkeypatch.setattr(llm, "_call", call)
+    monkeypatch.setattr(llm, "_ask_model", call)
     return sent
 
 

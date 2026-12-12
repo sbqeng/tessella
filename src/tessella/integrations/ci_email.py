@@ -13,6 +13,7 @@ from urllib.parse import quote
 
 from tessella.config import Email
 from tessella.net import is_allowed
+from tessella.words import plural
 
 _LABEL = {"product_bug": "Product bug", "test_bug": "Test bug", "flaky": "Flaky", "environment": "Environment",
           "test_data": "Test data", "unknown": "Unclear", "not judged": "Not judged"}
@@ -20,17 +21,13 @@ _HUE = {"product_bug": "#2a78d6", "test_bug": "#eb6834", "flaky": "#1baf7a", "en
         "test_data": "#d55181", "unknown": "#7d8791", "filed": "#46525d", "none": "#7d8791"}
 
 
-def _plural(n: int, one: str) -> str:
-    return f"{n} {one}{'' if n == 1 else 's'}"
-
-
-def subject(d: dict, ctx: dict) -> str:
+def subject(findings: dict, run_context: dict) -> str:
     """One line a person can triage from the inbox. Built from counts and CI names only."""
-    where = " ".join(p for p in (ctx.get("repo"), ctx.get("change")) if p)
-    total = sum(d["counts"].values())
-    parts = [_plural(n, _LABEL[c].lower()) if c in ("product_bug", "test_bug")
-             else f"{n} {_LABEL.get(c, c).lower()}" for c, n in d["counts"].items()]
-    found = f"{_plural(total, 'failed test')}: {', '.join(parts)}" if total else "no failures"
+    where = " ".join(p for p in (run_context.get("repo"), run_context.get("change")) if p)
+    total = sum(findings["counts"].values())
+    parts = [plural(n, _LABEL[c].lower()) if c in ("product_bug", "test_bug")
+             else f"{n} {_LABEL.get(c, c).lower()}" for c, n in findings["counts"].items()]
+    found = f"{plural(total, 'failed test')}: {', '.join(parts)}" if total else "no failures"
     return " ".join(f"[Tessella] {where + ': ' if where else ''}{found}".split())
 
 
@@ -57,39 +54,41 @@ def _links_for(row: dict, run: str | None, queue: str | None, drafts: str | None
 
 
 def _short(text: str, limit: int = 400) -> str:
+    """Text on one line, cut at `limit` characters."""
     line = " ".join((text or "").split())
     return line if len(line) <= limit else line[:limit - 1] + "…"
 
 
-def text_body(d: dict, ctx: dict, links: list[tuple[str, str]], run: str | None = None,
+def text_body(findings: dict, run_context: dict, links: list[tuple[str, str]], run: str | None = None,
               drafts: str | None = None) -> str:
     """The plain-text part, for mail clients that do not show HTML."""
-    lines = [d["headline"] or "Tessella run summary", ""]
-    where = [v for v in (ctx.get("repo"), ctx.get("change"), ctx.get("branch"), ctx.get("commit")) if v]
+    lines = [findings["headline"] or "Tessella run summary", ""]
+    where = [v for v in (run_context.get("repo"), run_context.get("change"), run_context.get("branch"), run_context.get("commit")) if v]
     if where:
         lines += [" / ".join(where), ""]
-    if d["note"]:
-        lines += [d["note"], ""]
+    if findings["note"]:
+        lines += [findings["note"], ""]
     if links:
         lines += ["REPORTS", *[f"  {name}: {url}" for name, url in links], ""]
-    if run and any(r.get("open") for r in d["rows"]):
+    if run and any(r.get("open") for r in findings["rows"]):
         lines += ["DECIDE ON YOUR MACHINE", f"  tessella review {run}", ""]
-    if d["rows"]:
+    if findings["rows"]:
         lines.append("FAILURES")
-    for r in d["rows"]:
+    for r in findings["rows"]:
         lines += [f"* {r['title']}", f"  Verdict: {r['verdict']}", f"  Cause: {_short(r['cause'])}"]
         if r["fix"]:
             lines.append(f"  Suggested fix: {_short(r['fix'])}")
         lines += [f"  Board: {_short(r['board'])}"]
-        lines += [f"  {name}: {url}" for name, url in _links_for(r, run, d.get("queue_url"), drafts)]
+        lines += [f"  {name}: {url}" for name, url in _links_for(r, run, findings.get("queue_url"), drafts)]
         lines.append("")
-    if d["more"]:
-        lines += [f"And {d['more']} more failures: see the full report.", ""]
+    if findings["more"]:
+        lines += [f"And {findings['more']} more failures: see the full report.", ""]
     lines.append("Nothing is filed to the board without a person approving it.")
     return "\n".join(lines)
 
 
 def _field(name: str, value: str) -> str:
+    """One labelled row of a failure's card, or nothing when the value is empty."""
     if not value:
         return ""
     return ('<tr><td style="padding:3px 12px 3px 0;color:#6b7680;font-size:13px;vertical-align:top;'
@@ -98,6 +97,7 @@ def _field(name: str, value: str) -> str:
 
 
 def _failure(r: dict, buttons: list[tuple[str, str]]) -> str:
+    """One failure's card in the email: its verdict, fields and buttons."""
     hue = _HUE.get(r["category"], "#7d8791")
     label = _LABEL.get(r["category"], r["verdict"]) if r["category"] not in ("none", "filed") else r["verdict"]
     tests = len(r["tests"])
@@ -117,41 +117,44 @@ def _failure(r: dict, buttons: list[tuple[str, str]]) -> str:
 
 
 def _button(name: str, url: str, first: bool) -> str:
+    """A link styled as a button; the first one is filled."""
     bg, fg = ("#121920", "#ffffff") if first else ("#ffffff", "#121920")
     return (f'<a href="{escape(url, quote=True)}" style="display:inline-block;margin:0 8px 8px 0;padding:9px 14px;'
             f'background:{bg};color:{fg};border:1px solid #121920;border-radius:6px;font-size:14px;'
             f'font-weight:600;text-decoration:none">{escape(name)}</a>')
 
 
-def html_body(d: dict, ctx: dict, links: list[tuple[str, str]], run: str | None = None,
+def html_body(findings: dict, run_context: dict, links: list[tuple[str, str]], run: str | None = None,
               drafts: str | None = None) -> str:
-    where = " &middot; ".join(escape(v) for v in (ctx.get("repo"), ctx.get("change"), ctx.get("branch"), ctx.get("commit")) if v)
+    """The email as HTML: the counts, each failure's card and the links. Plain inline styles, no
+    scripts, no images."""
+    where = " &middot; ".join(escape(v) for v in (run_context.get("repo"), run_context.get("change"), run_context.get("branch"), run_context.get("commit")) if v)
     tiles = "".join(
         f'<td style="padding:0 16px 0 0;font-size:13px;color:#46525d"><b style="font-size:20px;'
         f'color:{_HUE.get(c, "#7d8791")}">{n}</b> {escape(_LABEL.get(c, c))}</td>'
-        for c, n in d["counts"].items())
-    note = f'<p style="margin:0 0 14px;font-size:13px;color:#6b7680">{escape(d["note"])}</p>' if d["note"] else ""
+        for c, n in findings["counts"].items())
+    note = f'<p style="margin:0 0 14px;font-size:13px;color:#6b7680">{escape(findings["note"])}</p>' if findings["note"] else ""
     buttons = "".join(_button(n, u, i == 0) for i, (n, u) in enumerate(links))
     reports = (f'<h2 style="margin:18px 0 8px;font-size:12px;letter-spacing:.05em;text-transform:uppercase;'
                f'color:#6b7680">Reports</h2><div>{buttons}</div>') if links else ""
-    failures = "".join(_failure(r, _links_for(r, run, d.get("queue_url"), drafts)) for r in d["rows"])
+    failures = "".join(_failure(r, _links_for(r, run, findings.get("queue_url"), drafts)) for r in findings["rows"])
     decide = (f'<h2 style="margin:18px 0 8px;font-size:12px;letter-spacing:.05em;text-transform:uppercase;'
               f'color:#6b7680">Decide on your machine</h2><p style="margin:0 0 6px;font-size:13px;color:#46525d">'
               f'Read a draft from the buttons below. To approve or reject, run:</p>'
               f'<code style="display:block;padding:9px 11px;background:#eef1f4;border-radius:6px;font-size:12px;'
               f'color:#121920;word-break:break-all">tessella review {escape(run)}</code>'
-              if run and not d.get("queue_url") and any(r.get("open") for r in d["rows"]) else "")
+              if run and not findings.get("queue_url") and any(r.get("open") for r in findings["rows"]) else "")
     title = ('<h2 style="margin:12px 0 8px;font-size:12px;letter-spacing:.05em;text-transform:uppercase;'
              'color:#6b7680">Failures</h2>') if failures else ""
-    more = (f'<p style="margin:0 0 12px;font-size:13px;color:#6b7680">And {d["more"]} more failures: '
-            'see the full report.</p>') if d["more"] else ""
+    more = (f'<p style="margin:0 0 12px;font-size:13px;color:#6b7680">And {findings["more"]} more failures: '
+            'see the full report.</p>') if findings["more"] else ""
     return f"""<!doctype html><html><body style="margin:0;padding:0;background:#eef1f4;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:20px 12px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:640px">
 <tr><td style="background:#fff;border:1px solid #dde2e7;border-radius:8px;padding:18px 20px">
 <div style="font-size:13px;font-weight:700;color:#121920">Tessella run summary</div>
 <div style="font-size:12px;color:#6b7680;padding:2px 0 12px;word-break:break-word">{where}</div>
-<h1 style="margin:0 0 14px;font-size:18px;line-height:1.35;font-weight:650;color:#121920">{escape(d['headline'] or 'Run finished')}</h1>
+<h1 style="margin:0 0 14px;font-size:18px;line-height:1.35;font-weight:650;color:#121920">{escape(findings['headline'] or 'Run finished')}</h1>
 {note}<table role="presentation" cellpadding="0" cellspacing="0"><tr>{tiles}</tr></table>
 {reports}{decide}
 </td></tr>
@@ -161,28 +164,28 @@ def html_body(d: dict, ctx: dict, links: list[tuple[str, str]], run: str | None 
 </table></td></tr></table></body></html>"""
 
 
-def send(cfg: Email, subject_line: str, text: str, html: str, allow: list[str]) -> None:
+def send(mail: Email, subject_line: str, text: str, html: str, allow: list[str]) -> None:
     """Send one message. Raises on any problem; the caller reports it and carries on."""
-    if not cfg.to or not cfg.host:
+    if not mail.to or not mail.host:
         raise ValueError("no recipients or SMTP host")
-    if not is_allowed(f"smtp://{cfg.host}:{cfg.port}", allow):
-        raise PermissionError(f"add {cfg.host} to network.allow")
-    user, password = cfg.username, cfg.password
+    if not is_allowed(f"smtp://{mail.host}:{mail.port}", allow):
+        raise PermissionError(f"add {mail.host} to network.allow")
+    user, password = mail.username, mail.password
     message = EmailMessage()
     message["Subject"] = subject_line
-    message["From"] = cfg.sender or user or "tessella@localhost"
-    message["To"] = ", ".join(cfg.to)
+    message["From"] = mail.sender or user or "tessella@localhost"
+    message["To"] = ", ".join(mail.to)
     message.set_content(text)
     message.add_alternative(html, subtype="html")
     context = ssl.create_default_context()
     # A fixed greeting name: looking up this machine's own name can stall for minutes, and
     # the mail server has no need for it.
-    if cfg.tls == "ssl":
-        client = smtplib.SMTP_SSL(cfg.host, cfg.port, timeout=30, context=context, local_hostname="localhost")
+    if mail.tls == "ssl":
+        client = smtplib.SMTP_SSL(mail.host, mail.port, timeout=30, context=context, local_hostname="localhost")
     else:
-        client = smtplib.SMTP(cfg.host, cfg.port, timeout=30, local_hostname="localhost")
+        client = smtplib.SMTP(mail.host, mail.port, timeout=30, local_hostname="localhost")
     with client:
-        if cfg.tls == "starttls":
+        if mail.tls == "starttls":
             client.starttls(context=context)
         if user and password:
             client.login(user, password)

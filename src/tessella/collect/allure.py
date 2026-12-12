@@ -44,15 +44,20 @@ def _times(data: dict) -> tuple[datetime | None, datetime | None]:
     `time`, raw results at the top level, both in epoch milliseconds."""
     t = data.get("time") or data
 
-    def at(ms):
-        return datetime.fromtimestamp(ms / 1000) if isinstance(ms, (int, float)) and ms > 0 else None
-    return at(t.get("start")), at(t.get("stop"))
+    def from_epoch_ms(value):
+        """A local time from epoch milliseconds, or None when the value is missing or zero."""
+        return datetime.fromtimestamp(value / 1000) if isinstance(value, (int, float)) and value > 0 else None
+    return from_epoch_ms(t.get("start")), from_epoch_ms(t.get("stop"))
 
 
 class AllureReader:
+    """Reads Allure results or a generated Allure report into Cases, one per failed test."""
+
     name = "allure"
 
     def _files(self, path: Path) -> list[Path]:
+        """The test-case files of a generated report, or the result files of raw allure-results,
+        sorted."""
         if not path.is_dir():
             return []
         generated = path / "data" / "test-cases"
@@ -61,9 +66,11 @@ class AllureReader:
         return sorted(path.glob("*-result.json"))
 
     def can_read(self, path: Path) -> bool:
+        """Is this path Allure results or a generated Allure report?"""
         return bool(self._files(path))
 
     def read(self, path: Path, redact_keys: list[str]) -> list[Case]:
+        """One Case per failed or broken test, with the values of `redact_keys` masked."""
         cases: list[Case] = []
         for f in self._files(path):
             data = json.loads(f.read_text())

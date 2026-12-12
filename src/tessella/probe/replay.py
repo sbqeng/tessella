@@ -17,12 +17,15 @@ from tessella.probe.oracles import Result
 
 
 def baseline(flow: Flow, base_url: str, allow: list[str]) -> list[Result]:
+    """Not built yet: replay the flow unchanged, for the responses to compare against."""
     raise NotImplementedError("v2: replay the flow unchanged to get baseline responses")
 
 
 def run_mutation(flow: Flow, mutation: Mutation, base_url: str, allow: list[str]) -> Result:
+    """Not built yet: replay the steps before, send the changed step, read the state back."""
     raise NotImplementedError("v2: replay prefix, apply mutation, read back state")
 
 
 def still_fails(flow: Flow, steps: list[int], base_url: str, allow: list[str]) -> bool:
+    """Not built yet: does the smaller set of steps still show the bug?"""
     raise NotImplementedError("v2: used by shrink.ddmin to confirm a smaller repro")

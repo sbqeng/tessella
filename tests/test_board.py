@@ -50,15 +50,15 @@ def test_near_duplicate_and_not_filed_and_no_ticket():
 
 def test_an_approval_that_filed_nothing_is_judged_again_once_a_board_exists():
     from tessella.config import Settings
-    from tessella.pipeline import _filed_nothing
+    from tessella.board_recall import filed_nothing
 
     nothing = Decision(action=Action.approve, by="sdet", at=datetime(2026, 10, 18))
     filed = _filed("KAN-7")
     rejected = Decision(action=Action.reject, by="sdet", at=datetime(2026, 10, 18))
     jira = Settings(board="jira", jira={"url": "https://x.atlassian.net", "project": "KAN"})
-    assert _filed_nothing(jira, nothing)
-    assert not _filed_nothing(jira, filed) and not _filed_nothing(jira, rejected)
-    assert not _filed_nothing(Settings(), nothing)  # still no board: the approval stands
+    assert filed_nothing(jira, nothing)
+    assert not filed_nothing(jira, filed) and not filed_nothing(jira, rejected)
+    assert not filed_nothing(Settings(), nothing)  # still no board: the approval stands
 
     result = RunResult(clusters={"f": [_case("f", Category.flaky, draft=False)]},
                        reopened={"f": nothing})
@@ -114,7 +114,7 @@ def test_a_measured_time_does_not_change_the_failures_identity():
 def test_screenshots_survive_the_report_being_rebuilt(tmp_path):
     from tessella.config import Settings
     from tessella.models import Evidence, EvidenceKind
-    from tessella.pipeline import _keep_screenshots
+    from tessella.investigate.gather import keep_screenshots
 
     shot = tmp_path / "report" / "a.png"
     shot.parent.mkdir()
@@ -123,7 +123,7 @@ def test_screenshots_survive_the_report_being_rebuilt(tmp_path):
     case = _case("c1", draft=False)
     case.screenshots = [str(shot), "gone.png"]
     case.evidence = [Evidence(kind=EvidenceKind.visual_diff, summary="d", image=str(shot))]
-    _keep_screenshots(case, s)
+    keep_screenshots(case, s)
     shot.unlink()
     assert Path(case.screenshots[0]).read_bytes() == b"png"
     assert case.screenshots[1] == "gone.png"  # already missing: left as it was

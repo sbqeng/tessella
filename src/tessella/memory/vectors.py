@@ -29,12 +29,16 @@ def text_for(case: Case) -> str:
 
 
 def cosine(a: list[float], b: list[float]) -> float:
+    """How alike two vectors point, from -1 to 1; 0 when either is empty."""
     dot = sum(x * y for x, y in zip(a, b))
     na, nb = math.sqrt(sum(x * x for x in a)), math.sqrt(sum(y * y for y in b))
     return dot / (na * nb) if na and nb else 0.0
 
 
 class VectorIndex:
+    """Embeddings of reviewed failures, by signature and embedding model, in their own SQLite
+    file. Derived data: it can always be rebuilt."""
+
     def __init__(self, path: str | Path):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(path), check_same_thread=False)
@@ -44,11 +48,13 @@ class VectorIndex:
                             "case_id TEXT, vector TEXT, PRIMARY KEY (signature, model))")
 
     def add(self, signature: str, case_id: str, vector: list[float], model: str) -> None:
+        """Store (or replace) the vector of one failure for one model."""
         with self._lock, self.db:
             self.db.execute("INSERT OR REPLACE INTO vectors VALUES (?, ?, ?, ?)",
                             (signature, model, case_id, json.dumps(vector)))
 
     def has(self, signature: str, model: str) -> bool:
+        """Is there a vector for this failure from this model?"""
         with self._lock:
             return self.db.execute("SELECT 1 FROM vectors WHERE signature = ? AND model = ?",
                                    (signature, model)).fetchone() is not None

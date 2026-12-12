@@ -31,11 +31,14 @@ class NoAccess(RuntimeError):
     """A token is missing or was refused; the message says which one."""
 
 
-def _basic(user: str, secret: str) -> str:
+def _basic_auth(user: str, secret: str) -> str:
+    """An HTTP Basic Authorization header value."""
     return "Basic " + base64.b64encode(f"{user}:{secret}".encode()).decode()
 
 
-def _need(*names: str) -> str:
+def _env_secret(*names: str) -> str:
+    """The first of these environment variables that is set. Raises NoAccess naming the first one
+    when none is."""
     for name in names:
         if os.environ.get(name):
             return os.environ[name]
@@ -43,6 +46,8 @@ def _need(*names: str) -> str:
 
 
 def _github_token() -> str:
+    """A GitHub token from GITHUB_TOKEN, GH_TOKEN or the gh command line. Raises NoAccess when
+    there is none."""
     for name in ("GITHUB_TOKEN", "GH_TOKEN"):
         if os.environ.get(name):
             return os.environ[name]
@@ -54,14 +59,14 @@ def _github_token() -> str:
     raise NoAccess("Set GITHUB_TOKEN (a token with read access to Actions) or sign in with `gh auth login`.")
 
 
-def _get(url: str, headers: dict[str, str], own: tuple[str, ...]) -> bytes:
+def _get(url: str, headers: dict[str, str], own_hosts: tuple[str, ...]) -> bytes:
     """GET with redirects by hand: a token goes only to the provider's own hosts, and each
     host is admitted for this one request."""
     for _ in range(6):
         host = urlsplit(url).hostname or ""
-        if not (host in own or host.endswith(_STORAGE)):
+        if not (host in own_hosts or host.endswith(_STORAGE)):
             raise net.EgressBlocked(f"refused a redirect to {host}")
-        sent = headers if host in own or host.endswith(".visualstudio.com") else {}
+        sent = headers if host in own_hosts or host.endswith(".visualstudio.com") else {}
         with net.client([host], timeout=120, headers=sent) as c, c.stream("GET", url) as r:
             if r.is_redirect:
                 url = urljoin(url, r.headers["location"])
@@ -80,93 +85,101 @@ def _get(url: str, headers: dict[str, str], own: tuple[str, ...]) -> bytes:
     raise ValueError("too many redirects")
 
 
-def _json(url: str, headers: dict[str, str], own: tuple[str, ...]):
+def _get_json(url: str, headers: dict[str, str], own_hosts: tuple[str, ...]):
+    """A download parsed as JSON."""
     import json
 
-    return json.loads(_get(url, headers, own))
+    return json.loads(_get(url, headers, own_hosts))
 
 
-def _github(url, m) -> list[bytes]:
+def _from_github(url, link_parts) -> list[bytes]:
+    """The tessella-db artifact of a GitHub Actions run, as a zip."""
     parts = urlsplit(url)
     api = "https://api.github.com" if parts.hostname == "github.com" else f"https://{parts.netloc}/api/v3"
     headers = {"Authorization": f"Bearer {_github_token()}", "Accept": "application/vnd.github+json"}
-    own = (urlsplit(api).hostname, )
-    listing = _json(f"{api}/repos/{m['repo']}/actions/runs/{m['run']}/artifacts?name={ARTIFACT}", headers, own)
+    own_hosts = (urlsplit(api).hostname, )
+    listing = _get_json(f"{api}/repos/{link_parts['repo']}/actions/runs/{link_parts['run']}/artifacts?name={ARTIFACT}", headers, own_hosts)
     found = [a for a in listing.get("artifacts", []) if not a.get("expired")]
     if not found:
-        raise FileNotFoundError(f"run {m['run']} has no {ARTIFACT} artifact, or it has expired")
-    return [_get(found[0]["archive_download_url"], headers, own)]
+        raise FileNotFoundError(f"run {link_parts['run']} has no {ARTIFACT} artifact, or it has expired")
+    return [_get(found[0]["archive_download_url"], headers, own_hosts)]
 
 
-def _gitlab(url, m) -> list[bytes]:
+def _from_gitlab(url, link_parts) -> list[bytes]:
+    """The artifacts of a GitLab job, or of every job of a pipeline that has them, as zips."""
     parts = urlsplit(url)
-    api = f"https://{parts.netloc}/api/v4/projects/{quote(m['project'], safe='')}"
-    headers = {"PRIVATE-TOKEN": _need("GITLAB_TOKEN")}
-    own = (parts.hostname, )
-    if m.get("job"):
-        ids = [m["job"]]
+    api = f"https://{parts.netloc}/api/v4/projects/{quote(link_parts['project'], safe='')}"
+    headers = {"PRIVATE-TOKEN": _env_secret("GITLAB_TOKEN")}
+    own_hosts = (parts.hostname, )
+    if link_parts.get("job"):
+        ids = [link_parts["job"]]
     else:
-        jobs = _json(f"{api}/pipelines/{m['pipeline']}/jobs?per_page=100", headers, own)
+        jobs = _get_json(f"{api}/pipelines/{link_parts['pipeline']}/jobs?per_page=100", headers, own_hosts)
         ids = [j["id"] for j in jobs if any(a.get("file_type") == "archive" for a in j.get("artifacts", []))]
-    return [_get(f"{api}/jobs/{i}/artifacts", headers, own) for i in ids]
+    return [_get(f"{api}/jobs/{i}/artifacts", headers, own_hosts) for i in ids]
 
 
-def _azure(url, m) -> list[bytes]:
+def _from_azure(url, link_parts) -> list[bytes]:
+    """The tessella-db artifact of an Azure DevOps build, as a zip."""
     parts = urlsplit(url)
     build = parse_qs(parts.query).get("buildId", [""])[0]
     if not build.isdigit():
         raise ValueError("that Azure DevOps link has no buildId")
-    headers = {"Authorization": _basic("", _need("AZURE_DEVOPS_PAT", "AZURE_DEVOPS_EXT_PAT"))}
-    own = (parts.hostname, "dev.azure.com")
-    base = f"https://{parts.netloc}/{m['path']}/_apis/build/builds/{build}/artifacts"
-    found = _json(f"{base}?artifactName={ARTIFACT}&api-version=7.1", headers, own)
-    return [_get(found["resource"]["downloadUrl"], headers, own)]
+    headers = {"Authorization": _basic_auth("", _env_secret("AZURE_DEVOPS_PAT", "AZURE_DEVOPS_EXT_PAT"))}
+    own_hosts = (parts.hostname, "dev.azure.com")
+    base = f"https://{parts.netloc}/{link_parts['path']}/_apis/build/builds/{build}/artifacts"
+    found = _get_json(f"{base}?artifactName={ARTIFACT}&api-version=7.1", headers, own_hosts)
+    return [_get(found["resource"]["downloadUrl"], headers, own_hosts)]
 
 
-def _jenkins(url, m) -> list[bytes]:
+def _from_jenkins(url, link_parts) -> list[bytes]:
+    """Every artifact of a Jenkins build, as one zip."""
     parts = urlsplit(url)
-    headers = {"Authorization": _basic(_need("JENKINS_USER"), _need("JENKINS_TOKEN"))}
-    return [_get(f"{parts.scheme}://{parts.netloc}{m['build']}/artifact/*zip*/archive.zip", headers, (parts.hostname, ))]
+    headers = {"Authorization": _basic_auth(_env_secret("JENKINS_USER"), _env_secret("JENKINS_TOKEN"))}
+    return [_get(f"{parts.scheme}://{parts.netloc}{link_parts['build']}/artifact/*zip*/archive.zip", headers, (parts.hostname, ))]
 
 
-def _circle(url, m) -> list[tuple[str, bytes]]:
-    vcs = {"github": "gh", "bitbucket": "bb"}.get(m["vcs"], m["vcs"])
-    headers = {"Circle-Token": _need("CIRCLE_TOKEN")}
-    own = ("circleci.com", )
-    items = _json(f"https://circleci.com/api/v2/project/{vcs}/{m['slug']}/{m['job']}/artifacts", headers, own)
-    return [(i["path"], _get(i["url"], headers, own)) for i in items.get("items", [])
+def _from_circleci(url, link_parts) -> list[tuple[str, bytes]]:
+    """The database and screenshots of a CircleCI job, as (path, bytes) pairs."""
+    vcs = {"github": "gh", "bitbucket": "bb"}.get(link_parts["vcs"], link_parts["vcs"])
+    headers = {"Circle-Token": _env_secret("CIRCLE_TOKEN")}
+    own_hosts = ("circleci.com", )
+    items = _get_json(f"https://circleci.com/api/v2/project/{vcs}/{link_parts['slug']}/{link_parts['job']}/artifacts", headers, own_hosts)
+    return [(i["path"], _get(i["url"], headers, own_hosts)) for i in items.get("items", [])
             if i["path"].endswith(DATABASE) or "/screenshots/" in f"/{i['path']}"]
 
 
 _PROVIDERS = (
-    (re.compile(r"/(?P<repo>[^/]+/[^/]+)/actions/runs/(?P<run>\d+)"), _github),
-    (re.compile(r"/(?P<project>.+?)/-/pipelines/(?P<pipeline>\d+)"), _gitlab),
-    (re.compile(r"/(?P<project>.+?)/-/jobs/(?P<job>\d+)"), _gitlab),
-    (re.compile(r"/(?P<path>.+?)/_build/results"), _azure),
-    (re.compile(r"/pipelines/(?P<vcs>[^/]+)/(?P<slug>[^/]+/[^/]+)/\d+/workflows/[^/]+/jobs/(?P<job>\d+)"), _circle),
-    (re.compile(r"(?P<build>(?:/[^/]+)*?/job/[^/]+(?:/job/[^/]+)*/\d+)"), _jenkins),
+    (re.compile(r"/(?P<repo>[^/]+/[^/]+)/actions/runs/(?P<run>\d+)"), _from_github),
+    (re.compile(r"/(?P<project>.+?)/-/pipelines/(?P<pipeline>\d+)"), _from_gitlab),
+    (re.compile(r"/(?P<project>.+?)/-/jobs/(?P<job>\d+)"), _from_gitlab),
+    (re.compile(r"/(?P<path>.+?)/_build/results"), _from_azure),
+    (re.compile(r"/pipelines/(?P<vcs>[^/]+)/(?P<slug>[^/]+/[^/]+)/\d+/workflows/[^/]+/jobs/(?P<job>\d+)"), _from_circleci),
+    (re.compile(r"(?P<build>(?:/[^/]+)*?/job/[^/]+(?:/job/[^/]+)*/\d+)"), _from_jenkins),
 )
 
 
-def _match(link: str):
+def _provider_for(link: str):
+    """The download function for a CI run link, and the parts of the link it needs. Raises
+    ValueError for a link it does not know."""
     parts = urlsplit(link)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise ValueError(f"not a link to a CI run: {link}")
     for pattern, provider in _PROVIDERS:
-        m = pattern.match(parts.path)
-        if m:
-            return provider, m.groupdict()
+        link_parts = pattern.match(parts.path)
+        if link_parts:
+            return provider, link_parts.groupdict()
     raise ValueError("not a CI run link Tessella knows. Download the "
                      f"{ARTIFACT} artifact and give its path instead.")
 
 
 def host_of(link: str) -> str:
     """The host a link would download from. Raises ValueError for one it cannot read."""
-    _match(link)
+    _provider_for(link)
     return urlsplit(link).hostname or ""
 
 
-def _safe(name: str) -> PurePosixPath | None:
+def _safe_path(name: str) -> PurePosixPath | None:
     """Only `tessella.sqlite` and `screenshots/<case>/<image>`, wherever the artifact nests
     them. Nothing else in an archive is written, and nothing can land outside `folder`."""
     parts = PurePosixPath(name.replace("\\", "/")).parts
@@ -181,10 +194,12 @@ def _safe(name: str) -> PurePosixPath | None:
     return None
 
 
-def _store(files, folder: Path) -> bool:
+def _save_files(files, folder: Path) -> bool:
+    """Write the files under `folder`, skipping unsafe paths. True if the database was among
+    them."""
     found = False
     for name, data in files:
-        target = _safe(name)
+        target = _safe_path(name)
         if target is None:
             continue
         path = folder / target
@@ -195,18 +210,21 @@ def _store(files, folder: Path) -> bool:
 
 
 def _unzip(data: bytes):
+    """The (name, bytes) of each safe file in a zip."""
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         for info in archive.infolist():
-            if not info.is_dir() and _safe(info.filename) is not None:
+            if not info.is_dir() and _safe_path(info.filename) is not None:
                 yield info.filename, archive.read(info)
 
 
 def _from_disk(path: Path, folder: Path) -> bool:
+    """Copy a run already on disk (a folder, a zip, or the database itself) into `folder`. True
+    if the database was found."""
     if path.is_dir():
-        return _store(((str(f.relative_to(path)), f.read_bytes()) for f in path.rglob("*") if f.is_file()), folder)
+        return _save_files(((str(f.relative_to(path)), f.read_bytes()) for f in path.rglob("*") if f.is_file()), folder)
     if zipfile.is_zipfile(path):
-        return _store(_unzip(path.read_bytes()), folder)
-    return _store([(DATABASE, path.read_bytes())], folder)
+        return _save_files(_unzip(path.read_bytes()), folder)
+    return _save_files([(DATABASE, path.read_bytes())], folder)
 
 
 def fetch(source: str, folder: Path) -> None:
@@ -217,10 +235,10 @@ def fetch(source: str, folder: Path) -> None:
             raise FileNotFoundError(f"no such file: {source}")
         found = _from_disk(path, folder)
     else:
-        provider, m = _match(source)
-        got = provider(source, m)
+        provider, link_parts = _provider_for(source)
+        got = provider(source, link_parts)
         files = got if got and isinstance(got[0], tuple) else [f for blob in got for f in _unzip(blob)]
-        found = _store(files, folder)
+        found = _save_files(files, folder)
     if not found:
         raise FileNotFoundError(f"no {DATABASE} in that {'artifact' if '://' in source else 'path'}")
     if not (folder / DATABASE).read_bytes().startswith(b"SQLite format 3"):

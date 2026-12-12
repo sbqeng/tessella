@@ -39,8 +39,10 @@ def label(case: Case, d: Decision) -> tuple[Category, bool] | None:
     return None
 
 
-def record(case: Case, d: Decision, budget: int) -> dict | None:
-    picked = label(case, d)
+def record(case: Case, decision: Decision, budget: int) -> dict | None:
+    """One training example from a reviewed failure: the evidence pack and the verdict the
+    reviewer agreed with. None when the decision names no category."""
+    picked = label(case, decision)
     if picked is None:
         return None
     category, corrected = picked
@@ -56,9 +58,9 @@ def record(case: Case, d: Decision, budget: int) -> dict | None:
     return {"messages": [{"role": "system", "content": prompts.CLASSIFY_SYSTEM},
                          {"role": "user", "content": prompts.evidence_pack(case, budget)},
                          {"role": "assistant", "content": json.dumps(answer)}],
-            "meta": {"signature": case.signature, "test": case.title, "action": d.action.value,
-                     "reason": d.reason.value if d.reason else None, "corrected": corrected,
-                     "at": d.at.isoformat()}}
+            "meta": {"signature": case.signature, "test": case.title, "action": decision.action.value,
+                     "reason": decision.reason.value if decision.reason else None, "corrected": corrected,
+                     "at": decision.at.isoformat()}}
 
 
 def export(settings: Settings, store: Store, out: str | Path, limit: int = 100_000) -> dict:

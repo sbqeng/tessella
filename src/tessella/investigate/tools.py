@@ -12,6 +12,7 @@ from __future__ import annotations
 import threading
 
 from tessella.config import Settings
+from tessella.investigate.vision import describe_region
 from tessella.models import Case, Evidence, EvidenceKind
 
 # Re-runs share the test environment: never two at once, even when clusters are judged
@@ -32,6 +33,7 @@ DESCRIPTIONS = {
 
 
 def _green(settings: Settings) -> str | None:
+    """The commit to diff against: inputs.green_ref, or the last triage that saw no failures."""
     if settings.inputs.green_ref:
         return settings.inputs.green_ref
     from tessella.memory.store import Store
@@ -83,8 +85,6 @@ def run(tool: str, argument: str, case: Case, settings: Settings,
             ev = test_source.around(case, repo, int(argument), 30, settings.redact) or ev
         return ev
     if tool == "screenshot_region":
-        from tessella.verdict.vision import describe_region
-
         return describe_region(case, settings, argument or "center", approver)
     if tool == "rerun_detail":
         from tessella.investigate.rerun import run_once

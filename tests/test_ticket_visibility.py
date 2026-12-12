@@ -67,18 +67,18 @@ def test_triage_json_carries_each_decision_and_ticket(tmp_path, monkeypatch):
     assert data["recalled"] == 1
 
 
-def test_ticket_cell_links_the_key_and_explains_rejections():
-    from tessella.cli import _ticket_cell
+def testticket_cell_links_the_key_and_explains_rejections():
+    from tessella.cli.triage import ticket_cell
 
     lead = Case(id="c", origin=Origin.test_failure, title="t", signature="s")
-    approved = _ticket_cell(lead, Decision(action=Action.approve, by="a", at=datetime(2026, 10, 18),
+    approved = ticket_cell(lead, Decision(action=Action.approve, by="a", at=datetime(2026, 10, 18),
                                            ticket_key="KAN-7", ticket_url="https://j/KAN-7"))
     assert approved.plain == "KAN-7 · approved 18 Oct"
     assert approved.spans[0].style.link == "https://j/KAN-7"
-    rejected = _ticket_cell(lead, Decision(action=Action.reject, by="a", at=datetime(2026, 10, 18),
+    rejected = ticket_cell(lead, Decision(action=Action.reject, by="a", at=datetime(2026, 10, 18),
                                            reason=RejectReason.flaky))
     assert rejected.plain == "rejected 18 Oct (flaky)"
-    assert _ticket_cell(lead, None).plain == "→ queue"
+    assert ticket_cell(lead, None).plain == "→ queue"
 
 
 def _queue(tmp_path):

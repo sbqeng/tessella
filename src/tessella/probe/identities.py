@@ -9,6 +9,8 @@ from tessella.config import Probe
 
 @dataclass
 class Session:
+    """One signed-in user for replays: a name and the headers that carry the sign-in."""
+
     name: str
     headers: dict[str, str] = field(default_factory=dict)
 

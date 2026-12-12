@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from tessella import report
+from tessella.report import panels
 from tessella.config import Settings
 from tessella.memory.store import Store
 from tessella.models import (Action, Case, Category, Decision, Draft, DraftKind, Evidence,
@@ -204,7 +205,7 @@ def test_every_panel_can_be_hidden_and_reordered(tmp_path):
 def test_funnel_tiles_stand_for_several_when_there_are_many():
     t = {"failures": 200, "clusters": 10, "drafted": 5, "drafted_approved": 3,
          "drafted_filed": 2, "decided": 0, "drafted_reviewed": 0}
-    body, take = report._funnel(t)
+    body, take = panels.funnel(t)
     assert "Each tile stands for 5." in body
     assert body.count("<i></i>") == 40 + 2 + 1 + 1 + 1  # 200/5, 10/5, then 5, 3, 2 round up
     assert take == "A person reads 10 clusters instead of 200 failures."
@@ -213,7 +214,7 @@ def test_funnel_tiles_stand_for_several_when_there_are_many():
 def test_funnel_says_so_when_grouping_saved_nothing():
     t = {"failures": 3, "clusters": 3, "drafted": 1, "drafted_approved": 1,
          "drafted_filed": 1, "decided": 1, "drafted_reviewed": 1}
-    body, take = report._funnel(t)
+    body, take = panels.funnel(t)
     assert "Each tile stands for" not in body
     assert take == "Every failure was its own cluster, so grouping saved nothing here."
 

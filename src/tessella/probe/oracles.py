@@ -13,6 +13,8 @@ from tessella.probe.mutators import Mutation
 
 @dataclass
 class Result:
+    """What one changed request did, next to what the unchanged request did (the baseline)."""
+
     mutation: Mutation
     status: int
     body: Any
@@ -25,45 +27,52 @@ class Result:
 
 @dataclass
 class Finding:
+    """A bug an oracle sees in a Result: which oracle, how severe, and a one-line title."""
+
     oracle: str
     severity: str
     title: str
     result: Result
 
 
-def server_error(r: Result) -> Finding | None:
-    if r.status >= 500:
-        return Finding("server_error", "high", f"{r.status} on {r.mutation.description}", r)
+def server_error(result: Result) -> Finding | None:
+    """The server failed (5xx) on a changed request."""
+    if result.status >= 500:
+        return Finding("server_error", "high", f"{result.status} on {result.mutation.description}", result)
     return None
 
 
-def accepted_invalid(r: Result) -> Finding | None:
-    invalid = r.mutation.mutator.startswith(("types", "boundaries"))
-    if invalid and 200 <= r.status < 300 and r.mutation.value in (None, ..., -1, ""):
+def accepted_invalid(result: Result) -> Finding | None:
+    """A request with a missing, null, negative or empty value was accepted (2xx)."""
+    invalid = result.mutation.mutator.startswith(("types", "boundaries"))
+    if invalid and 200 <= result.status < 300 and result.mutation.value in (None, ..., -1, ""):
         return Finding("accepted_invalid", "medium",
-                       f"Invalid input accepted: {r.mutation.description}", r)
+                       f"Invalid input accepted: {result.mutation.description}", result)
     return None
 
 
-def rejected_but_changed(r: Result) -> Finding | None:
-    if 400 <= r.status < 500 and r.state_before is not None and r.state_before != r.state_after:
+def rejected_but_changed(result: Result) -> Finding | None:
+    """The request was refused (4xx) but the resource changed anyway."""
+    if 400 <= result.status < 500 and result.state_before is not None and result.state_before != result.state_after:
         return Finding("state_check", "critical",
-                       f"Request rejected but state changed: {r.mutation.description}", r)
+                       f"Request rejected but state changed: {result.mutation.description}", result)
     return None
 
 
-def other_user_access(r: Result) -> Finding | None:
-    if r.mutation.mutator == "identity" and 200 <= r.status < 300 and r.body == r.baseline_body:
+def other_user_access(result: Result) -> Finding | None:
+    """Another user got the same data back as the user who owns it."""
+    if result.mutation.mutator == "identity" and 200 <= result.status < 300 and result.body == result.baseline_body:
         return Finding("authz", "critical",
-                       f"{r.mutation.value} received user A's data: {r.mutation.description}", r)
+                       f"{result.mutation.value} received user A's data: {result.mutation.description}", result)
     return None
 
 
-def duplicate_effect(r: Result) -> Finding | None:
-    repeated = r.mutation.mutator in ("concurrency", "order.repeat")
-    if repeated and r.created_count is not None and r.created_count > 1:
+def duplicate_effect(result: Result) -> Finding | None:
+    """Sending a request twice, or in parallel, created more than one thing."""
+    repeated = result.mutation.mutator in ("concurrency", "order.repeat")
+    if repeated and result.created_count is not None and result.created_count > 1:
         return Finding("duplicate_effect", "critical",
-                       f"{r.created_count} effects from {r.mutation.description}", r)
+                       f"{result.created_count} effects from {result.mutation.description}", result)
     return None
 
 
@@ -71,5 +80,6 @@ ORACLES = [server_error, accepted_invalid, rejected_but_changed, other_user_acce
            duplicate_effect]
 
 
-def judge(r: Result) -> list[Finding]:
-    return [f for f in (o(r) for o in ORACLES) if f]
+def judge(result: Result) -> list[Finding]:
+    """Every finding the oracles see in this result."""
+    return [finding for finding in (oracle(result) for oracle in ORACLES) if finding]

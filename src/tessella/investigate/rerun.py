@@ -38,6 +38,8 @@ def test_id_for(case: Case, repo: str | Path = ".") -> str | None:
 
 
 def _never_ran(cmd: list[str], proc: subprocess.CompletedProcess) -> bool:
+    """Did the command fail before running the test (no test matched, a usage error)? Then the
+    result says nothing about the test."""
     if proc.returncode == 0:
         return False
     if "pytest" in " ".join(cmd[:3]) and proc.returncode in _PYTEST_NOT_RUN:

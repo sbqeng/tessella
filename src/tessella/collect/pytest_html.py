@@ -40,14 +40,18 @@ _TAGS = re.compile(r"<[^>]+>")
 
 
 class PytestHtmlReader:
+    """Reads a pytest-html report into Cases, one per failed test."""
+
     name = "pytest_html"
 
     def can_read(self, path: Path) -> bool:
+        """Is this path a pytest-html report?"""
         return path.is_file() and path.suffix == ".html" and "data-jsonblob" in path.read_text(
             errors="ignore"
         )
 
     def read(self, path: Path, redact_keys: list[str]) -> list[Case]:
+        """One Case per failed or broken test, with the values of `redact_keys` masked."""
         m = _BLOB.search(path.read_text(errors="ignore"))
         if not m:
             return []

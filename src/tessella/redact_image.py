@@ -43,6 +43,8 @@ def ocr_words(path: str) -> list[Word] | None:
 
 
 def secret_boxes(words: list[Word], keys: list[str]) -> list[Box]:
+    """The boxes of words on a screenshot to black out: a word that follows a secret label
+    (password:, token=) on the same line."""
     labels = {k.lower() for k in keys}
     lines: dict[tuple[int, int, int], list[Word]] = {}
     for w in words:

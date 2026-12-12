@@ -42,10 +42,13 @@ PROJECT_MODELS = ".tessella/models"  # where the project's own Ollama server kee
 
 
 class BundleError(RuntimeError):
+    """A bundle could not be built, checked or installed; the message says why."""
+
     pass
 
 
 def sha256(path: Path) -> str:
+    """The SHA-256 of a file, read in 1 MB pieces."""
     h = hashlib.sha256()
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
@@ -89,6 +92,7 @@ def model_files(models_dir: Path, model: str) -> list[Path]:
 
 
 def default_models_dir() -> Path:
+    """Where a user's own Ollama keeps models: $OLLAMA_MODELS, else ~/.ollama/models."""
     return Path(os.environ.get("OLLAMA_MODELS") or Path.home() / ".ollama" / "models")
 
 
@@ -103,6 +107,7 @@ def _wheel_name_version(filename: str) -> tuple[str, str]:
 
 
 def lock_lines(wheelhouse: Path) -> list[str]:
+    """A pip requirements line with its hash for every wheel in the folder."""
     lines = []
     for whl in sorted(wheelhouse.glob("*.whl")):
         name, version = _wheel_name_version(whl.name)
@@ -111,6 +116,7 @@ def lock_lines(wheelhouse: Path) -> list[str]:
 
 
 def _run(cmd: list[str]) -> None:
+    """Run a build command; raise BundleError with the end of its output if it fails."""
     proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
     if proc.returncode != 0:
         raise BundleError(f"{' '.join(cmd[:4])} ... failed:\n{(proc.stderr or proc.stdout)[-2000:]}")
@@ -208,6 +214,8 @@ def verify(root: Path) -> list[str]:
 
 
 def unpack(bundle: Path, into: Path) -> Path:
+    """Extract a bundle into `into` safely (no absolute paths, no links out) and return its top
+    folder."""
     with tarfile.open(bundle) as tar:
         tar.extractall(into, filter="data")  # no absolute paths, no links out of `into`
     tops = [p for p in into.iterdir() if p.is_dir()]
@@ -234,6 +242,8 @@ def install_models(root: Path, models_dir: Path) -> int:
 
 
 def install_ollama(root: Path, dest: Path) -> Path | None:
+    """Put the Ollama program the bundle carries into `dest`. Returns its path, or None when the
+    bundle has none."""
     files = sorted((root / BIN).glob("*")) if (root / BIN).is_dir() else []
     if not files:
         return None
@@ -312,6 +322,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _main_install(bundle: Path, args) -> int:
+    """`install.py` on the offline machine: install, and exit 1 with the reason on a BundleError."""
     try:
         install(bundle, venv=Path(args.venv) if args.venv else None,
                 models_dir=Path(args.models_dir) if args.models_dir else None,

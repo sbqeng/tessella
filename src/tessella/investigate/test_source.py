@@ -19,6 +19,8 @@ _DOTTED = re.compile(r"^[\w.]+$")
 
 
 def _test_file(case: Case, repo: Path) -> Path | None:
+    """The failing test's file inside the repository, found from its id or title. Never a file
+    outside the repository."""
     candidates = []
     head = (case.test_id or case.title).split("::")[0].split(" > ")[0].strip()
     candidates.append(re.sub(r":\d+$", "", head))  # Playwright file:line
@@ -33,6 +35,8 @@ def _test_file(case: Case, repo: Path) -> Path | None:
 
 
 def _failing_line(case: Case, path: Path) -> int | None:
+    """The line of the test file the failure points to: the innermost Python frame, the first
+    JavaScript frame, or the line in the test id."""
     name = path.name
     py = [int(line) for f, line in _PY_FRAME.findall(case.stack) if Path(f).name == name]
     if py:
@@ -53,6 +57,8 @@ def _failing_line(case: Case, path: Path) -> int | None:
 
 def test_source_evidence(case: Case, repo: str | Path = ".", context: int = 20,
                          redact_keys: list[str] | None = None) -> Evidence | None:
+    """The failing test's own lines around the line that failed, as evidence. None when the file
+    or line cannot be found."""
     repo = Path(repo)
     path = _test_file(case, repo)
     if path is None:
@@ -76,13 +82,15 @@ def around(case: Case, repo: str | Path, line: int, context: int = 30,
 
 def _excerpt(path: Path, repo: Path, line: int, context: int, redact_keys: list[str] | None,
              why: str) -> Evidence | None:
+    """`context` lines either side of `line`, numbered, with the failing line marked and secrets
+    masked."""
     lines = path.read_text(errors="ignore").splitlines()
     if not 1 <= line <= len(lines):
         return None
-    lo, hi = max(1, line - context), min(len(lines), line + context)
-    width = len(str(hi))
+    first, last = max(1, line - context), min(len(lines), line + context)
+    width = len(str(last))
     excerpt = "\n".join(
-        f"{'>' if n == line else ' '} {n:>{width}} | {lines[n - 1]}" for n in range(lo, hi + 1))
+        f"{'>' if n == line else ' '} {n:>{width}} | {lines[n - 1]}" for n in range(first, last + 1))
     rel = path.relative_to(repo.resolve())
     return Evidence(kind=EvidenceKind.test_source,
                     summary=f"Test source around {rel}:{line}, {why}",

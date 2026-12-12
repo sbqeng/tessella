@@ -30,17 +30,22 @@ def _location(test: dict) -> str:
 
 
 class PlaywrightHtmlReader:
+    """Reads a Playwright HTML report into Cases, one per failed test."""
+
     name = "playwright_html"
 
     def _index(self, path: Path) -> Path | None:
+        """The report's index.html, given the report folder or the file itself."""
         index = path / "index.html" if path.is_dir() else path
         return index if index.is_file() and index.suffix == ".html" else None
 
     def can_read(self, path: Path) -> bool:
+        """Is this path a Playwright HTML report?"""
         index = self._index(path)
         return bool(index and "playwrightReportBase64" in index.read_text(errors="ignore"))
 
     def read(self, path: Path, redact_keys: list[str]) -> list[Case]:
+        """One Case per failed or broken test, with the values of `redact_keys` masked."""
         index = self._index(path)
         if index is None:
             raise ValueError(f"{path}: no Playwright report index found")
@@ -58,6 +63,7 @@ class PlaywrightHtmlReader:
         return cases
 
     def _failed(self, test: dict, index: Path, redact_keys: list[str]) -> list[Case]:
+        """Cases for one test of the report, if it failed (unexpected) or was flaky."""
         if test.get("outcome") not in ("unexpected", "flaky"):
             return []
         title = " > ".join(test.get("path", []) + [test.get("title", "")]).strip(" >")

@@ -8,7 +8,8 @@ import httpx
 import pytest
 
 from tessella import dataset, evaluate, pipeline
-from tessella.cluster import recall as recall_mod
+from tessella.memory.recall import SimilarRecall
+from tessella.memory import recall as recall_mod
 from tessella.config import ModelSettings, Settings
 from tessella.integrations import llm, local_llm
 from tessella.memory import vectors
@@ -76,7 +77,7 @@ def test_ollama_embed_request():
 
 def test_embed_is_policy_checked_and_audited(tmp_path, monkeypatch):
     s = _settings(tmp_path)
-    monkeypatch.setattr(llm, "_embed", lambda ms, texts, allow: [[1.0]] * len(texts))
+    monkeypatch.setattr(llm, "_embed_texts", lambda ms, texts, allow: [[1.0]] * len(texts))
     assert llm.embed(s, ["x"], [llm.DataClass.evidence_excerpts]) == [[1.0]]
     entry = json.loads(Path(s.data_policy.audit_log).read_text().splitlines()[-1])
     assert entry["role"] == "embedder"
@@ -113,9 +114,9 @@ def _memory_with_one_decision(tmp_path, monkeypatch, similar=True):
     store = Store(":memory:")
     old = _case("old", "sig-old", verdict=PRODUCT)
     _decide(store, old)
-    mem = pipeline._Memory.open(s)
+    mem = SimilarRecall.open(s)
     mem.index.add("sig-old", "old", [1.0, 0.0], mem.model)
-    monkeypatch.setattr(llm, "_embed", lambda ms, texts, allow:
+    monkeypatch.setattr(llm, "_embed_texts", lambda ms, texts, allow:
                         [[1.0, 0.05] if similar else [0.0, 1.0]] * len(texts))
     return s, store, mem
 
@@ -146,7 +147,7 @@ def test_embedder_down_changes_nothing(tmp_path, monkeypatch):
 
     def down(*a, **k):
         raise httpx.ConnectError("refused")
-    monkeypatch.setattr(llm, "_embed", down)
+    monkeypatch.setattr(llm, "_embed_texts", down)
     lead = _case("new", "sig-new")
     mem.recall(lead, s, store)
     assert len(lead.evidence) == 1 and "sig-new" not in mem.examples
@@ -154,7 +155,7 @@ def test_embedder_down_changes_nothing(tmp_path, monkeypatch):
 
 
 def test_no_embedder_means_no_memory(tmp_path):
-    assert pipeline._Memory.open(_settings(tmp_path, embedder=False)) is None
+    assert SimilarRecall.open(_settings(tmp_path, embedder=False)) is None
 
 
 def test_examples_follow_the_pack_and_fit_the_budget(tmp_path, monkeypatch):
@@ -165,7 +166,7 @@ def test_examples_follow_the_pack_and_fit_the_budget(tmp_path, monkeypatch):
         sent.append(messages[1]["content"])
         return json.dumps({"category": "flaky", "confidence": 0.95, "root_cause": "r",
                            "evidence_used": [0]}), 1
-    monkeypatch.setattr(llm, "_call", call)
+    monkeypatch.setattr(llm, "_ask_model", call)
     examples = "Similar failures your team already reviewed (for calibration only; do not cite):\n- x"
     agent.decide(_case("c", "s"), s, examples=examples)
     assert sent[0].rstrip().endswith("- x") and sent[0].index("[0]") < sent[0].index("Similar")
@@ -181,7 +182,7 @@ def test_reindex_embeds_only_what_is_missing(tmp_path, monkeypatch):
     def fake(ms, texts, allow):
         calls.append(len(texts))
         return [[1.0, 0.0]] * len(texts)
-    monkeypatch.setattr(llm, "_embed", fake)
+    monkeypatch.setattr(llm, "_embed_texts", fake)
     assert vectors.reindex(s, store)["embedded"] == 2
     assert vectors.reindex(s, store)["embedded"] == 0
     assert calls == [2]
@@ -223,7 +224,7 @@ def _eval_setup(tmp_path, monkeypatch, replies):
                                "steps_to_reproduce": "cancel", "environment": "",
                                "suggested_fix": ""}), 1
         return replies(ms.name, user), 1
-    monkeypatch.setattr(llm, "_call", call)
+    monkeypatch.setattr(llm, "_ask_model", call)
     return _settings(tmp_path, embedder=False), calls
 
 
@@ -293,7 +294,7 @@ def test_eval_keeps_each_failure_and_every_exact_call(tmp_path, monkeypatch):
     assert "KeyError: 'discounted_total'" in calls[0]["messages"][1]["content"]
     assert json.loads(calls[0]["reply"])["category"] == "product_bug"
     assert not calls[0]["cached"]
-    assert llm.recorder.get() is None  # recording ends with the eval run
+    assert llm.eval_recorder.get() is None  # recording ends with the eval run
 
     (path,) = evaluate.write_calls([big], tmp_path / "eval_runs")
     lines = [json.loads(x) for x in path.read_text().splitlines()]
@@ -313,13 +314,13 @@ def test_eval_records_cache_hits_and_images_as_placeholders(tmp_path, monkeypatc
     shot = tmp_path / "shot.png"
     shot.write_bytes(b"x" * 1234)
     rec = []
-    token = llm.recorder.set(rec.append)
+    token = llm.eval_recorder.set(rec.append)
     try:
         for _ in range(2):
             llm.complete("reader", s, "sys", "look", [llm.DataClass.redacted_summary],
                          images=[str(shot)])
     finally:
-        llm.recorder.reset(token)
+        llm.eval_recorder.reset(token)
     first, second = rec
     parts = first["messages"][1]["content"]
     assert parts[0] == {"type": "text", "text": "look"}
@@ -332,7 +333,7 @@ def test_triage_records_no_calls(tmp_path, monkeypatch):
     recorders = []
 
     def replies(model, user):
-        recorders.append(llm.recorder.get())
+        recorders.append(llm.eval_recorder.get())
         return _reply("product_bug")
     s, _calls = _eval_setup(tmp_path, monkeypatch, replies)
     monkeypatch.setattr(pipeline, "collect_cases", lambda reports, redact: [
@@ -347,15 +348,15 @@ def test_triage_records_no_calls(tmp_path, monkeypatch):
 def _cli_eval(tmp_path, monkeypatch, *args):
     from typer.testing import CliRunner
 
-    from tessella import cli
+    from tessella.cli import app, evaluation
 
     s, _calls = _eval_setup(tmp_path, monkeypatch,
                             lambda m, u: _reply("test_bug" if "login" in u else "product_bug"))
-    monkeypatch.setattr(cli, "_settings", lambda *a, **kw: s)
+    monkeypatch.setattr(evaluation, "settings", lambda *a, **kw: s)
     monkeypatch.chdir(tmp_path)
     golden = tmp_path / "golden.yaml"
     _golden(tmp_path)
-    return CliRunner().invoke(cli.app, ["eval", "-g", str(golden), *args],
+    return CliRunner().invoke(app, ["eval", "-g", str(golden), *args],
                               env={"COLUMNS": "200"})
 
 

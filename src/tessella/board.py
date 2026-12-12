@@ -11,9 +11,12 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 
 from tessella.models import Action, Case, Category
+from tessella.words import plural
 
 
 class Status(StrEnum):
+    """Where one failure stands with the board, as the run summary reports it."""
+
     on_board = "on_board"  # filed earlier: this failure's ticket exists, no new ticket
     likely_on_board = "likely_on_board"  # new draft, but an issue in Jira reads like it
     new = "new"  # a new bug, drafted and waiting for review
@@ -28,6 +31,8 @@ _PAST = {Action.approve: "approved", Action.reject: "rejected", Action.edit: "ed
 
 @dataclass
 class Row:
+    """One failure cluster's status, its tickets and a note for the summary."""
+
     signature: str
     status: Status
     tickets: list[str] = field(default_factory=list)  # existing ticket keys, best first
@@ -101,10 +106,6 @@ def _call(v) -> str:
     return f"{_CALL.get(v.category, str(v.category))} ({v.confidence:.0%} sure)"
 
 
-def _plural(n: int, one: str, many: str | None = None) -> str:
-    return f"{n} {one if n == 1 else (many or one + 's')}"
-
-
 def headline(result, rows: list[Row] | None = None) -> str:
     """One plain sentence a reviewer can act on, e.g. '5 bugs: 3 already on the board
     (KAN-7, KAN-8, KAN-9), no new tickets needed; 2 new, drafted and waiting for review.'"""
@@ -134,7 +135,7 @@ def headline(result, rows: list[Row] | None = None) -> str:
         parts.append(f"{len(by[Status.decided])} decided earlier without a ticket")
     if by[Status.pending]:
         parts.append(f"{len(by[Status.pending])} not analysed yet")
-    total = _plural(len(rows), "failure cluster")
+    total = plural(len(rows), "failure cluster")
     if not parts:
         return f"{total}."
     return f"{total}: " + "; ".join(parts) + "."

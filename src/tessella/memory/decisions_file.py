@@ -17,11 +17,13 @@ ENABLED = True  # tests turn this off (conftest), so they never write into the r
 
 
 def _path(settings: Settings) -> Path | None:
+    """Where the decisions file lives (in the repository), or None when it is turned off."""
     name = settings.storage.decisions_file
     return Path(settings.inputs.repo) / name if name and ENABLED else None
 
 
 def _read(path: Path) -> list[dict]:
+    """The decisions in the file, skipping lines that are damaged or are merge-conflict markers."""
     entries = []
     for line in path.read_text(encoding="utf-8").splitlines():
         try:
@@ -43,11 +45,14 @@ FOLDER = "tessella-decisions"  # one small file per decision, made from the draf
 
 
 def folder(settings: Settings) -> Path | None:
+    """The folder of one-file decisions made on GitHub from the drafts page, next to the
+    decisions file."""
     path = _path(settings)
     return path.parent / FOLDER if path is not None else None
 
 
 def _read_folder(where: Path) -> list[dict]:
+    """The decisions in that folder, one JSON file each, skipping damaged ones."""
     entries = []
     for f in sorted(where.glob("*.json")):
         try:

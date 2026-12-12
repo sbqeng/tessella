@@ -15,9 +15,11 @@ import respx
 from tessella import review
 from tessella.config import Settings
 from tessella.integrations import ci_artifacts
+from tessella.investigate import gather as evidence
 from tessella.memory import decisions_file
 from tessella.memory.store import Store
 from tessella.models import Action, Case, Category, Decision, Evidence, EvidenceKind, Origin, RejectReason, Verdict
+from tessella.verdict import judging
 
 NOW = datetime(2026, 11, 9, 10, 0)
 
@@ -302,7 +304,7 @@ def rejected(tmp_path, monkeypatch):
     report.write_text(JUNIT)
     s = _settings(tmp_path)
     s.inputs.reports = [str(report)]
-    monkeypatch.setattr(pipeline, "_warm_models", lambda _: None)
+    monkeypatch.setattr(judging, "warm_models", lambda _: None)
     state = {"verdict": Verdict(category=Category.flaky, confidence=0.9, root_cause="timing"), "calls": 0, "source": "v1"}
 
     def gather(lead, *a, **k):
@@ -313,8 +315,8 @@ def rejected(tmp_path, monkeypatch):
         state["seen"] = [e.summary for e in lead.evidence]
         return state["verdict"]
 
-    monkeypatch.setattr(pipeline, "_gather", gather)
-    monkeypatch.setattr(pipeline, "_judge", judge)
+    monkeypatch.setattr(evidence, "gather", gather)
+    monkeypatch.setattr(judging, "judge", judge)
     first = pipeline.triage(s, rerun=False, use_model=False).cases[0]
     store = Store(s.storage.path)
     first.verdict = Verdict(category=Category.product_bug, confidence=0.8, root_cause="first look")
@@ -410,9 +412,12 @@ def test_approving_offline_records_it_and_files_when_back(queue):
     assert r.status_code == 303
     d = store.last_decision("sig")
     assert d.action == Action.approve and d.pending and d.ticket_key is None
+    app.state.housekeeping.run_once()
     assert "filed when the board can be reached" in client.get("/").text  # still down: stays pending
     patch.setattr(jira, "create_or_link", lambda *a: ("KAN-3", "https://j/KAN-3", False))
     client.get("/")
+    assert store.last_decision("sig").pending  # opening the page files nothing
+    app.state.housekeeping.run_once()
     d = store.last_decision("sig")
     assert d.ticket_key == "KAN-3" and not d.pending
 
@@ -429,12 +434,12 @@ def test_a_refusal_from_the_board_is_still_an_error(queue):
 
 
 def test_a_pending_approval_is_not_reopened_by_triage():
-    from tessella.pipeline import _filed_nothing
+    from tessella.board_recall import filed_nothing
 
     s = Settings(board="jira")
     s.jira.url, s.jira.project = "https://j", "KAN"
-    assert not _filed_nothing(s, Decision(action=Action.approve, by="a", at=NOW, pending=True))
-    assert _filed_nothing(s, Decision(action=Action.approve, by="a", at=NOW))
+    assert not filed_nothing(s, Decision(action=Action.approve, by="a", at=NOW, pending=True))
+    assert filed_nothing(s, Decision(action=Action.approve, by="a", at=NOW))
 
 
 def test_review_link_opens_a_known_card_and_never_downloads_by_itself(queue, monkeypatch):
@@ -697,7 +702,7 @@ def test_decision_files_committed_on_github_are_read_and_forgotten(tmp_path, rea
 def test_the_dashboard_marks_a_ticket_created_in_jira_as_filed(tmp_path, monkeypatch):
     from starlette.testclient import TestClient
 
-    from tessella import pipeline
+    from tessella.queue import housekeeping
     from tessella.draft.ticket import ticket
     from tessella.queue.app import create_app
 
@@ -707,9 +712,9 @@ def test_the_dashboard_marks_a_ticket_created_in_jira_as_filed(tmp_path, monkeyp
     case = _case()
     case.draft = ticket(case)
     store.save_case(case)
-    monkeypatch.setattr(pipeline, "_filed_on_board", lambda settings, sig: Decision(
+    monkeypatch.setattr(housekeeping, "filed_on_board", lambda settings, sig: Decision(
         action=Action.approve, by="", at=NOW, board="jira", ticket_key="KAN-11", ticket_url="https://j/KAN-11"))
-    TestClient(create_app(s)).get("/")
+    create_app(s).state.housekeeping.run_once()
     assert store.last_decision("sig").ticket_key == "KAN-11" and not store.open_cases()
 
 

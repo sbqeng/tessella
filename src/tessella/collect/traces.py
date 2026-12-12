@@ -31,12 +31,16 @@ def _resource(z: zipfile.ZipFile, holder: dict | None) -> None:
 
 
 class TraceReader:
+    """Reads a Playwright trace.zip into a Flow: the requests the test made."""
+
     name = "playwright_trace"
 
     def can_read(self, path: Path) -> bool:
+        """Is this a Playwright trace.zip?"""
         return path.is_file() and path.name.endswith("trace.zip")
 
     def read(self, path: Path, redact_keys: list[str]) -> list[Flow]:
+        """The trace as one Flow, with the values of `redact_keys` masked."""
         entries: list[dict] = []
         with zipfile.ZipFile(path) as z:
             for name in z.namelist():

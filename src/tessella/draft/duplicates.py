@@ -33,6 +33,8 @@ def words(text: str) -> list[str]:
 
 
 def _failure_text(case: Case) -> str:
+    """The words a failure is compared with existing issues by: its title, normalized message,
+    and its draft's description and actual result."""
     d = case.draft
     parts = [case.title, normalize(case.message or case.stack)]
     if d:

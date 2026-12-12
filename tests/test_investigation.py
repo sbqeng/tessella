@@ -9,7 +9,7 @@ from datetime import datetime
 
 import pytest
 
-from tessella import pipeline, redact_image
+from tessella import redact_image
 from tessella.collect.traces import TraceReader
 from tessella.config import Logs, ModelSettings, Settings
 from tessella.draft import patch
@@ -145,14 +145,14 @@ def test_green_runs_record_their_commit():
 # --- pre-flight -------------------------------------------------------------------------
 
 def test_preflight_problem_reaches_every_cluster_and_labels_it(tmp_path, monkeypatch):
-    from tessella.investigate import preflight
+    from tessella.investigate import gather, preflight
 
     s = Settings()
     s.preflight.urls = ["http://shop.local/health"]
     problem = Evidence(kind=EvidenceKind.preflight, summary="http://shop.local/health returned 503")
     monkeypatch.setattr(preflight, "check", lambda urls, allow: [problem])
     lead = _case()
-    pipeline._gather(lead, s, rerun=False, preflight=pipeline._preflight(s))
+    gather.gather(lead, s, rerun=False, problems=gather.environment_problems(s))
     assert lead.evidence[-1].summary == problem.summary
     assert agent.heuristic(lead).category == Category.environment
 
@@ -187,7 +187,7 @@ def test_unsure_reader_asks_for_a_tool_and_reads_again(tmp_path, monkeypatch):
     def call(ms, messages, schema=None, temperature=0, allow=None):
         schemas.append(schema)
         return next(replies), 5
-    monkeypatch.setattr(llm, "_call", call)
+    monkeypatch.setattr(llm, "_ask_model", call)
     v = agent.decide(case, s, rerun=False)
     assert v.category == Category.product_bug and 1 in v.evidence_used
     assert case.evidence[1].kind == EvidenceKind.log
@@ -212,7 +212,7 @@ def test_done_ends_the_investigation(tmp_path, monkeypatch):
                                 "steps_to_reproduce": "", "environment": "", "suggested_fix": ""}),
                     json.dumps({"tool": "done", "argument": "", "reason": "nothing helps"})])
     calls = []
-    monkeypatch.setattr(llm, "_call", lambda ms, m, **k: (calls.append(1), (next(replies), 1))[1])
+    monkeypatch.setattr(llm, "_ask_model", lambda ms, m, **k: (calls.append(1), (next(replies), 1))[1])
     assert agent.decide(_case(), s, rerun=False).category == Category.unknown
     assert len(calls) == 2
 
@@ -254,7 +254,7 @@ def _fix_repo(tmp_path):
 
 def test_a_patch_that_makes_the_test_pass_is_kept(tmp_path, monkeypatch):
     s, case = _fix_repo(tmp_path)
-    monkeypatch.setattr(llm, "_call", lambda ms, m, **k: (DIFF, 1))
+    monkeypatch.setattr(llm, "_ask_model", lambda ms, m, **k: (DIFF, 1))
     diff, status = patch.fix(case, s, rerun=True)
     assert diff.startswith("--- a/") and status.startswith("verified")
     assert '"#login"' in (tmp_path / "tests" / "test_login.py").read_text()  # yours untouched
@@ -263,14 +263,14 @@ def test_a_patch_that_makes_the_test_pass_is_kept(tmp_path, monkeypatch):
 def test_a_patch_that_does_not_help_is_dropped(tmp_path, monkeypatch):
     s, case = _fix_repo(tmp_path)
     bad = DIFF.replace('+    button = "#sign-in"', '+    button = "#nope"')
-    monkeypatch.setattr(llm, "_call", lambda ms, m, **k: (bad, 1))
+    monkeypatch.setattr(llm, "_ask_model", lambda ms, m, **k: (bad, 1))
     diff, status = patch.fix(case, s, rerun=True)
     assert diff == "" and "still failed" in status
 
 
 def test_no_rerun_means_not_verified(tmp_path, monkeypatch):
     s, case = _fix_repo(tmp_path)
-    monkeypatch.setattr(llm, "_call", lambda ms, m, **k: (DIFF, 1))
+    monkeypatch.setattr(llm, "_ask_model", lambda ms, m, **k: (DIFF, 1))
     diff, status = patch.fix(case, s, rerun=False)
     assert diff and status.startswith("not verified")
 

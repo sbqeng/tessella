@@ -25,6 +25,7 @@ STACK_LINES = 40
 
 
 def _row(case: Case, decision=None) -> dict:
+    """A short summary of a case for listings: id, title, verdict and decision."""
     v = case.verdict
     return {
         "id": case.id,
@@ -49,6 +50,7 @@ class Tools:
         self.store = store or Store(settings.storage.path)
 
     def _decisions(self) -> dict[str, object]:
+        """The latest decision on each case, by case id."""
         return {case.id: d for case, d in self.store.recent_decisions(limit=10_000)}
 
     def list_cases(self, state: str = "open", category: str | None = None,
@@ -122,6 +124,7 @@ class Tools:
 
 
 def _server_class():
+    """The MCP server class of whichever mcp version is installed."""
     try:
         from mcp.server.mcpserver import MCPServer  # mcp 2.x
 
@@ -133,6 +136,7 @@ def _server_class():
 
 
 def build(settings: Settings, store: Store | None = None):
+    """The MCP server with Tessella's read-only tools on it."""
     tools = Tools(settings, store)
     server = _server_class()("tessella", instructions=INSTRUCTIONS)
     for fn in (tools.list_cases, tools.get_case, tools.find_cases, tools.cases_for_file,
@@ -142,4 +146,5 @@ def build(settings: Settings, store: Store | None = None):
 
 
 def serve(settings: Settings) -> None:
+    """Serve the tools over stdio until the assistant disconnects."""
     build(settings).run("stdio")

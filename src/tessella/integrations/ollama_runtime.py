@@ -23,27 +23,29 @@ SYSTEM_MODEL_DIRS = ("/usr/share/ollama/.ollama/models", "/var/lib/ollama/.ollam
                      "~/.ollama/models")
 
 
-def project_root(cfg: OllamaLocal, start: str | Path = ".") -> Path:
+def project_root(ollama: OllamaLocal, start: str | Path = ".") -> Path:
     """The folder that holds this project's models: `start` or the nearest parent with
     `<models_dir>`; `start` itself when none has one yet (the first pull creates it)."""
-    if Path(cfg.models_dir).is_absolute():
+    if Path(ollama.models_dir).is_absolute():
         return Path(start).resolve()
     here = Path(start).resolve()
     for folder in (here, *here.parents):
-        if (folder / cfg.models_dir).is_dir():
+        if (folder / ollama.models_dir).is_dir():
             return folder
     return here
 
 
-def models_dir(cfg: OllamaLocal, start: str | Path = ".") -> Path:
-    path = Path(cfg.models_dir).expanduser()
-    return path if path.is_absolute() else project_root(cfg, start) / path
+def models_dir(ollama: OllamaLocal, start: str | Path = ".") -> Path:
+    """The folder the project's Ollama keeps its models in, relative paths taken from the project
+    root."""
+    path = Path(ollama.models_dir).expanduser()
+    return path if path.is_absolute() else project_root(ollama, start) / path
 
 
-def binary(start: str | Path = ".", cfg: OllamaLocal | None = None) -> str | None:
+def binary(start: str | Path = ".", ollama: OllamaLocal | None = None) -> str | None:
     """The Ollama program: the project's own copy (.tessella/bin, put there by
     `tessella install --from`) first, then the one on PATH."""
-    root = project_root(cfg or OllamaLocal(), start)
+    root = project_root(ollama or OllamaLocal(), start)
     for local in (root / ".tessella/bin/ollama", root / ".tessella/bin/bin/ollama"):
         if local.is_file() and os.access(local, os.X_OK):
             return str(local)
@@ -51,10 +53,12 @@ def binary(start: str | Path = ".", cfg: OllamaLocal | None = None) -> str | Non
 
 
 def binary_available(start: str | Path = ".") -> bool:
+    """Is an Ollama program available (the project's own or one on the PATH)?"""
     return binary(start) is not None
 
 
 def is_up(port: int) -> bool:
+    """Does an Ollama server answer on this port?"""
     try:
         httpx.get(f"http://127.0.0.1:{port}/api/tags", timeout=0.5)
         return True
@@ -62,43 +66,44 @@ def is_up(port: int) -> bool:
         return False
 
 
-def _env(cfg: OllamaLocal, repo: str | Path) -> dict[str, str]:
-    return {**os.environ, "OLLAMA_MODELS": str(models_dir(cfg, repo)),
-            "OLLAMA_HOST": f"127.0.0.1:{cfg.port}"}
+def _env(ollama: OllamaLocal, repo: str | Path) -> dict[str, str]:
+    """The environment the project's Ollama runs with: its models folder and its port."""
+    return {**os.environ, "OLLAMA_MODELS": str(models_dir(ollama, repo)),
+            "OLLAMA_HOST": f"127.0.0.1:{ollama.port}"}
 
 
-def ensure_running(cfg: OllamaLocal, repo: str | Path = ".", wait: float = 10.0) -> None:
+def ensure_running(ollama: OllamaLocal, repo: str | Path = ".", wait: float = 10.0) -> None:
     """Start the project-scoped `ollama serve` if it isn't already up. Idempotent."""
-    if is_up(cfg.port):
+    if is_up(ollama.port):
         return
-    program = binary(repo, cfg)
+    program = binary(repo, ollama)
     if program is None:
         raise RuntimeError("Ollama is not installed (not on PATH, not in .tessella/bin): "
                            "install it from https://ollama.com/download or bring it in a "
                            "bundle (tessella bundle --ollama)")
-    root = project_root(cfg, repo)
-    models_dir(cfg, repo).mkdir(parents=True, exist_ok=True)
+    root = project_root(ollama, repo)
+    models_dir(ollama, repo).mkdir(parents=True, exist_ok=True)
     tessella_dir = root / ".tessella"
     tessella_dir.mkdir(parents=True, exist_ok=True)
     log = (tessella_dir / "ollama.log").open("a")
     proc = subprocess.Popen(
-        [program, "serve"], env=_env(cfg, repo), stdout=log, stderr=log,
+        [program, "serve"], env=_env(ollama, repo), stdout=log, stderr=log,
         start_new_session=True,
     )
     (tessella_dir / "ollama.pid").write_text(str(proc.pid))
     deadline = time.monotonic() + wait
     while time.monotonic() < deadline:
-        if is_up(cfg.port):
+        if is_up(ollama.port):
             return
         time.sleep(0.3)
     raise RuntimeError(
-        f"ollama serve did not come up on port {cfg.port} within {wait}s; see {tessella_dir / 'ollama.log'}"
+        f"ollama serve did not come up on port {ollama.port} within {wait}s; see {tessella_dir / 'ollama.log'}"
     )
 
 
-def pull(model: str, cfg: OllamaLocal, repo: str | Path = ".") -> None:
+def pull(model: str, ollama: OllamaLocal, repo: str | Path = ".") -> None:
     """Pull a model into the project-scoped server. Streams Ollama's own progress."""
-    subprocess.run([binary(repo, cfg) or "ollama", "pull", model], env=_env(cfg, repo),
+    subprocess.run([binary(repo, ollama) or "ollama", "pull", model], env=_env(ollama, repo),
                    check=True)
 
 
@@ -118,14 +123,14 @@ def find_installed(model: str, sources: list[str] | None = None) -> Path | None:
     return None
 
 
-def import_model(model: str, source: Path, cfg: OllamaLocal,
+def import_model(model: str, source: Path, ollama: OllamaLocal,
                  repo: str | Path = ".") -> tuple[int, int]:
     """Copy one model (manifest and blobs) from another Ollama models folder into the
     project's, without downloading. A blob already there with the same size is kept.
     Returns (files copied, bytes copied)."""
     from tessella.bundle import model_files
 
-    target = models_dir(cfg, repo)
+    target = models_dir(ollama, repo)
     copied = size = 0
     for rel in model_files(source, model):
         dest = target / rel

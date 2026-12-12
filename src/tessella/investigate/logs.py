@@ -42,6 +42,7 @@ class Block:
 
     @property
     def text(self) -> str:
+        """The entry's lines as one text."""
         return "\n".join(self.lines)
 
 
@@ -64,6 +65,8 @@ def parse_time(line: str, utc: bool = False) -> datetime | None:
 
 
 def blocks(lines: list[str], utc: bool = False) -> list[Block]:
+    """Log lines grouped into entries: a line with a timestamp starts one, the lines after it (a
+    stack trace) belong to it."""
     out: list[Block] = []
     for line in lines:
         at = parse_time(line, utc)
@@ -81,25 +84,28 @@ def needles(case: Case) -> list[str]:
     return list(dict.fromkeys(found))[:5]
 
 
-def window(case: Case, cfg: Logs, widen: float = 1.0) -> tuple[datetime, datetime] | None:
+def window(case: Case, logs: Logs, widen: float = 1.0) -> tuple[datetime, datetime] | None:
+    """The time span to read logs for: the test's start to its failure, a second either side,
+    widened on request. None when the report has no test times."""
     if case.started_at or case.failed_at:
         start = case.started_at or case.failed_at
         end = case.failed_at or case.started_at
-        extra = timedelta(seconds=cfg.window_seconds * (widen - 1)) if widen > 1 else timedelta(0)
+        extra = timedelta(seconds=logs.window_seconds * (widen - 1)) if widen > 1 else timedelta(0)
         return start - PAD - extra, end + PAD + extra
     return None
 
 
-def score(b: Block, wanted: list[str]) -> int:
-    first = b.lines[0]
-    s = 0
-    if _ERROR.search(b.text):
-        s += 3
-    elif _WARN.search(first):
-        s += 2
-    if any(n in b.text for n in wanted):
-        s += 2
-    return s
+def score(block: Block, wanted: list[str]) -> int:
+    """How much a log entry matters: an error 3, a warning 2, plus 2 if it names an endpoint
+    or test the failure involves."""
+    points = 0
+    if _ERROR.search(block.text):
+        points += 3
+    elif _WARN.search(block.lines[0]):
+        points += 2
+    if any(name in block.text for name in wanted):
+        points += 2
+    return points
 
 
 def pick(found: list[Block], wanted: list[str], max_lines: int) -> list[Block]:
@@ -117,6 +123,7 @@ def pick(found: list[Block], wanted: list[str], max_lines: int) -> list[Block]:
 
 
 def _read_file(path: Path) -> list[str]:
+    """The lines of a log file, reading at most the last TAIL_BYTES of a big one."""
     size = path.stat().st_size
     with path.open("rb") as fh:
         if size > TAIL_BYTES:
@@ -125,23 +132,26 @@ def _read_file(path: Path) -> list[str]:
         return fh.read().decode(errors="ignore").splitlines()
 
 
-def _headers(cfg: Logs) -> dict[str, str]:
-    token = os.environ.get(cfg.token_env) if cfg.token_env else None
+def _headers(logs: Logs) -> dict[str, str]:
+    """The sign-in header for the log server, from the token's environment variable."""
+    token = os.environ.get(logs.token_env) if logs.token_env else None
     return {"Authorization": f"Bearer {token}"} if token else {}
 
 
 def _utc(t: datetime) -> datetime:
+    """A naive local time as UTC, for the log server's query."""
     return t.astimezone(UTC)  # naive local time to UTC
 
 
-def from_loki(cfg: Logs, lo: datetime, hi: datetime, allow: list[str]) -> list[Block]:
-    if not (cfg.url and cfg.query):
+def from_loki(logs: Logs, start: datetime, end: datetime, allow: list[str]) -> list[Block]:
+    """Log entries from Loki between `start` and `end`, for the configured query."""
+    if not (logs.url and logs.query):
         return []
-    params = {"query": cfg.query, "start": str(int(_utc(lo).timestamp() * 1e9)),
-              "end": str(int(_utc(hi).timestamp() * 1e9)), "limit": str(cfg.max_lines * 5),
+    params = {"query": logs.query, "start": str(int(_utc(start).timestamp() * 1e9)),
+              "end": str(int(_utc(end).timestamp() * 1e9)), "limit": str(logs.max_lines * 5),
               "direction": "forward"}
-    with net.client(allow, timeout=20, headers=_headers(cfg)) as c:
-        r = c.get(f"{cfg.url.rstrip('/')}/loki/api/v1/query_range", params=params)
+    with net.client(allow, timeout=20, headers=_headers(logs)) as c:
+        r = c.get(f"{logs.url.rstrip('/')}/loki/api/v1/query_range", params=params)
         r.raise_for_status()
         streams = (r.json().get("data") or {}).get("result") or []
     entries = sorted((int(ns), line) for s in streams for ns, line in s.get("values") or [])
@@ -149,17 +159,18 @@ def from_loki(cfg: Logs, lo: datetime, hi: datetime, allow: list[str]) -> list[B
             for ns, line in entries]
 
 
-def from_elasticsearch(cfg: Logs, lo: datetime, hi: datetime, allow: list[str]) -> list[Block]:
-    if not cfg.url:
+def from_elasticsearch(logs: Logs, start: datetime, end: datetime, allow: list[str]) -> list[Block]:
+    """Log entries from Elasticsearch between `start` and `end`, for the configured query."""
+    if not logs.url:
         return []
-    ts = cfg.timestamp_field
-    query: dict = {"bool": {"filter": [{"range": {ts: {"gte": _utc(lo).isoformat(),
-                                                       "lte": _utc(hi).isoformat()}}}]}}
-    if cfg.query:
-        query["bool"]["must"] = [{"query_string": {"query": cfg.query}}]
-    body = {"size": cfg.max_lines * 5, "sort": [{ts: "asc"}], "query": query}
-    with net.client(allow, timeout=20, headers=_headers(cfg)) as c:
-        r = c.post(f"{cfg.url.rstrip('/')}/{cfg.index}/_search", json=body)
+    ts = logs.timestamp_field
+    query: dict = {"bool": {"filter": [{"range": {ts: {"gte": _utc(start).isoformat(),
+                                                       "lte": _utc(end).isoformat()}}}]}}
+    if logs.query:
+        query["bool"]["must"] = [{"query_string": {"query": logs.query}}]
+    body = {"size": logs.max_lines * 5, "sort": [{ts: "asc"}], "query": query}
+    with net.client(allow, timeout=20, headers=_headers(logs)) as c:
+        r = c.post(f"{logs.url.rstrip('/')}/{logs.index}/_search", json=body)
         r.raise_for_status()
         hits = (r.json().get("hits") or {}).get("hits") or []
     out = []
@@ -170,37 +181,37 @@ def from_elasticsearch(cfg: Logs, lo: datetime, hi: datetime, allow: list[str]) 
     return out
 
 
-def gather(case: Case, cfg: Logs, allow: list[str], widen: float = 1.0) -> tuple[list[Block], str]:
+def gather(case: Case, logs: Logs, allow: list[str], widen: float = 1.0) -> tuple[list[Block], str]:
     """Blocks in the case's window (or, for a file without test times, the whole tail)."""
-    span = window(case, cfg, widen)
-    if cfg.source == "file":
-        if not cfg.path or not Path(cfg.path).is_file():
+    span = window(case, logs, widen)
+    if logs.source == "file":
+        if not logs.path or not Path(logs.path).is_file():
             return [], ""
-        found = blocks(_read_file(Path(cfg.path)), cfg.utc)
+        found = blocks(_read_file(Path(logs.path)), logs.utc)
         if span:
-            lo, hi = span
-            found = [b for b in found if b.at and lo <= b.at <= hi]
-        return found, cfg.path
+            start, end = span
+            found = [b for b in found if b.at and start <= b.at <= end]
+        return found, logs.path
     if span is None:
         return [], ""  # a remote query needs a time window
-    fetch = from_loki if cfg.source == "loki" else from_elasticsearch
-    return fetch(cfg, span[0], span[1], allow), cfg.url or cfg.source
+    fetch = from_loki if logs.source == "loki" else from_elasticsearch
+    return fetch(logs, span[0], span[1], allow), logs.url or logs.source
 
 
-def log_evidence(case: Case, cfg: Logs, allow: list[str], redact_keys: list[str],
+def log_evidence(case: Case, logs: Logs, allow: list[str], redact_keys: list[str],
                  needle: str | None = None, widen: float = 1.0) -> Evidence | None:
     """Evidence from the logs, or None when the window holds nothing worth reading.
     `needle` (the investigator's tool) keeps only lines that contain it."""
-    found, ref = gather(case, cfg, allow, widen)
+    found, ref = gather(case, logs, allow, widen)
     if not found:
         return None
     wanted = needles(case)
     if needle:
         found = [b for b in found if needle in b.text]
         wanted = [needle]
-        kept = found[-cfg.max_lines:]
+        kept = found[-logs.max_lines:]
     else:
-        kept = pick(found, wanted, cfg.max_lines)
+        kept = pick(found, wanted, logs.max_lines)
     if not kept:
         return None
     lines = [redact_text(line, redact_keys) for b in kept for line in b.lines]

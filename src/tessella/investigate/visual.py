@@ -23,15 +23,18 @@ DIFF_DIR = Path(".tessella/diffs")
 
 
 def _key(test_title: str) -> str:
+    """The file name a test's baseline is stored under: a hash of its title."""
     return hashlib.sha1(test_title.encode(), usedforsecurity=False).hexdigest()[:16]
 
 
 def baseline_for(test_title: str, folder: Path = BASELINE_DIR) -> Path | None:
+    """The saved green-run screenshot of this test, if there is one."""
     path = folder / f"{_key(test_title)}.png"
     return path if path.is_file() else None
 
 
 def save_baseline(test_title: str, image: str | Path, folder: Path = BASELINE_DIR) -> Path:
+    """Keep a screenshot from a green run as this test's baseline. Returns where it was saved."""
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / f"{_key(test_title)}.png"
     shutil.copyfile(image, target)

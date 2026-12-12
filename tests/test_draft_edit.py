@@ -8,6 +8,8 @@ from tessella.config import Settings
 from tessella.draft.ticket import edit, keep_edits, render, ticket, undo_edits
 from tessella.memory.store import Store
 from tessella.models import Action, Case, Category, Decision, Origin, Verdict
+from tessella.report import panels
+from tessella.verdict import agent, judging
 
 
 def _case(cid="c1", signature="sig"):
@@ -158,9 +160,7 @@ def report(tmp_path):
 
 
 def _bug(monkeypatch):
-    from tessella import pipeline
-
-    monkeypatch.setattr(pipeline, "_judge", lambda lead, *a, **k: Verdict(
+    monkeypatch.setattr(judging, "judge", lambda lead, *a, **k: Verdict(
         category=Category.product_bug, confidence=0.9, root_cause="model words"))
 
 
@@ -229,8 +229,8 @@ def test_time_limit_leaves_failures_not_judged(tmp_path, report, monkeypatch):
     from tessella import pipeline
 
     called = []
-    monkeypatch.setattr(pipeline.agent, "decide", lambda *a, **k: called.append(1))
-    monkeypatch.setattr(pipeline, "_warm_models", lambda s: None)
+    monkeypatch.setattr(agent, "decide", lambda *a, **k: called.append(1))
+    monkeypatch.setattr(judging, "warm_models", lambda s: None)
     result = pipeline.triage(_triage_settings(tmp_path, report), rerun=False, minutes=0)
     assert not called and result.out_of_time == 1 and result.cases[0].verdict is None
 
@@ -289,7 +289,7 @@ def test_flaky_tests_always_get_a_draft_to_review(tmp_path, report, monkeypatch)
     from tessella import board, pipeline
     from tessella.draft.ticket import ticket
 
-    monkeypatch.setattr(pipeline, "_judge", lambda lead, *a, **k: Verdict(
+    monkeypatch.setattr(judging, "judge", lambda lead, *a, **k: Verdict(
         category=Category.flaky, confidence=0.9, root_cause="Passed 1 of 3 re-runs: flaky"))
     result = pipeline.triage(_triage_settings(tmp_path, report), rerun=False)
     draft = result.cases[0].draft
@@ -301,11 +301,11 @@ def test_flaky_tests_always_get_a_draft_to_review(tmp_path, report, monkeypatch)
     assert "1 flaky, drafted for review" in board.headline(result)
 
 
-def test_the_dashboard_drafts_flaky_failures_stored_before(queue):
-    client, _app, store = queue
+def test_housekeeping_drafts_flaky_failures_stored_before(queue):
+    _client, app, store = queue
     store.save_case(Case(id="old", origin=Origin.test_failure, title="t", signature="f",
                          verdict=Verdict(category=Category.flaky, confidence=0.9, root_cause="timing")))
-    client.get("/")
+    app.state.housekeeping.run_once()
     assert store.get_case("old").draft is not None
 
 
@@ -339,11 +339,11 @@ def test_comparison_is_plain_numbers_and_never_says_fixed(tmp_path):
     store.record_run(failures=3, clusters=2, recalled=0, drafted=0, detail={"bug": 2, "fl": 1}, at=datetime(2026, 11, 2))
     data = page.build(settings, store)
     assert [(r["failed"], r["bugs"], r["flaky"]) for r in data["trend"]] == [(1, 1, 0), (3, 2, 1)]
-    body, take = page._trend_html(data)
+    body, take = panels.trend(data)
     assert take == "2 failed tests more than the previous run."
     assert '<td class="chg bad">up 2</td>' in body and "fixed" not in body.lower()
-    assert page._trend_html({"trend": []})[1] == ""
-    assert "First run" in page._trend_html({"trend": data["trend"][:1]})[1]
+    assert panels.trend({"trend": []})[1] == ""
+    assert "First run" in panels.trend({"trend": data["trend"][:1]})[1]
 
 
 def test_probe_and_tiles_are_gone_from_the_dashboard(tmp_path):

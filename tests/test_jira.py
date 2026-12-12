@@ -51,7 +51,7 @@ def test_create_issue_links_to_existing_duplicate_instead_of_creating(monkeypatc
 def test_queue_reconciles_deleted_ticket(tmp_path, monkeypatch):
     monkeypatch.setenv("JIRA_TOKEN", "faketoken")
     from datetime import datetime
-    from starlette.testclient import TestClient
+
     from tessella.config import Settings, Storage
     from tessella.memory.store import Store
     from tessella.models import Action, Case, Decision, Origin
@@ -68,7 +68,7 @@ def test_queue_reconciles_deleted_ticket(tmp_path, monkeypatch):
     assert seed.open_cases() == []  # filed -> hidden
 
     respx.get("https://x.atlassian.net/rest/api/2/issue/KAN-6").mock(return_value=httpx.Response(404))
-    TestClient(create_app(settings)).get("/")
+    create_app(settings).state.housekeeping.run_once()
 
     reloaded = Store(db)
     assert reloaded.recent_decisions() == []          # dropped from "Recently decided"
@@ -126,8 +126,8 @@ def test_ticket_status_reads_status_and_resolution_and_fails_open(monkeypatch):
 
 def _case_with_draft(title="test_checkout_total[chromium]",
                      message="AssertionError: checkout total ignores discount code"):
-    from tessella.models import Case, Category, Origin, Verdict
     from tessella.draft.ticket import ticket
+    from tessella.models import Case, Category, Origin, Verdict
 
     case = Case(id="c9", origin=Origin.test_failure, title=title, message=message, signature="s9")
     case.verdict = Verdict(category=Category.product_bug, confidence=0.9,
@@ -188,7 +188,7 @@ def test_jira_duplicates_scores_with_the_embedder_when_configured(monkeypatch):
     respx.get("https://x.atlassian.net/rest/api/3/search/jql").mock(return_value=_search_reply(
         ("KAN-3", "Promo codes do nothing"), ("KAN-5", "Login button misaligned")))
     # The failure and KAN-3 point the same way; KAN-5 does not.
-    monkeypatch.setattr(llm, "_embed", lambda ms, texts, allow: [[1, 0], [0.95, 0.05], [0, 1]])
+    monkeypatch.setattr(llm, "_embed_texts", lambda ms, texts, allow: [[1, 0], [0.95, 0.05], [0, 1]])
     settings = Settings(board="jira", jira=CFG, network={"allow": [*ALLOW, "localhost:11435"]},
                         models={"embedder": {"name": "nomic-embed-text"}})
     found = jira_duplicates(_case_with_draft(), settings)
@@ -207,7 +207,7 @@ def test_note_duplicates_adds_keys_and_body_lines():
 @respx.mock
 def test_board_check_reads_only_and_names_the_problem(monkeypatch, tmp_path):
     from tessella.config import Settings
-    from tessella.integrations import board_check
+    from tessella import board_check
 
     settings = Settings(board="jira", jira=CFG, network={"allow": ALLOW},
                         storage={"path": str(tmp_path / "t.sqlite")})
@@ -230,7 +230,7 @@ def test_board_check_verifies_link_back_and_duplicate_search_per_filed_ticket(mo
     from datetime import datetime
 
     from tessella.config import Settings
-    from tessella.integrations import board_check
+    from tessella import board_check
     from tessella.memory.store import Store
     from tessella.models import Action, Decision
 
