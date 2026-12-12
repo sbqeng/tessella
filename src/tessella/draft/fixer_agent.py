@@ -53,6 +53,8 @@ MAX_READ = 80
 
 
 class Step(BaseModel):
+    """One move of the fixer agent: why, and which tool with which arguments."""
+
     thought: str
     tool: Literal["read_file", "search", "edit", "give_up"]
     path: str = ""
@@ -75,6 +77,8 @@ def _inside(repo: Path, path: str) -> Path | None:
 
 
 def read_file(repo: Path, path: str, start: int = 1) -> str:
+    """Up to MAX_READ numbered lines of a repository file, from `start`. Never a file outside the
+    repository."""
     p = _inside(repo, path)
     if p is None:
         return f"No readable file {path!r} in the repository."
@@ -86,6 +90,8 @@ def read_file(repo: Path, path: str, start: int = 1) -> str:
 
 
 def _files(repo: Path):
+    """Every text file in the repository the agent may read, as (path, path relative to the
+    repository)."""
     for p in sorted(repo.rglob("*")):
         rel = p.relative_to(repo)
         if not any(part in SKIP for part in rel.parts) and p.suffix in _TEXT and p.is_file():
@@ -93,6 +99,7 @@ def _files(repo: Path):
 
 
 def _is_test(rel: str) -> bool:
+    """Is this a test file? The agent never edits tests to make them pass."""
     return rel.startswith("test") or "/test" in f"/{rel}" or Path(rel).name.startswith("test_")
 
 
@@ -104,6 +111,7 @@ def search(repo: Path, query: str, limit: int = 25) -> str:
         return "Search for at least one word of two characters."
 
     def scan(want):
+        """Lines containing every word in `want`, up to `limit`."""
         hits = []
         for p, rel in _files(repo):
             try:
@@ -169,6 +177,8 @@ def _server_log(case: Case, settings: Settings):
 
 
 def _brief(case: Case, repo: Path) -> str:
+    """What the agent is told about the failure: the test, the error, the diagnosis, the server
+    log and where the stack points."""
     v = case.verdict
     parts = [f"Failing test: {case.test_id or case.title}",
              f"Failure: {case.message[:600]}",
@@ -215,6 +225,7 @@ def replace_once(text: str, old: str, new: str) -> str:
 
 
 def unified(path: str, before: str, after: str) -> str:
+    """A unified diff of one file, from `before` to `after`."""
     import difflib
 
     return "".join(difflib.unified_diff(before.splitlines(keepends=True),
@@ -223,11 +234,13 @@ def unified(path: str, before: str, after: str) -> str:
 
 
 def target_of(diff: str) -> str | None:
+    """The file a unified diff changes, or None."""
     m = re.search(r"^\+\+\+ (?:b/)?(\S+)", diff, re.M)
     return m.group(1) if m else None
 
 
 def _free_port() -> int:
+    """A free TCP port on this machine, for starting the app under test."""
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
@@ -301,6 +314,7 @@ class Sandbox:
         self.touched: list[str] = []
 
     def reset(self) -> None:
+        """Put back the files the last patch changed, so the next try starts clean."""
         for rel in self.touched:
             shutil.copy2(self.repo / rel, self.copy / rel)
         self.touched = []
@@ -322,6 +336,7 @@ class Sandbox:
         return None
 
     def close(self) -> None:
+        """Delete the temporary copy."""
         self._tmp.cleanup()
 
 

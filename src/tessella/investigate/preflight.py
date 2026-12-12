@@ -12,6 +12,8 @@ from tessella.models import Evidence, EvidenceKind
 
 
 def check(urls: list[str], allow: list[str]) -> list[Evidence]:
+    """A piece of evidence for each URL that cannot be resolved, reached or answers with an
+    error. Empty when all are up."""
     problems: list[Evidence] = []
     with net.client(allow, timeout=5) as c:
         for url in urls:

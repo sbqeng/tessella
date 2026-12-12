@@ -33,6 +33,7 @@ DESCRIPTIONS = {
 
 
 def _green(settings: Settings) -> str | None:
+    """The commit to diff against: inputs.green_ref, or the last triage that saw no failures."""
     if settings.inputs.green_ref:
         return settings.inputs.green_ref
     from tessella.memory.store import Store

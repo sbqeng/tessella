@@ -27,6 +27,8 @@ def keep_screenshots(case: Case, settings: Settings) -> None:
     folder = Path(settings.storage.path).parent / "screenshots" / case.id
 
     def kept(path: str | None) -> str | None:
+        """The path of the copy next to the store, or the original path if it cannot be copied or
+        is a copy already."""
         source = Path(path) if path else None
         if source is None or not source.is_file() or folder in source.parents:
             return path
@@ -42,6 +44,7 @@ def keep_screenshots(case: Case, settings: Settings) -> None:
 
 
 def _add(case: Case, ev: Evidence | None) -> None:
+    """Add a piece of evidence to the case, if there is one."""
     if ev:
         case.evidence.append(ev)
 
@@ -69,6 +72,7 @@ def vision_reading(case: Case, settings: Settings) -> None:
 
 
 def _logs(case: Case, settings: Settings) -> None:
+    """Add the backend log lines around the failure, when a log source is set up."""
     if not (settings.logs.path or settings.logs.url):
         return
     try:

@@ -69,6 +69,8 @@ def prepare(image: str, max_px: int, box: tuple[int, int, int, int] | None = Non
 
 
 def describe(case: Case, settings: Settings, approver=None) -> Evidence | None:
+    """What the vision role sees on the failure screenshot, as evidence. None when there is no
+    screenshot or no vision role."""
     vision = settings.models.vision
     if not case.screenshots or vision is None:
         return None

@@ -21,6 +21,9 @@ CategoryName = Literal["product_bug", "test_bug", "environment", "test_data", "f
 
 
 class Classification(BaseModel):
+    """The reader's first answer: the category, how sure it is, the root cause and the evidence
+    it cites."""
+
     category: CategoryName
     confidence: float = Field(ge=0.0, le=1.0)
     root_cause: str
@@ -28,6 +31,8 @@ class Classification(BaseModel):
 
 
 class TicketFields(BaseModel):
+    """The ticket fields the reader writes for a bug, in the second, smaller call."""
+
     actual_result: str
     expected_result: str
     steps_to_reproduce: str
@@ -36,6 +41,9 @@ class TicketFields(BaseModel):
 
 
 class FullVerdict(Classification, TicketFields):
+    """The classification and the ticket fields in one reply, for a reader that does both at once
+    (two_step: false)."""
+
     pass
 
 
@@ -95,6 +103,8 @@ Reply with JSON only: {{"tool": "...", "argument": "...", "reason": "one short s
 
 def investigate_prompt(pack: str, category: str, confidence: float, root_cause: str,
                        tried: list[str]) -> str:
+    """The evidence pack, the reader's first reading, and the tools already tried, for asking
+    which evidence it wants next."""
     lines = [pack, f"Your first reading: {category} ({confidence:.2f}). {root_cause}"]
     if tried:
         lines.append("Already tried: " + "; ".join(tried))
@@ -112,6 +122,7 @@ def redacted_summary(case: Case) -> str:
 
 
 def ticket_prompt(pack: str, category: str, root_cause: str) -> str:
+    """The evidence pack and the diagnosis, for asking the reader to write the ticket fields."""
     return f"{pack}\nDiagnosis: {category}. {root_cause}"
 
 

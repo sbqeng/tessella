@@ -31,6 +31,8 @@ def _environment(case: Case) -> str:
 
 
 def ticket(case: Case, duplicates: list[str] | None = None) -> Draft:
+    """The bug ticket draft for a judged case, with every required field filled (see CLAUDE.md),
+    and its rendered body."""
     if case.verdict is None:
         raise ValueError("a ticket needs a verdict")
     v = case.verdict

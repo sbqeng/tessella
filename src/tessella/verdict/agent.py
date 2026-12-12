@@ -16,7 +16,10 @@ from typing import Literal
 
 from pydantic import BaseModel, create_model
 
+from tessella.collect.findings import CERTAIN
 from tessella.config import ModelSettings, Settings
+from tessella.integrations import llm
+from tessella.integrations.llm import DataClass, PolicyViolation
 from tessella.investigate import tools
 from tessella.models import Case, Category, EvidenceKind, Verdict
 from tessella.verdict import prompts
@@ -37,17 +40,18 @@ def enforce(v: Verdict, case: Case, min_confidence: float) -> Verdict:
 
 
 def parse(raw: str, case: Case, min_confidence: float) -> Verdict:
+    """The verdict in a model's raw reply, checked by `enforce`. An unreadable reply is unknown."""
     try:
-        data = json.loads(raw[raw.find("{"): raw.rfind("}") + 1])
-        v = Verdict.model_validate(prompts.coerce(data))
+        data = json.loads(llm.outermost_json(raw))
+        verdict = Verdict.model_validate(prompts.coerce(data))
     except (ValueError, TypeError):
         return Verdict(category=Category.unknown, confidence=0.0, root_cause="Unparseable model reply")
-    return enforce(v, case, min_confidence)
+    return enforce(verdict, case, min_confidence)
 
 
 def _data_classes(case: Case):
-    from tessella.integrations.llm import DataClass
-
+    """The kinds of data the reader is sent for this case, for the data policy: evidence
+    excerpts, plus the test file and the diff when they are in the evidence."""
     classes = [DataClass.evidence_excerpts]
     if any(e.kind == EvidenceKind.test_source for e in case.evidence):
         classes.append(DataClass.failing_test_file)
@@ -60,8 +64,6 @@ def _ask(case: Case, settings: Settings, reader: ModelSettings, approver,
          temperature: float = 0, examples: str = "") -> tuple[Verdict | None, int, str]:
     """One verdict from the reader: classification only (two-step) or everything (one-step).
     `examples` (similar reviewed failures, memory.recall.examples_text) follow the pack."""
-    from tessella.integrations import llm
-
     pack = prompts.evidence_pack(case, budget_chars(reader) - len(examples))
     if examples:
         pack = f"{pack}\n{examples}\n"
@@ -100,8 +102,10 @@ def _vote(case: Case, settings: Settings, reader: ModelSettings, first: Verdict,
                                           "agreement": round(agreement, 2)})
 
 
-def unsure(v: Verdict, reader: ModelSettings) -> bool:
-    return v.category == Category.unknown or v.confidence < reader.min_confidence + reader.vote_margin
+def unsure(verdict: Verdict, reader: ModelSettings) -> bool:
+    """Is the verdict unknown, or too close to the confidence floor to trust without asking again?"""
+    return (verdict.category == Category.unknown
+            or verdict.confidence < reader.min_confidence + reader.vote_margin)
 
 
 def _choice_model(tools: list[str]) -> type[BaseModel]:
@@ -115,8 +119,6 @@ def _investigate(case: Case, settings: Settings, reader: ModelSettings, v: Verdi
     """While the reader is unsure, let it ask for one more piece of evidence at a time from
     a fixed menu (investigate/tools.py), then read everything again. Each round is two calls
     within the cluster's budget; every tool result is numbered evidence like the rest."""
-    from tessella.integrations import llm
-
     tried: list[str] = []
     used: set[str] = set()
     for _ in range(reader.investigate_steps):
@@ -158,8 +160,6 @@ def _ticket_fields(case: Case, settings: Settings, v: Verdict, budget: Budget,
                    approver) -> Verdict:
     """Second step: the ticket fields, written from the cited evidence and the diagnosis.
     A failed or unparseable reply leaves them empty; draft.ticket fills explicit fallbacks."""
-    from tessella.integrations import llm
-
     reader = settings.models.reader
     prompt = prompts.ticket_prompt(prompts.evidence_pack(case, budget_chars(reader)),
                                    v.category, v.root_cause)
@@ -179,8 +179,6 @@ def decide(case: Case, settings: Settings, budget: Budget | None = None,
            approver=None, examples: str = "", rerun: bool = True) -> Verdict:
     """Ask the reader role. The evidence pack holds redacted log and stack excerpts (and the
     failing test's source), so a cloud reader is refused unless the data policy lets them leave."""
-    from tessella.integrations.llm import PolicyViolation
-
     reader = settings.models.reader
     budget = budget or Budget(max_steps=reader.max_steps_per_cluster
                               + 2 * max(0, reader.investigate_steps))
@@ -229,8 +227,6 @@ def _certain_finding(case: Case) -> Verdict | None:
     """An imported Schemathesis finding whose check leaves no doubt (a 5xx, a broken
     create/delete, another user's data) or a ZAP alert a person already confirmed in ZAP:
     a product bug without asking a model. Everything else imported goes to the reader."""
-    from tessella.collect.findings import CERTAIN
-
     if case.origin != "probe_finding":
         return None
     for i, e in enumerate(case.evidence):
