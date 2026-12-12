@@ -15,12 +15,12 @@ from collections.abc import Callable
 import httpx
 
 from tessella import egress
+from tessella.board_recall import filed_on_board, ticket_gone
 from tessella.config import Settings
 from tessella.draft.ticket import ticket
 from tessella.memory import decisions_file
 from tessella.memory.store import Store
 from tessella.models import Case, Category
-from tessella.pipeline import filed_on_board, ticket_gone
 
 log = logging.getLogger(__name__)
 

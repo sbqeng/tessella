@@ -32,8 +32,13 @@ from pathlib import Path
 
 import yaml
 
+from tessella import collect
+from tessella.cluster import cluster
 from tessella.config import Settings
+from tessella.integrations import llm
+from tessella.investigate import gather
 from tessella.models import Case, Category, Verdict
+from tessella.verdict import judging
 
 logger = logging.getLogger(__name__)
 
@@ -180,14 +185,10 @@ def run(settings: Settings, golden: list[Golden], models: list[str] | None = Non
         clock=time.monotonic) -> list[EvalResult]:
     """Judge every golden failure `runs` times with each model (default: the configured
     reader). Evidence is gathered once and shared, so models are compared on the same input."""
-    from tessella import pipeline
-    from tessella.cluster import cluster
-    from tessella.collect import collect_cases
-
     base = settings.model_copy(deep=True)
     if not use_cache:
         base.cache.enabled = False
-    clusters = cluster(collect_cases(base.inputs.reports, base.redact))
+    clusters = cluster(collect.collect_cases(base.inputs.reports, base.redact))
     targets: list[tuple[Golden, Case]] = []
     missing = []
     for g in golden:
@@ -199,11 +200,9 @@ def run(settings: Settings, golden: list[Golden], models: list[str] | None = Non
             targets.append((g, lead))
     for lead in {id(lead): lead for _, lead in targets}.values():
         try:
-            pipeline._gather(lead, base, rerun)
+            gather.gather(lead, base, rerun)
         except Exception:  # noqa: BLE001, S110 - judge on whatever evidence the cluster has
             logger.debug("gathering evidence for %s failed", lead.title, exc_info=True)
-
-    from tessella.integrations import llm
 
     out = []
     for name in models or [None]:
@@ -211,7 +210,7 @@ def run(settings: Settings, golden: list[Golden], models: list[str] | None = Non
         ms = s.models.reader
         label = f"{ms.provider}/{ms.name}"
         if targets:
-            pipeline._warm_models(s)
+            judging.warm_models(s)
         results = []
         log = CallLog()
         token = llm.recorder.set(log.add)
@@ -222,9 +221,9 @@ def run(settings: Settings, golden: list[Golden], models: list[str] | None = Non
                     log.tag = {"golden": g.match, "test": lead.title, "run": n}
                     started = clock()
                     try:
-                        v = pipeline._judge(case, s, use_model=True, rerun=rerun)
+                        v = judging.judge(case, s, use_model=True, rerun=rerun)
                     except Exception as exc:  # noqa: BLE001
-                        v = pipeline._failed(exc)
+                        v = judging.failed(exc)
                     results.append(grade(g, v, clock() - started, lead, label, n))
         finally:
             llm.recorder.reset(token)

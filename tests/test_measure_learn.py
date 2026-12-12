@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from tessella import dataset, evaluate, pipeline
+from tessella.memory.recall import SimilarRecall
 from tessella.memory import recall as recall_mod
 from tessella.config import ModelSettings, Settings
 from tessella.integrations import llm, local_llm
@@ -113,7 +114,7 @@ def _memory_with_one_decision(tmp_path, monkeypatch, similar=True):
     store = Store(":memory:")
     old = _case("old", "sig-old", verdict=PRODUCT)
     _decide(store, old)
-    mem = pipeline._Memory.open(s)
+    mem = SimilarRecall.open(s)
     mem.index.add("sig-old", "old", [1.0, 0.0], mem.model)
     monkeypatch.setattr(llm, "_embed", lambda ms, texts, allow:
                         [[1.0, 0.05] if similar else [0.0, 1.0]] * len(texts))
@@ -154,7 +155,7 @@ def test_embedder_down_changes_nothing(tmp_path, monkeypatch):
 
 
 def test_no_embedder_means_no_memory(tmp_path):
-    assert pipeline._Memory.open(_settings(tmp_path, embedder=False)) is None
+    assert SimilarRecall.open(_settings(tmp_path, embedder=False)) is None
 
 
 def test_examples_follow_the_pack_and_fit_the_budget(tmp_path, monkeypatch):

@@ -15,9 +15,11 @@ import respx
 from tessella import review
 from tessella.config import Settings
 from tessella.integrations import ci_artifacts
+from tessella.investigate import gather as evidence
 from tessella.memory import decisions_file
 from tessella.memory.store import Store
 from tessella.models import Action, Case, Category, Decision, Evidence, EvidenceKind, Origin, RejectReason, Verdict
+from tessella.verdict import judging
 
 NOW = datetime(2026, 11, 9, 10, 0)
 
@@ -302,7 +304,7 @@ def rejected(tmp_path, monkeypatch):
     report.write_text(JUNIT)
     s = _settings(tmp_path)
     s.inputs.reports = [str(report)]
-    monkeypatch.setattr(pipeline, "_warm_models", lambda _: None)
+    monkeypatch.setattr(judging, "warm_models", lambda _: None)
     state = {"verdict": Verdict(category=Category.flaky, confidence=0.9, root_cause="timing"), "calls": 0, "source": "v1"}
 
     def gather(lead, *a, **k):
@@ -313,8 +315,8 @@ def rejected(tmp_path, monkeypatch):
         state["seen"] = [e.summary for e in lead.evidence]
         return state["verdict"]
 
-    monkeypatch.setattr(pipeline, "_gather", gather)
-    monkeypatch.setattr(pipeline, "_judge", judge)
+    monkeypatch.setattr(evidence, "gather", gather)
+    monkeypatch.setattr(judging, "judge", judge)
     first = pipeline.triage(s, rerun=False, use_model=False).cases[0]
     store = Store(s.storage.path)
     first.verdict = Verdict(category=Category.product_bug, confidence=0.8, root_cause="first look")
@@ -432,12 +434,12 @@ def test_a_refusal_from_the_board_is_still_an_error(queue):
 
 
 def test_a_pending_approval_is_not_reopened_by_triage():
-    from tessella.pipeline import _filed_nothing
+    from tessella.board_recall import filed_nothing
 
     s = Settings(board="jira")
     s.jira.url, s.jira.project = "https://j", "KAN"
-    assert not _filed_nothing(s, Decision(action=Action.approve, by="a", at=NOW, pending=True))
-    assert _filed_nothing(s, Decision(action=Action.approve, by="a", at=NOW))
+    assert not filed_nothing(s, Decision(action=Action.approve, by="a", at=NOW, pending=True))
+    assert filed_nothing(s, Decision(action=Action.approve, by="a", at=NOW))
 
 
 def test_review_link_opens_a_known_card_and_never_downloads_by_itself(queue, monkeypatch):

@@ -10,9 +10,13 @@ reader as calibration examples.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
+from tessella.config import Settings
+from tessella.integrations import llm
+from tessella.integrations.llm import DataClass
 from tessella.memory.store import Store
+from tessella.memory.vectors import VectorIndex, text_for
 from tessella.models import Case, Decision, Evidence, EvidenceKind
 
 
@@ -81,3 +85,43 @@ def examples_text(matches: list[Similar], k: int, threshold: float) -> str:
 def duplicate_keys(matches: list[Similar], threshold: float) -> list[str]:
     return [m.decision.ticket_key for m in matches
             if m.similarity >= threshold and m.decision.ticket_key]
+
+
+@dataclass
+class SimilarRecall:
+    """Near-duplicate recall and few-shot examples for one triage, when an embedder role is
+    configured. Fails open: memory only ever adds evidence."""
+
+    index: VectorIndex
+    model: str
+    vectors: dict[str, list[float]] = field(default_factory=dict)
+    examples: dict[str, str] = field(default_factory=dict)
+    duplicates: dict[str, list[str]] = field(default_factory=dict)
+
+    @classmethod
+    def open(cls, settings: Settings) -> SimilarRecall | None:
+        ms = settings.models.embedder
+        if ms is None:
+            return None
+        return cls(VectorIndex(settings.memory.path), f"{ms.provider}/{ms.name}")
+
+    def recall(self, lead: Case, settings: Settings, store: Store) -> None:
+        """Embed the lead, cite a near-duplicate decision, pick examples. An embedder that is
+        down changes nothing else."""
+        try:
+            vector = llm.embed(settings, [text_for(lead)], [DataClass.evidence_excerpts])[0]
+        except Exception:  # noqa: BLE001 - memory only adds evidence; without it the run goes on
+            return
+        self.vectors[lead.signature] = vector
+        m = settings.memory
+        matches = similar_decided(vector, lead, store, self.index, self.model)
+        ev = duplicate_evidence(matches, m.similar_threshold)
+        if ev:
+            lead.evidence.append(ev)
+        self.examples[lead.signature] = examples_text(matches, m.examples, m.example_threshold)
+        self.duplicates[lead.signature] = duplicate_keys(matches, m.similar_threshold)
+
+    def remember(self, lead: Case) -> None:
+        vector = self.vectors.get(lead.signature)
+        if vector:
+            self.index.add(lead.signature, lead.id, vector, self.model)

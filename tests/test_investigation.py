@@ -9,7 +9,7 @@ from datetime import datetime
 
 import pytest
 
-from tessella import pipeline, redact_image
+from tessella import redact_image
 from tessella.collect.traces import TraceReader
 from tessella.config import Logs, ModelSettings, Settings
 from tessella.draft import patch
@@ -145,14 +145,14 @@ def test_green_runs_record_their_commit():
 # --- pre-flight -------------------------------------------------------------------------
 
 def test_preflight_problem_reaches_every_cluster_and_labels_it(tmp_path, monkeypatch):
-    from tessella.investigate import preflight
+    from tessella.investigate import gather, preflight
 
     s = Settings()
     s.preflight.urls = ["http://shop.local/health"]
     problem = Evidence(kind=EvidenceKind.preflight, summary="http://shop.local/health returned 503")
     monkeypatch.setattr(preflight, "check", lambda urls, allow: [problem])
     lead = _case()
-    pipeline._gather(lead, s, rerun=False, preflight=pipeline._preflight(s))
+    gather.gather(lead, s, rerun=False, problems=gather.environment_problems(s))
     assert lead.evidence[-1].summary == problem.summary
     assert agent.heuristic(lead).category == Category.environment
 

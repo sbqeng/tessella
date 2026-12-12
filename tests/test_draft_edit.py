@@ -7,8 +7,9 @@ import pytest
 from tessella.config import Settings
 from tessella.draft.ticket import edit, keep_edits, render, ticket, undo_edits
 from tessella.memory.store import Store
-from tessella.report import panels
 from tessella.models import Action, Case, Category, Decision, Origin, Verdict
+from tessella.report import panels
+from tessella.verdict import agent, judging
 
 
 def _case(cid="c1", signature="sig"):
@@ -159,9 +160,7 @@ def report(tmp_path):
 
 
 def _bug(monkeypatch):
-    from tessella import pipeline
-
-    monkeypatch.setattr(pipeline, "_judge", lambda lead, *a, **k: Verdict(
+    monkeypatch.setattr(judging, "judge", lambda lead, *a, **k: Verdict(
         category=Category.product_bug, confidence=0.9, root_cause="model words"))
 
 
@@ -230,8 +229,8 @@ def test_time_limit_leaves_failures_not_judged(tmp_path, report, monkeypatch):
     from tessella import pipeline
 
     called = []
-    monkeypatch.setattr(pipeline.agent, "decide", lambda *a, **k: called.append(1))
-    monkeypatch.setattr(pipeline, "_warm_models", lambda s: None)
+    monkeypatch.setattr(agent, "decide", lambda *a, **k: called.append(1))
+    monkeypatch.setattr(judging, "warm_models", lambda s: None)
     result = pipeline.triage(_triage_settings(tmp_path, report), rerun=False, minutes=0)
     assert not called and result.out_of_time == 1 and result.cases[0].verdict is None
 
@@ -290,7 +289,7 @@ def test_flaky_tests_always_get_a_draft_to_review(tmp_path, report, monkeypatch)
     from tessella import board, pipeline
     from tessella.draft.ticket import ticket
 
-    monkeypatch.setattr(pipeline, "_judge", lambda lead, *a, **k: Verdict(
+    monkeypatch.setattr(judging, "judge", lambda lead, *a, **k: Verdict(
         category=Category.flaky, confidence=0.9, root_cause="Passed 1 of 3 re-runs: flaky"))
     result = pipeline.triage(_triage_settings(tmp_path, report), rerun=False)
     draft = result.cases[0].draft

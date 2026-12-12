@@ -894,7 +894,8 @@ tessella/
 │   ├── config.py             tessella.yaml → typed settings (model roles, data policy, ...)
 │   ├── setup/                wizard: the `tessella init` question flow and YAML writer
 │   ├── models.py             Case, Flow, Step, Evidence, Verdict, Draft, Decision
-│   ├── pipeline.py           runs the loop
+│   ├── pipeline.py           runs the loop: recall, gather evidence, judge, draft
+│   ├── board_recall.py       what the board says about earlier decisions (deleted, filed elsewhere)
 │   ├── outcomes.py           what happened to filed tickets: classify Jira resolutions, `tessella sync`
 │   ├── calibrate.py          `tessella calibrate`: timed manual investigations for the time-saved baseline
 │   ├── net.py                the only HTTP client; enforces the network allowlist
