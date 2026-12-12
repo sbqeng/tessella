@@ -52,6 +52,7 @@ async def _housekeeping_while_serving(app):
 
 
 def _require_sign_in(app: FastAPI, settings: Settings) -> None:
+    """Make every page need a reviewer signed in with HTTP Basic auth."""
     @app.middleware("http")
     async def sign_in(request: Request, call_next):
         """With reviewers configured, every page needs one of them signed in."""
@@ -81,6 +82,8 @@ def dashboard(request: Request, view: str = "full"):
 
 
 def create_app(settings: Settings) -> FastAPI:
+    """The dashboard app: the store, the served test reports, the form token, the decisions,
+    housekeeping and the routes."""
     app = FastAPI(title="Tessella review queue", lifespan=_housekeeping_while_serving)
     store = Store(settings.storage.path)
     if settings.team.reviewers:

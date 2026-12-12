@@ -34,6 +34,8 @@ def _main(offline: bool = typer.Option(
         False, "--verbose", "-v",
         help="Print every log record of the run on stderr, not only warnings. Every run's "
              "full log is kept in .tessella/logs either way.")):
+    """The options every command takes: offline mode, showing the model's thinking, and verbose
+    logging."""
     runlog.console(verbose)
     if offline:
         egress.enable()
@@ -56,10 +58,10 @@ def offline_verdict(fail: bool = True) -> None:
         console.print("[green]Offline mode: no connection left this machine.[/]")
 
 
-def settings(cfg: Path | None, reports: list[str] | None = None,
+def settings(config_file: Path | None, reports: list[str] | None = None,
              traces: list[str] | None = None, models: bool = False) -> config.Settings:
     """The settings; `models` also starts the project's Ollama server when a role uses it."""
-    s = config.load(cfg)
+    s = config.load(config_file)
     if egress.active() and s.network.offline_allow:
         egress.enable(s.network.offline_allow)
     if reports:

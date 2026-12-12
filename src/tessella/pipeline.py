@@ -35,6 +35,9 @@ log = logging.getLogger(__name__)
 
 @dataclass
 class RunResult:
+    """What one triage found: the failures, their clusters, and what was recalled, reopened or
+    not reached."""
+
     cases: list[Case] = field(default_factory=list)
     clusters: dict[str, list[Case]] = field(default_factory=dict)
     flows: list[Flow] = field(default_factory=list)
@@ -138,25 +141,27 @@ class _Triage:
         self.result = RunResult()
 
     def run(self) -> RunResult:
-        s, store = self.settings, self.store
-        decisions_file.load(s, store)
-        cases = _collect(s)
+        """Run every stage and return what the triage found."""
+        settings, store = self.settings, self.store
+        decisions_file.load(settings, store)
+        cases = _collect(settings)
         clusters = cluster(cases)
         self.result = RunResult(
-            cases=cases, clusters=clusters, flows=collect_flows(s.inputs.traces, s.redact),
+            cases=cases, clusters=clusters, flows=collect_flows(settings.inputs.traces, settings.redact),
             used_model=self.use_model, history=_history(store, clusters),
-            board_checked=self.ask_board and board_recall.can_ask_board(board_for(s)))
+            board_checked=self.ask_board and board_recall.can_ask_board(board_for(settings)))
         todo = [members for members in clusters.values() if not self._recalled(members)]
-        self.memory = SimilarRecall.open(s) if self.use_model else None
+        self.memory = SimilarRecall.open(settings) if self.use_model else None
         todo, gathered = self._gather(todo)
         self._judge(gathered)
         for members in todo:
             self._conclude(members)
         _record_run(store, self.result, duration_s=time.monotonic() - self.started,
-                    model_s=llm.model_seconds() - self.model_before, git_commit=head(s.inputs.repo))
+                    model_s=llm.model_seconds() - self.model_before, git_commit=head(settings.inputs.repo))
         return self.result
 
     def _in_time(self) -> bool:
+        """Is there time left to ask the model (see `minutes`)?"""
         return self.deadline is None or time.monotonic() < self.deadline
 
     def _prior(self, lead: Case) -> Case | None:
@@ -164,6 +169,7 @@ class _Triage:
         return self.store.get_case(lead.id) or self.store.case_with_signature(lead.signature)
 
     def _forget(self, signature: str) -> None:
+        """Drop the decision on this failure, in the store and the decisions file."""
         self.store.forget(signature)
         decisions_file.remove(self.settings, signature)
 
@@ -234,6 +240,8 @@ class _Triage:
             self.verdicts.update(pool.map(self._judge_one, gathered))
 
     def _judge_one(self, members: list[Case]) -> tuple[str, Verdict | None]:
+        """The verdict for one cluster, or `failed` with the reason if judging raised. Safe to
+        run in parallel."""
         lead = members[0]
         try:
             examples = self.memory.examples.get(lead.signature, "") if self.memory else ""
@@ -246,6 +254,7 @@ class _Triage:
             return lead.signature, judging.failed(exc)
 
     def _conclude(self, members: list[Case]) -> None:
+        """Give a cluster its verdict, draft the ticket for bugs and flaky tests, and save it."""
         signature = members[0].signature
         verdict = self.verdicts.get(signature)
         if signature in self.rechecks and not self._reopened(members, verdict):
@@ -253,17 +262,17 @@ class _Triage:
         patch = self._patch(members[0], verdict)
         duplicates = self.memory.duplicates.get(signature) if self.memory else None
         in_jira: list[dict] = []
-        for c in members:
-            gather.keep_screenshots(c, self.settings)
-            c.verdict = verdict
+        for case in members:
+            gather.keep_screenshots(case, self.settings)
+            case.verdict = verdict
             # Bugs and flaky tests always get a draft for a person to review; nothing is filed
             # without approval. environment/test_data/unknown get none (see CLAUDE.md).
             if verdict and verdict.category in _DRAFTED:
-                c.draft = ticket(c, duplicates)
-                if c is members[0]:
-                    in_jira = self._in_jira(c)  # one search per cluster, of the lead's draft
-                self._finish_draft(c, in_jira, patch)
-            self.store.save_case(c)
+                case.draft = ticket(case, duplicates)
+                if case is members[0]:
+                    in_jira = self._in_jira(case)  # one search per cluster, of the lead's draft
+                self._finish_draft(case, in_jira, patch)
+            self.store.save_case(case)
         if self.memory:
             try:
                 self.memory.remember(members[0])
@@ -302,19 +311,22 @@ class _Triage:
         return None
 
     def _in_jira(self, lead: Case) -> list[dict]:
+        """Issues in Jira that read like this draft, remembered on the result."""
         found = _jira_duplicates(lead, self.settings, self.use_model)
         if found:
             self.result.jira_matches[lead.signature] = found
         return found
 
-    def _finish_draft(self, c: Case, in_jira: list[dict], patch) -> None:
-        _note_duplicates(c.draft, in_jira)
+    def _finish_draft(self, case: Case, in_jira: list[dict], patch) -> None:
+        """Add possible duplicates and a checked fix to a draft, and keep a reviewer's earlier
+        edits."""
+        _note_duplicates(case.draft, in_jira)
         if patch:
-            c.draft.patch, c.draft.patch_status = patch
-            c.draft.body += patch_block(c.draft, c.verdict.category)
-        earlier = self.store.get_case(c.id)
-        if earlier and earlier.signature == c.signature and earlier.draft and earlier.draft.original:
-            keep_edits(c, earlier.draft)  # a re-run never overwrites a reviewer's words
+            case.draft.patch, case.draft.patch_status = patch
+            case.draft.body += patch_block(case.draft, case.verdict.category)
+        earlier = self.store.get_case(case.id)
+        if earlier and earlier.signature == case.signature and earlier.draft and earlier.draft.original:
+            keep_edits(case, earlier.draft)  # a re-run never overwrites a reviewer's words
 
 
 def triage(settings: Settings, rerun: bool = True, use_model: bool = True,

@@ -20,6 +20,7 @@ app.add_typer(fix_app, name="fix")
 
 
 def _fail(message: str) -> typer.Exit:
+    """Print the reason and return the exit to raise."""
     console.print(message)
     return typer.Exit(1)
 
@@ -36,9 +37,9 @@ def _fixes(store: Store) -> list:
 
 
 @fix_app.command("list")
-def fix_list(cfg: Path | None = CONFIG):
+def fix_list(config_file: Path | None = CONFIG):
     """Failures with a checked fix or test patch waiting to be applied."""
-    rows = _fixes(Store(config.load(cfg).storage.path))
+    rows = _fixes(Store(config.load(config_file).storage.path))
     if not rows:
         console.print("No fixes yet. Configure models.fixer (and fix.* for product bugs), then "
                       "run tessella triage.")
@@ -69,6 +70,8 @@ class _Git:
 
 
 def _one_fix(store: Store, which: str):
+    """The one stored fix matching a ticket key or signature prefix. Exits when none or several
+    match."""
     matches = [(c, k) for c, k in _fixes(store) if which == k or c.signature.startswith(which)]
     if len(matches) != 1:
         raise _fail(f"[yellow]{'No fix matches' if not matches else 'Several fixes match'} "
@@ -77,6 +80,8 @@ def _one_fix(store: Store, which: str):
 
 
 def _commit_message(case, key: str | None) -> str:
+    """The commit message for a fix: its title, the root cause, how it was checked and the
+    ticket."""
     title = (case.draft.title.split("] ", 1)[-1])[:60]
     return (f"Fix: {title}\n\n{case.draft.root_cause}\n\nChecked by Tessella: "
             f"{case.draft.patch_status}" + (f"\nTicket: {key}" if key else ""))
@@ -85,10 +90,10 @@ def _commit_message(case, key: str | None) -> str:
 @fix_app.command("apply")
 def fix_apply(which: str = typer.Argument(..., help="Ticket key (KAN-8) or signature prefix."),
               branch: str | None = typer.Option(None, "--branch", help="Branch name. Default: tessella/fix-<ticket or signature>."),
-              cfg: Path | None = CONFIG):
+              config_file: Path | None = CONFIG):
     """Put a checked fix on a new git branch, as one commit. Never pushes; never touches a
     branch with uncommitted changes."""
-    s = config.load(cfg)
+    s = config.load(config_file)
     case, key = _one_fix(Store(s.storage.path), which)
     repo = Path(s.inputs.repo).resolve()
     git = _Git(repo)

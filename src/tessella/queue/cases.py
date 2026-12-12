@@ -29,6 +29,8 @@ def image(request: Request, case_id: str, n: int):
 @router.post("/decide")
 def decide(request: Request, case_id: str, action: str = Form(...),  # noqa: PLR0913 - a FastAPI route: one parameter per form field
            reason: str | None = Form(None), by: str = Form("sdet"), csrf: str = Form("")):
+    """Record a reviewer's decision on a failure, filing the ticket on approval, then go back to
+    the dashboard."""
     require_token(request, csrf)
     store = request.app.state.store
     case = store.get_case(case_id)

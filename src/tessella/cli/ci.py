@@ -31,11 +31,12 @@ def _links(pairs: list[str]) -> list[tuple[str, str]]:
 
 
 def _allure_uids(allure_file: Path | None) -> dict[str, str]:
+    """Each test's id in the single-file Allure report, so findings can link to it."""
     return ci_comment.allure_uids(str(allure_file) if allure_file else None)
 
 
 @app.command()
-def ci(reports: list[str] = typer.Argument(None), cfg: Path | None = CONFIG,  # noqa: PLR0913 - a Typer command: one parameter per option
+def ci(reports: list[str] = typer.Argument(None), config_file: Path | None = CONFIG,  # noqa: PLR0913 - a Typer command: one parameter per option
        comment: bool | None = typer.Option(None, "--comment/--no-comment", help="Post the summary on the pull/merge request (default: ci.comment)."),
        queue_url: str | None = typer.Option(None, "--queue-url", help="Review queue link for the comment (default: ci.queue_url)."),
        no_rerun: bool = typer.Option(False, "--no-rerun", help="Use artifacts only (fast)."),
@@ -45,7 +46,7 @@ def ci(reports: list[str] = typer.Argument(None), cfg: Path | None = CONFIG,  # 
        model_failed: bool = typer.Option(False, "--model-failed", help="With --no-model: say the model could not be installed, rather than that this runner has none.")):
     """Run triage (and later probe) in CI, print one summary and optionally comment it on the PR. Always exits 0."""
     try:
-        s = settings(cfg, reports, models=not no_model)
+        s = settings(config_file, reports, models=not no_model)
         result = pipeline.triage(s, rerun=not no_rerun, use_model=not no_model, ask_board=True,
                                  minutes=minutes if minutes is not None else s.ci.max_minutes)
         found = ci_comment.digest(result.cases, queue_url or s.ci.queue_url, result)
@@ -67,7 +68,7 @@ def ci(reports: list[str] = typer.Argument(None), cfg: Path | None = CONFIG,  # 
 @app.command()
 def drafts(digest: Path = DIGEST,  # noqa: PLR0913 - a Typer command: one parameter per option
            out: Path = typer.Option(Path("tessella-drafts.html"), "--out", "-o"),
-           cfg: Path | None = CONFIG,
+           config_file: Path | None = CONFIG,
            link: list[str] = LINK,
            jira_url: str | None = typer.Option(None, "--jira-url", help="Approve opens this Jira's Create page (default: jira.url)."),
            jira_project_id: str | None = typer.Option(None, "--jira-project-id", help="Numeric project ID (default: jira.project_id; tessella doctor --board prints it)."),
@@ -77,7 +78,7 @@ def drafts(digest: Path = DIGEST,  # noqa: PLR0913 - a Typer command: one parame
            allure_file: Path | None = ALLURE_FILE):
     """Write one plain page with every ticket draft of a CI run, to publish next to its reports. Always exits 0."""
     try:
-        s = config.load(cfg)
+        s = config.load(config_file)
         run = ci_comment.run_url()
         links = _links(link) + ([("CI run", run)] if run else [])
         online = page.Online(
@@ -97,7 +98,7 @@ def drafts(digest: Path = DIGEST,  # noqa: PLR0913 - a Typer command: one parame
 
 @app.command()
 def notify(digest: Path = DIGEST,  # noqa: PLR0913 - a Typer command: one parameter per option
-           cfg: Path | None = CONFIG,
+           config_file: Path | None = CONFIG,
            link: list[str] = LINK,
            comment: bool = typer.Option(False, "--comment", help="Post the summary on the pull/merge request."),
            email: bool = typer.Option(False, "--email", help="Email the summary to ci.email.to."),
@@ -110,7 +111,7 @@ def notify(digest: Path = DIGEST,  # noqa: PLR0913 - a Typer command: one parame
            allure_file: Path | None = ALLURE_FILE):
     """Send a CI run's findings, with links to its reports: PR comment, email, CI summary page. Always exits 0."""
     try:
-        s = config.load(cfg)
+        s = config.load(config_file)
         d = json.loads(digest.read_text(encoding="utf-8"))
         links = ([("Ticket drafts", drafts_url)] if drafts_url else []) + _links(link)
         ci_comment.add_allure_links(d, allure_url, _allure_uids(allure_file))

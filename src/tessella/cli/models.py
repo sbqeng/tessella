@@ -38,10 +38,10 @@ def _pulled(s: config.Settings) -> list[str] | None:
 
 
 @models_app.command("recommend")
-def models_recommend(cfg: Path | None = CONFIG):
+def models_recommend(config_file: Path | None = CONFIG):
     """Suggest the reader, vision and embedder models that fit this machine's memory."""
     hw = rec.detect()
-    s = config.load(cfg)
+    s = config.load(config_file)
     ms = s.models.reader
     gpu = _GPUS.get(hw.gpu or "", "none found")
     console.print(f"RAM {hw.ram_gb or 0:.0f} GB, {hw.cpus} CPU cores, GPU: {gpu}"
@@ -81,11 +81,11 @@ def _import_one(name: str, source: Path | None, s: config.Settings, target: Path
 def models_import(
     names: list[str] = typer.Argument(None, help="Models to copy, e.g. qwen3.5:4b. Default: the Ollama models your roles use."),
     source: Path | None = typer.Option(None, "--from", help="An Ollama models folder. Default: $OLLAMA_MODELS, then the system service's (/usr/share/ollama/.ollama/models), then ~/.ollama/models."),
-    cfg: Path | None = CONFIG,
+    config_file: Path | None = CONFIG,
 ):
     """Copy models you already pulled with another Ollama into this project's .tessella/models,
     so the project's own server runs them. Nothing is downloaded."""
-    s = config.load(cfg)
+    s = config.load(config_file)
     target = ollama_runtime.models_dir(s.ollama, s.inputs.repo)
     copied = [_import_one(name, source, s, target) for name in names or local_models(s)]
     if not all(copied):
@@ -97,10 +97,10 @@ def models_import(
 @models_app.command("pull")
 def models_pull(
     names: list[str] = typer.Argument(None, help="Models to download, e.g. qwen3.5:4b. Default: the Ollama models your roles use."),
-    cfg: Path | None = CONFIG,
+    config_file: Path | None = CONFIG,
 ):
     """Download models from the Ollama library into this project's .tessella/models."""
-    s = config.load(cfg)
+    s = config.load(config_file)
     try:
         ollama_runtime.ensure_running(s.ollama, repo=s.inputs.repo)
     except RuntimeError as exc:
@@ -110,8 +110,9 @@ def models_pull(
         ollama_runtime.pull(name, s.ollama, s.inputs.repo)
 
 
-def _speed(x) -> str:
-    return "—" if x is None else f"{x:.1f}"
+def _speed(value) -> str:
+    """A speed with one decimal, or a dash when it was not measured."""
+    return "—" if value is None else f"{value:.1f}"
 
 
 @models_app.command("bench")
@@ -119,10 +120,10 @@ def models_bench(
     names: list[str] = typer.Argument(None, help="Ollama model names. Default: the configured reader (and vision, if different)."),
     runs: int = typer.Option(2, "--runs", "-n", min=1),
     golden: Path | None = typer.Option(None, "--golden", "-g", help="Also run `tessella eval` with this golden file."),
-    cfg: Path | None = CONFIG,
+    config_file: Path | None = CONFIG,
 ):
     """Time each local model on this machine: load, prompt and generation speed."""
-    s = settings(cfg, models=True)
+    s = settings(config_file, models=True)
     reader = s.models.reader
     if reader.provider not in local_llm.OLLAMA_PROVIDERS:
         console.print("[yellow]bench times Ollama models; the reader is not served by Ollama.[/]")
@@ -144,4 +145,4 @@ def models_bench(
     console.print(table)
     if golden:
         eval_(reports=None, golden=golden, model=names, runs=1, rerun=False, cache=False,
-              as_json=False, show_prompts=False, min_accuracy=None, cfg=cfg)
+              as_json=False, show_prompts=False, min_accuracy=None, config_file=config_file)

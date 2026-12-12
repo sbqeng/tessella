@@ -15,15 +15,16 @@ from tessella.memory import decisions_file, vectors
 from tessella.memory.store import Store
 
 
-def _store(cfg: Path | None) -> Store:
+def _store(config_file: Path | None) -> Store:
+    """The store the config names, opened without starting a model server."""
     # config.load, not settings(): these commands never start an Ollama server.
-    return Store(config.load(cfg).storage.path)
+    return Store(config.load(config_file).storage.path)
 
 
 @app.command()
-def sync(cfg: Path | None = CONFIG):
+def sync(config_file: Path | None = CONFIG):
     """Check what happened to the Jira tickets Tessella filed (fixed, closed as not a bug, ...). Read-only."""
-    s = config.load(cfg)
+    s = config.load(config_file)
     store = Store(s.storage.path)
     if not store.filed_tickets():
         console.print("No Jira tickets filed yet, so there is nothing to check.")
@@ -47,11 +48,11 @@ def sync(cfg: Path | None = CONFIG):
 @app.command()
 def merge(
     other: Path = typer.Argument(..., help="Another tessella.sqlite: a CI artifact or a teammate's copy."),
-    cfg: Path | None = CONFIG,
+    config_file: Path | None = CONFIG,
 ):
     """Bring another Tessella database into this one: new failures, decisions, runs, timings. Adding the same file twice changes nothing."""
     try:
-        added = _store(cfg).merge_from(other)
+        added = _store(config_file).merge_from(other)
     except (FileNotFoundError, ValueError) as e:
         console.print(f"[yellow]{e}[/]")
         raise typer.Exit(1)
@@ -62,9 +63,9 @@ def merge(
 
 @app.command()
 def snapshot(out: Path = typer.Argument(Path(".tessella/ci-export"), help="Folder to write."),
-             cfg: Path | None = CONFIG):
+             config_file: Path | None = CONFIG):
     """Copy the database and its screenshots into one folder, for CI to publish as an artifact named tessella-db."""
-    s = config.load(cfg)
+    s = config.load(config_file)
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     Store(s.storage.path).snapshot(out / "tessella.sqlite")
@@ -81,10 +82,10 @@ def calibrate(  # noqa: PLR0913 - a Typer command: one parameter per option
     no_ticket: bool = typer.Option(False, "--no-ticket", help="With --minutes: that investigation did not end in a ticket."),
     note: str = typer.Option("", "--note", help="With --minutes: where the time comes from."),
     show: bool = typer.Option(False, "--list", help="Show the recorded samples and the baseline they give."),
-    cfg: Path | None = CONFIG,
+    config_file: Path | None = CONFIG,
 ):
     """Time a manual investigation so the report's "time saved" uses your team's numbers."""
-    store = _store(cfg)
+    store = _store(config_file)
     if show:
         _show_samples(store)
     elif minutes is not None:
@@ -94,6 +95,7 @@ def calibrate(  # noqa: PLR0913 - a Typer command: one parameter per option
 
 
 def _show_samples(store: Store) -> None:
+    """Print the timed investigations and the medians they give."""
     info = cal.summary(store)
     if not info["samples"]:
         console.print("No samples yet. Run [bold]tessella calibrate[/] to time one.")
@@ -113,6 +115,7 @@ def _show_samples(store: Store) -> None:
 
 
 def _record_minutes(store: Store, minutes: float, filed: bool, note: str, signature: str | None) -> None:
+    """Record a time the person already knows. Exits on a bad value."""
     try:
         cal.record_minutes(store, minutes, filed=filed, note=note, signature=signature)
     except ValueError as exc:
@@ -122,6 +125,7 @@ def _record_minutes(store: Store, minutes: float, filed: bool, note: str, signat
 
 
 def _time_one(store: Store, signature: str | None) -> None:
+    """Time a person investigating one failure by hand, with a stopwatch, and record it."""
     case = cal.pick(store, signature)
     if case is None:
         console.print("No cluster left to time. Run [bold]tessella triage[/] first, or pass "
@@ -129,6 +133,7 @@ def _time_one(store: Store, signature: str | None) -> None:
         raise typer.Exit(1)
 
     def plain(text: str) -> None:
+        """Print text as is: stack traces hold [brackets] rich would read as markup."""
         console.print(text, markup=False, highlight=False)  # stack traces hold [brackets]
 
     try:
@@ -147,6 +152,7 @@ def _time_one(store: Store, signature: str | None) -> None:
 
 
 def _list_decisions(decided: dict[str, tuple[str, str | None]]) -> None:
+    """Print every recorded decision, and how to drop one."""
     if not decided:
         console.print("No recorded decisions.")
         return
@@ -162,10 +168,10 @@ def _list_decisions(decided: dict[str, tuple[str, str | None]]) -> None:
 @app.command()
 def forget(
     which: str | None = typer.Argument(None, help="Signature (full or prefix) or ticket key to drop. Omit to list all recorded decisions."),
-    cfg: Path | None = CONFIG,
+    config_file: Path | None = CONFIG,
 ):
     """List recorded decisions, or drop one so its failure returns to the review queue."""
-    s = settings(cfg, models=False)
+    s = settings(config_file, models=False)
     store = Store(s.storage.path)
     decided: dict[str, tuple[str, str | None]] = {}
     for case, d in store.recent_decisions(limit=1000):
@@ -195,9 +201,9 @@ def export(out: Path = typer.Option(Path("tests/tessella"), "-o")):
 
 
 @app.command()
-def reindex(cfg: Path | None = CONFIG):
+def reindex(config_file: Path | None = CONFIG):
     """Embed reviewed failures for similarity recall: after adding an embedder, a merge, or a model change."""
-    s = settings(cfg, models=True)
+    s = settings(config_file, models=True)
     try:
         result = vectors.reindex(s, Store(s.storage.path))
     except ValueError as exc:
@@ -209,10 +215,10 @@ def reindex(cfg: Path | None = CONFIG):
 @app.command("export-dataset")
 def export_dataset(
     out: Path = typer.Option(Path(".tessella/dataset.jsonl"), "--out", "-o"),
-    cfg: Path | None = CONFIG,
+    config_file: Path | None = CONFIG,
 ):
     """Write reviewed decisions as a chat-format JSONL dataset, for fine-tuning a local model."""
-    s = config.load(cfg)
+    s = config.load(config_file)
     counts = dataset.export(s, Store(s.storage.path), out)
     console.print(f"Wrote {counts['written']} example(s) to {out} ({counts['corrected']} correct the "
                   f"model; {counts['skipped']} decision(s) name no category and were left out).")

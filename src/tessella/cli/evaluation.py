@@ -14,12 +14,14 @@ from tessella.cli.common import CONFIG, app, console, settings
 _COLUMNS = ("Model", "Accuracy", "Unknown", "Brier", "Fields", "Facts", "s/cluster")
 
 
-def _pct(x) -> str:
-    return "—" if x is None else f"{x:.0%}"
+def _percent(share) -> str:
+    """A share as a whole percentage, or a dash when there is none."""
+    return "—" if share is None else f"{share:.0%}"
 
 
-def _number(x, digits: int) -> str:
-    return "—" if x is None else f"{x:.{digits}f}"
+def _number(value, digits: int) -> str:
+    """A number with `digits` decimals, or a dash when there is none."""
+    return "—" if value is None else f"{value:.{digits}f}"
 
 
 @app.command("eval")
@@ -33,7 +35,7 @@ def eval_(  # noqa: PLR0913 - a Typer command: one parameter per option
     as_json: bool = typer.Option(False, "--json", help="Print the full results as JSON."),
     show_prompts: bool = typer.Option(False, "--show-prompts", help="Also print every prompt sent and reply received, after each failure."),
     min_accuracy: float | None = typer.Option(None, "--min-accuracy", help="Exit 1 if any model scores below this (0 to 1)."),
-    cfg: Path | None = CONFIG,
+    config_file: Path | None = CONFIG,
 ):
     """Measure how well the reader judges your failures, against a golden file. Writes nothing to the store."""
     try:
@@ -41,7 +43,7 @@ def eval_(  # noqa: PLR0913 - a Typer command: one parameter per option
     except (OSError, ValueError) as exc:
         console.print(f"[red]{exc}[/]")
         raise typer.Exit(1)
-    s = settings(cfg, reports, models=True)
+    s = settings(config_file, reports, models=True)
     results = evaluate.run(s, entries, models=model or None, runs=runs, rerun=rerun, use_cache=cache)
     evaluate.append_history(results, golden, runs)
     evaluate.write_calls(results)
@@ -54,6 +56,8 @@ def eval_(  # noqa: PLR0913 - a Typer command: one parameter per option
 
 
 def _print_results(results, golden_count: int, runs: int, show_prompts: bool) -> None:
+    """Print the scores table, the most common mix-ups, each failure, and where the details were
+    written."""
     if results and results[0].missing:
         console.print(f"[yellow]No failure in these reports matches:[/] {', '.join(results[0].missing)}")
     console.print(_scores(results, golden_count, runs))
@@ -69,16 +73,18 @@ def _print_results(results, golden_count: int, runs: int, show_prompts: bool) ->
 
 
 def _scores(results, golden_count: int, runs: int) -> Table:
+    """One row per model: accuracy, unknowns, calibration, fields, facts, speed and (over several
+    runs) consistency."""
     judged = golden_count - len(results[0].missing) if results else 0
     table = Table(title=f"{judged} golden failures x {runs} run(s), prompts {evaluate.prompt_version()}")
     for col in _COLUMNS + (("Consistent",) if runs > 1 else ()):
         table.add_column(col, no_wrap=col == "Model")
     for r in results:
         m = r.metrics
-        row = [r.model, _pct(m.get("accuracy")), _pct(m.get("unknown_rate")), _number(m.get("brier"), 2),
-               _pct(m.get("field_completeness")), _pct(m.get("facts_hit_rate")),
+        row = [r.model, _percent(m.get("accuracy")), _percent(m.get("unknown_rate")), _number(m.get("brier"), 2),
+               _percent(m.get("field_completeness")), _percent(m.get("facts_hit_rate")),
                _number(m.get("seconds_per_cluster"), 1)]
-        table.add_row(*row, *((_pct(m.get("consistency")),) if runs > 1 else ()))
+        table.add_row(*row, *((_percent(m.get("consistency")),) if runs > 1 else ()))
     return table
 
 
@@ -108,10 +114,12 @@ def _each_failure(r, runs: int, show_prompts: bool) -> None:
 
 
 def _dim(text: str) -> None:
+    """Print text dimmed, as is (no markup, no highlighting)."""
     console.print(text, style="dim", markup=False, highlight=False)
 
 
 def _print_calls(calls: list[dict]) -> None:
+    """Print each model call of a failure: what was sent, the thinking and the reply."""
     if not calls:
         console.print("  [dim](no model call: a rule decided it)[/]")
     for i, c in enumerate(calls, 1):

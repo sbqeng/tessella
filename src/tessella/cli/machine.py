@@ -25,11 +25,11 @@ def init(target: Path | None = typer.Option(None, "--config", "-c", help="Where 
 
 
 @app.command()
-def mcp(cfg: Path | None = CONFIG):
+def mcp(config_file: Path | None = CONFIG):
     """Serve cases, evidence and verdicts to a coding assistant over MCP (stdio). Read-only:
     nothing can be approved or filed through it. Needs `pip install tessella[mcp]`."""
     try:
-        mcp_server.serve(config.load(cfg))
+        mcp_server.serve(config.load(config_file))
     except ImportError:
         console.print("[red]The MCP server needs the mcp extra:[/] pip install 'tessella[mcp]'")
         raise typer.Exit(1)
@@ -46,11 +46,11 @@ def bundle(  # noqa: PLR0913 - a Typer command: one parameter per option
     python_version: str | None = typer.Option(None, "--python-version", help="Target Python, e.g. 3.12, when the offline machine differs from this one."),
     platform: str | None = typer.Option(None, "--platform", help="Target platform tag, e.g. manylinux2014_x86_64 or macosx_14_0_arm64."),
     ollama: Path | None = typer.Option(None, "--ollama", help="Also carry the Ollama program: its binary, or the Linux release .tgz."),
-    cfg: Path | None = CONFIG,
+    config_file: Path | None = CONFIG,
 ):
     """Write one archive that installs Tessella, its dependencies and your local models on a
     machine with no internet. Needs the internet here (PyPI) to download the wheels."""
-    s = config.load(cfg)
+    s = config.load(config_file)
     names = [] if no_models else list(model or []) or local_models(s)
     if models_dir is None and s.ollama.enabled:
         models_dir = ollama_runtime.models_dir(s.ollama, s.inputs.repo)
@@ -105,11 +105,11 @@ def doctor(check_egress: bool = typer.Option(False, "--egress"),
                                        "reachable, model pulled, images, context, memory."),
            board: bool = typer.Option(False, "--board", help="Check that approving can file to "
                                       "Jira/GitHub: sign-in, project, issue type. Files nothing."),
-           cfg: Path | None = CONFIG):
+           config_file: Path | None = CONFIG):
     """Check the setup. --egress proves unexpected network calls are blocked; --models checks
     that every local model role can actually answer; --board that filing can work (exit code
     1 if a check fails)."""
-    s = settings(cfg, models=models)
+    s = settings(config_file, models=models)
     _print_setup(s)
     if check_egress:
         _print_egress(s)
@@ -121,21 +121,24 @@ def doctor(check_egress: bool = typer.Option(False, "--egress"),
         print_checks(board_check.check(s), lambda c: c.name)
 
 
-def _print_setup(s: config.Settings) -> None:
-    console.print(f"tessella {__version__}; allowlist: {', '.join(s.network.allow) or '(empty)'}")
+def _print_setup(settings: config.Settings) -> None:
+    """Print the version, the allowlist, each model role and the data policy for cloud models."""
+    console.print(f"tessella {__version__}; allowlist: {', '.join(settings.network.allow) or '(empty)'}")
     console.print("[bold]Model roles[/]")
-    for role, desc in describe_roles(s):
+    for role, desc in describe_roles(settings):
         console.print(f"  {role}: {desc}")
-    p = s.data_policy
+    policy = settings.data_policy
     console.print("[bold]Data policy for cloud models[/]")
-    console.print(f"  may leave:    {', '.join(c for c in p.may_leave if p.allows(c)) or '(nothing)'}")
-    console.print(f"  never leaves: {', '.join(p.never_leaves)}")
-    console.print(f"  audit log:    {p.audit_log}{' (with payloads)' if p.audit_payloads else ''}")
+    console.print(f"  may leave:    {', '.join(c for c in policy.may_leave if policy.allows(c)) or '(nothing)'}")
+    console.print(f"  never leaves: {', '.join(policy.never_leaves)}")
+    console.print(f"  audit log:    {policy.audit_log}{' (with payloads)' if policy.audit_payloads else ''}")
 
 
-def _print_egress(s: config.Settings) -> None:
+def _print_egress(settings: config.Settings) -> None:
+    """Show that blocked hosts are blocked, through Tessella's client and, in offline mode, for
+    any code."""
     console.print("[bold]Through Tessella's HTTP client[/]")
-    for url, blocked in net.egress_report(s.network.allow):
+    for url, blocked in net.egress_report(settings.network.allow):
         mark = "[green]blocked[/]" if blocked else "[red]REACHABLE[/]"
         console.print(f"  {url}: {mark}")
     console.print("[bold]Any code in the process (raw sockets, DNS)[/]")

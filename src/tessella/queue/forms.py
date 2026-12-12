@@ -19,6 +19,7 @@ def require_token(request: Request, token: str) -> None:
 
 
 async def checked_form(request: Request) -> FormData:
+    """The posted form, after checking its token."""
     form = await request.form()
     require_token(request, str(form.get("csrf", "")))
     return form
@@ -30,8 +31,10 @@ def signed_in_or(request: Request, name: str) -> str:
 
 
 def to_case(case_id: str, anchor: str = "case") -> RedirectResponse:
+    """Send the browser back to one failure on the dashboard (its card, or its draft editor)."""
     return RedirectResponse(f"/#{anchor}-{quote(case_id)}", status_code=303)
 
 
 def home() -> RedirectResponse:
+    """Send the browser back to the dashboard."""
     return RedirectResponse("/", status_code=303)
