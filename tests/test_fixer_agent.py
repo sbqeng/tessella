@@ -7,7 +7,7 @@ import sys
 
 from tessella.config import ModelSettings, Settings
 from tessella.draft import fixer_agent
-from tessella.integrations import llm
+from tessella import llm
 from tessella.models import Case, Category, Draft, DraftKind, Evidence, EvidenceKind, Origin, Verdict
 
 APP = '''RULES = {"mosaic10": 1.0}

@@ -22,7 +22,7 @@ from pathlib import Path
 import defusedxml.ElementTree as SafeET
 
 from tessella.models import Case, Evidence, EvidenceKind, Origin
-from tessella.redact import MASK, redact_text
+from tessella.safety.redact import MASK, redact_text
 
 # Schemathesis check codes (`st explain <code>`) -> the probe oracle they correspond to and
 # a severity. Codes not listed are schema conformance problems: medium.

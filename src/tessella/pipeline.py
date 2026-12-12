@@ -11,17 +11,17 @@ from dataclasses import dataclass, field
 
 from concurrent.futures import ThreadPoolExecutor
 
-from tessella import board_recall
+from tessella.board import recall as board_recall
 from tessella.cluster import cluster
 from tessella.collect import collect_cases, collect_flows
 from tessella.collect.findings import at_least
 from tessella.config import Settings
 from tessella.draft import fixer_agent
-from tessella.draft.duplicates import jira_duplicates
+from tessella.board.duplicates import jira_duplicates
 from tessella.draft.patch import fix
 from tessella.draft.ticket import duplicates_block, keep_edits, patch_block, ticket
-from tessella.integrations import llm
-from tessella.integrations.boards import board_for
+from tessella import llm
+from tessella.board.adapters import board_for
 from tessella.investigate import gather
 from tessella.investigate.git_diff import head
 from tessella.memory import decisions_file, recheck
@@ -44,7 +44,7 @@ class RunResult:
     recalled: int = 0
     # signature -> the earlier decision it was recalled from (recalled clusters only)
     decisions: dict[str, Decision] = field(default_factory=dict)
-    # signature -> issues already in Jira that read like its new draft (see draft/duplicates)
+    # signature -> issues already in Jira that read like its new draft (see board/duplicates)
     jira_matches: dict[str, list[dict]] = field(default_factory=dict)
     # signature -> an approval that filed nothing (no board then), now judged again
     reopened: dict[str, Decision] = field(default_factory=dict)

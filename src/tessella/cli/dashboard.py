@@ -11,7 +11,7 @@ import typer
 
 from tessella import config
 from tessella import report as report_page
-from tessella import review as loader
+from tessella.ci import review as loader
 from tessella.cli.common import CONFIG, app, console, settings
 from tessella.memory.store import Store
 

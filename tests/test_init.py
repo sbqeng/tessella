@@ -1,5 +1,5 @@
 from tessella.config import OllamaLocal, Settings
-from tessella.integrations import ollama_runtime
+from tessella.llm import ollama as ollama_runtime
 from tessella.setup.wizard import _render_yaml
 import yaml
 

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from tessella import net
+from tessella.safety import net
 from tessella.config import GitHub
 from tessella.models import Draft
-from tessella.ports import Filed
+from tessella.board.port import Filed
 
 
 def create_issue(github: GitHub, draft: Draft, allow: list[str]) -> tuple[str, str]:

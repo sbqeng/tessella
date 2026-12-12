@@ -13,8 +13,8 @@ import re
 from pathlib import Path
 
 from tessella.config import Settings
-from tessella.integrations import llm
-from tessella.integrations.llm import DataClass
+from tessella import llm
+from tessella.llm import DataClass
 from tessella.models import Case, Evidence, EvidenceKind
 
 PROMPT = """You see the screenshot taken when an automated UI test failed.

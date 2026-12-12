@@ -13,7 +13,7 @@ from collections import Counter
 from dataclasses import dataclass
 from urllib.parse import quote, urlsplit
 
-from tessella import net
+from tessella.safety import net
 from tessella.models import Case, Category
 
 # Hidden in the rendered comment; finds Tessella's own comment on the next run.

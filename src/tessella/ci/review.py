@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 from tessella.config import Settings
-from tessella.integrations import ci_artifacts
+from tessella.ci import artifacts as ci_artifacts
 from tessella.memory import decisions_file
 from tessella.memory.store import Store
 

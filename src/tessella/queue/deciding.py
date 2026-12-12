@@ -7,15 +7,15 @@ from datetime import datetime
 
 import httpx
 
-from tessella import egress
+from tessella.safety import egress
 from tessella.config import Settings
-from tessella.integrations.boards import board_for
+from tessella.board.adapters import board_for
 from tessella.memory import decisions_file
 from tessella.memory.store import Store
 from tessella.models import Action, Case, Decision, RejectReason
-from tessella.ports import Filed
+from tessella.board.port import Filed
 from tessella.queue.housekeeping import UNREACHABLE
-from tessella.redact_image import for_upload
+from tessella.safety.redact_image import for_upload
 
 NO_BOARD = "Set up a board in tessella.yaml first (board: jira, and the jira: section)."
 

@@ -6,11 +6,11 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from tessella import egress
+from tessella.safety import egress
 from tessella.config import Settings
-from tessella.integrations.boards import board_for
+from tessella.board.adapters import board_for
 from tessella.models import Action, Decision
-from tessella.ports import Board
+from tessella.board.port import Board
 
 
 def can_ask_board(board: Board | None) -> bool:

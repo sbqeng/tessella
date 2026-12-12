@@ -14,7 +14,7 @@ from pathlib import Path
 
 import httpx
 
-from tessella import net
+from tessella.safety import net
 from tessella.config import ModelSettings, Settings
 
 OLLAMA = {"ollama", "ollama_chat"}
@@ -102,7 +102,7 @@ def check_role(role: str, model: ModelSettings, settings: Settings) -> list[Chec
         return [Check(role, False,
                       f"{base} is not in network.allow, so every call would be refused")]
     try:
-        from tessella.integrations.local_llm import headers
+        from tessella.llm.local import headers
 
         with net.client(settings.network.allow, timeout=5, headers=headers(model)) as client:
             if model.provider in OLLAMA:

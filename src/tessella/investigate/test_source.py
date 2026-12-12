@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 
 from tessella.models import Case, Evidence, EvidenceKind
-from tessella.redact import redact_text
+from tessella.safety.redact import redact_text
 
 _PY_FRAME = re.compile(r'File "([^"]+)", line (\d+)')
 _JS_FRAME = re.compile(r"([\w./\\-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py)):(\d+)")

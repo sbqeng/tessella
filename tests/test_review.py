@@ -12,9 +12,9 @@ import httpx
 import pytest
 import respx
 
-from tessella import review
+from tessella.ci import review
 from tessella.config import Settings
-from tessella.integrations import ci_artifacts
+from tessella.ci import artifacts as ci_artifacts
 from tessella.investigate import gather as evidence
 from tessella.memory import decisions_file
 from tessella.memory.store import Store
@@ -387,7 +387,7 @@ def queue(tmp_path, monkeypatch):
     from starlette.testclient import TestClient
 
     from tessella.draft.ticket import ticket
-    from tessella.integrations import jira
+    from tessella.board import jira
     from tessella.queue.app import create_app
 
     s = Settings(board="jira")
@@ -434,7 +434,7 @@ def test_a_refusal_from_the_board_is_still_an_error(queue):
 
 
 def test_a_pending_approval_is_not_reopened_by_triage():
-    from tessella.board_recall import filed_nothing
+    from tessella.board.recall import filed_nothing
 
     s = Settings(board="jira")
     s.jira.url, s.jira.project = "https://j", "KAN"
@@ -475,7 +475,7 @@ def _email_rows():
 
 
 def test_email_links_each_failure_to_its_draft_and_never_to_localhost():
-    from tessella.integrations import ci_email
+    from tessella.ci import email as ci_email
 
     d, row = _email_rows()
     run, drafts = "https://github.com/o/r/actions/runs/9", "https://github.com/o/r/actions/runs/9/artifacts/5"
@@ -491,7 +491,7 @@ def test_email_links_each_failure_to_its_draft_and_never_to_localhost():
 
 def test_drafts_page_is_complete_escaped_and_has_no_scripts(tmp_path):
     from tessella.draft.ticket import ticket
-    from tessella.report import drafts
+    from tessella.ci import drafts_page as drafts
 
     store = Store(tmp_path / "s.sqlite")
     case = _case()
@@ -518,7 +518,7 @@ def test_drafts_page_embeds_screenshots(tmp_path):
     from PIL import Image
 
     from tessella.draft.ticket import ticket
-    from tessella.report import drafts
+    from tessella.ci import drafts_page as drafts
 
     shot = tmp_path / "s.png"
     Image.new("RGB", (2000, 1000), "white").save(shot)
@@ -532,7 +532,7 @@ def test_drafts_page_embeds_screenshots(tmp_path):
 
 
 def test_each_ci_gives_its_run_link():
-    from tessella.integrations import ci_comment
+    from tessella.ci import comment as ci_comment
 
     assert ci_comment.run_url({"TF_BUILD": "True", "SYSTEM_COLLECTIONURI": "https://dev.azure.com/org/",
                                "SYSTEM_TEAMPROJECT": "my proj", "BUILD_BUILDID": "7"}) == \
@@ -592,7 +592,7 @@ def test_an_approval_with_no_board_can_be_filed_later_or_taken_back(tmp_path, mo
     from starlette.testclient import TestClient
 
     from tessella.draft.ticket import ticket
-    from tessella.integrations import jira
+    from tessella.board import jira
     from tessella.queue.app import create_app
 
     s = Settings()
@@ -618,7 +618,7 @@ def test_an_approval_with_no_board_can_be_filed_later_or_taken_back(tmp_path, mo
 
 def test_each_draft_link_shows_that_draft_alone_with_its_decisions(tmp_path):
     from tessella.draft.ticket import ticket
-    from tessella.report import drafts
+    from tessella.ci import drafts_page as drafts
 
     store = Store(tmp_path / "s.sqlite")
     case = _case()
@@ -637,7 +637,7 @@ def test_draft_buttons_go_to_jira_and_github_when_set_up(tmp_path):
     from urllib.parse import parse_qs, urlsplit
 
     from tessella.draft.ticket import ticket
-    from tessella.report import drafts
+    from tessella.ci import drafts_page as drafts
 
     store = Store(tmp_path / "s.sqlite")
     case = _case()
@@ -668,7 +668,7 @@ def test_without_jira_an_approval_is_committed_as_pending_and_nothing_links_here
     from urllib.parse import parse_qs, urlsplit
 
     from tessella.draft.ticket import ticket
-    from tessella.report import drafts
+    from tessella.ci import drafts_page as drafts
 
     store = Store(tmp_path / "s.sqlite")
     case = _case()
@@ -719,7 +719,7 @@ def test_the_dashboard_marks_a_ticket_created_in_jira_as_filed(tmp_path, monkeyp
 
 
 def test_repo_folder_and_url():
-    from tessella.integrations import ci_comment
+    from tessella.ci import comment as ci_comment
 
     env = {"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "o/r", "GITHUB_WORKSPACE": "/w"}
     assert ci_comment.repo_url(env) == "https://github.com/o/r"
@@ -732,7 +732,7 @@ def test_five_buttons_show_the_duplicate_ticket_and_file_a_test_fix(tmp_path):
     from urllib.parse import parse_qs, urlsplit
 
     from tessella.draft.ticket import ticket
-    from tessella.report import drafts
+    from tessella.ci import drafts_page as drafts
 
     store = Store(tmp_path / "s.sqlite")
     case = _case()
@@ -768,8 +768,7 @@ def test_each_draft_links_to_its_test_in_the_allure_report(tmp_path):
     from urllib.parse import parse_qs, urlsplit
 
     from tessella.draft.ticket import ticket
-    from tessella.integrations import ci_comment, ci_email
-    from tessella.report import drafts
+    from tessella.ci import comment as ci_comment, drafts_page as drafts, email as ci_email
 
     store = Store(tmp_path / "s.sqlite")
     case = _case()

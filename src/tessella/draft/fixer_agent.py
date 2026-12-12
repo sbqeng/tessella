@@ -374,8 +374,8 @@ def check(case: Case, settings: Settings, box: Sandbox,
 
 def run(case: Case, settings: Settings, approver=None) -> tuple[str, str]:
     """(diff, status): a checked fix, or an empty diff with the reason. Never raises."""
-    from tessella.integrations import llm
-    from tessella.integrations.llm import DataClass
+    from tessella import llm
+    from tessella.llm import DataClass
 
     if settings.models.fixer is None:
         return "", "no fix: no fixer model is configured (models.fixer)"

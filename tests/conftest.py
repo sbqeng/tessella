@@ -1,6 +1,6 @@
 import pytest
 
-from tessella.integrations import reply_cache
+from tessella.llm import reply_cache
 
 
 @pytest.fixture(autouse=True)
@@ -14,7 +14,7 @@ def _private_reply_cache(tmp_path, monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_model_server(monkeypatch):
     """Tests never start a real Ollama server, even on a machine that has one installed."""
-    from tessella.integrations import ollama_runtime
+    from tessella.llm import ollama as ollama_runtime
 
     def refuse(*_, **__):
         raise RuntimeError("tests do not start Ollama")
@@ -26,7 +26,7 @@ def _no_model_server(monkeypatch):
 def _no_model_warm_up(monkeypatch):
     """Tests never warm a real model: triage and eval call local_llm.warm, which would post
     to an Ollama already running on this machine and wait for it to load the model."""
-    from tessella.integrations import local_llm
+    from tessella.llm import local as local_llm
 
     monkeypatch.setattr(local_llm, "warm", lambda *_, **__: None)
 

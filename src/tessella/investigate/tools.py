@@ -92,7 +92,7 @@ def run(tool: str, argument: str, case: Case, settings: Settings,
         with _RERUN_LOCK:
             passed, output = run_once(case, settings.rerun.command, settings.rerun.detail_args,
                                       repo=repo)
-        from tessella.redact import redact_text
+        from tessella.safety.redact import redact_text
 
         state = {True: "passed", False: "failed", None: "could not run"}[passed]
         return Evidence(kind=EvidenceKind.rerun,

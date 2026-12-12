@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from tessella import net
+from tessella.safety import net
 from tessella.models import Evidence, EvidenceKind
 
 

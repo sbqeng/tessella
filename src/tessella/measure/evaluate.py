@@ -35,7 +35,7 @@ import yaml
 from tessella import collect
 from tessella.cluster import cluster
 from tessella.config import Settings
-from tessella.integrations import llm
+from tessella import llm
 from tessella.investigate import gather
 from tessella.models import Case, Category, Verdict
 from tessella.verdict import judging

@@ -14,8 +14,9 @@ from collections.abc import Callable
 
 import httpx
 
-from tessella import egress
-from tessella.board_recall import filed_on_board, ticket_gone
+from tessella.safety import egress
+from tessella.board.recall import filed_on_board
+from tessella.board.recall import ticket_gone
 from tessella.config import Settings
 from tessella.draft.ticket import ticket
 from tessella.memory import decisions_file

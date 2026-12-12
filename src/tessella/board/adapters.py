@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from tessella.config import Settings
-from tessella.integrations.github import GitHubBoard
-from tessella.integrations.jira import JiraBoard
-from tessella.ports import Board
+from tessella.board.github import GitHubBoard
+from tessella.board.jira import JiraBoard
+from tessella.board.port import Board
 
 _ADAPTERS = {"jira": lambda s: JiraBoard(s.jira, s.network.allow),
              "github": lambda s: GitHubBoard(s.github, s.network.allow)}

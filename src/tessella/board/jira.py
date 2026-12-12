@@ -7,10 +7,10 @@ import mimetypes
 import re
 from pathlib import Path
 
-from tessella import net
+from tessella.safety import net
 from tessella.config import Jira
 from tessella.models import Draft
-from tessella.ports import Filed
+from tessella.board.port import Filed
 
 
 def _error_detail(r) -> str:

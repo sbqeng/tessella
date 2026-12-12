@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 
-from tessella import outcomes as outcomes_mod
+from tessella.board import outcomes as outcomes_mod
 from tessella.report.data import LABELS, MIN_DECISIONS_FOR_TREND, MIN_OUTCOMES_FOR_RATE
 from tessella.report.text import escape_html, hours, readable_time
 from tessella.words import plural

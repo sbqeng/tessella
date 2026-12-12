@@ -16,7 +16,7 @@ from pathlib import Path
 
 from tessella.config import Settings
 from tessella.models import Draft
-from tessella.redact import redact_text
+from tessella.safety.redact import redact_text
 
 Box = tuple[int, int, int, int]
 Word = tuple[str, Box, tuple[int, int, int]]  # text, (x0, y0, x1, y1), (block, par, line)

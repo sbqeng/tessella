@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from tessella import board
-from tessella import outcomes as outcomes_mod
+from tessella.board import outcomes as outcomes_mod
 from tessella.config import Settings
 from tessella.memory.store import Store
 from tessella.models import Action, Case, EvidenceKind

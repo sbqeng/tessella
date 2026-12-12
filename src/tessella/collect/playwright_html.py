@@ -18,7 +18,7 @@ from pathlib import Path
 
 from tessella.collect import attachments
 from tessella.models import Case, Evidence, EvidenceKind, Origin
-from tessella.redact import redact_text
+from tessella.safety.redact import redact_text
 
 _B64 = re.compile(r"playwrightReportBase64\s*=\s*['\"]data:application/zip;base64,([A-Za-z0-9+/=]+)")
 

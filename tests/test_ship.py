@@ -14,7 +14,9 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tessella import bundle, egress, net
+from tessella import bundle
+from tessella.safety import egress
+from tessella.safety import net
 from tessella.config import ModelSettings, Settings
 from tessella.memory.store import Store
 from tessella.models import (
@@ -263,7 +265,7 @@ def test_mcp_server_lists_read_only_tools(tmp_path):
 
 def test_model_server_key_comes_from_the_environment(monkeypatch):
     respx = pytest.importorskip("respx")
-    from tessella.integrations import local_llm
+    from tessella.llm import local as local_llm
 
     ms = ModelSettings(provider="hosted_vllm", name="m", base_url="http://gpu.lan:8000/v1",
                        api_key_env="TEAM_MODEL_KEY")

@@ -8,8 +8,10 @@ from pathlib import Path
 import typer
 from rich.table import Table
 
-from tessella import calibrate as cal
-from tessella import config, dataset, outcomes
+from tessella.measure import calibrate as cal
+from tessella import config
+from tessella.measure import dataset
+from tessella.board import outcomes
 from tessella.cli.common import CONFIG, app, console, settings
 from tessella.memory import decisions_file, vectors
 from tessella.memory.store import Store

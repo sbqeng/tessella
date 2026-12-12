@@ -323,7 +323,7 @@ def test_a_board_that_refuses_the_ticket_says_why_and_records_nothing(tmp_path, 
     pytest.importorskip("fastapi")
     from starlette.testclient import TestClient
 
-    from tessella.integrations import jira
+    from tessella.board import jira
     from tessella.queue.app import create_app
 
     s = _settings(tmp_path)

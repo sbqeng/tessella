@@ -6,7 +6,7 @@ allowlist like everything else and needs no LiteLLM. Two dialects:
 - the OpenAI-style /v1/chat/completions that llama.cpp server, vLLM and LM Studio speak
   on your own machine, with the schema in `response_format`.
 
-Called only by integrations.llm, after the policy check and the audit record.
+Called only by the `llm` package, after the policy check and the audit record.
 """
 
 from __future__ import annotations
@@ -16,14 +16,14 @@ import logging
 import os
 from typing import TYPE_CHECKING
 
-from tessella import net
+from tessella.safety import net
 from tessella.config import OLLAMA_PROVIDERS, ModelSettings
-from tessella.integrations import thinking
+from tessella.llm import thinking
 
 log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
-    from tessella.integrations.thinking import Call
+    from tessella.llm.thinking import Call
 
 
 def _ok(r, model: ModelSettings) -> None:

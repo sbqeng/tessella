@@ -19,7 +19,7 @@ import socket
 import sys
 import threading
 
-from tessella.net import LOOPBACK, EgressBlocked
+from tessella.safety.net import LOOPBACK, EgressBlocked
 
 ENV = "TESSELLA_OFFLINE"
 

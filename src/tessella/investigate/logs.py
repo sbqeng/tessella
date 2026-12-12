@@ -17,10 +17,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from tessella import net
+from tessella.safety import net
 from tessella.config import Logs
 from tessella.models import Case, Evidence, EvidenceKind
-from tessella.redact import redact_text
+from tessella.safety.redact import redact_text
 
 PAD = timedelta(seconds=1)  # either side of the test's own start and end
 TAIL_BYTES = 50 * 2**20  # a log file is read from at most this far before its end

@@ -4,7 +4,7 @@ import httpx
 import pytest
 import respx
 
-from tessella.integrations import ci_comment
+from tessella.ci import comment as ci_comment
 from tessella.models import Case, Category, Origin, Verdict
 
 ALLOW = ["api.github.com", "gitlab.example.com"]
@@ -197,7 +197,7 @@ def test_digest_survives_a_file():
 
 
 def test_email_is_structured_and_escapes_everything():
-    from tessella.integrations import ci_email
+    from tessella.ci import email as ci_email
 
     d = _digest()
     html = ci_email.html_body(d, CTX, LINKS)
@@ -214,7 +214,7 @@ def test_email_never_leaves_for_a_host_outside_the_allowlist(monkeypatch):
     import smtplib
 
     from tessella.config import Email
-    from tessella.integrations import ci_email
+    from tessella.ci import email as ci_email
 
     monkeypatch.setattr(smtplib, "SMTP", lambda *a, **k: pytest.fail("connected"))
     with pytest.raises(PermissionError, match="network.allow"):
@@ -225,7 +225,7 @@ def test_email_logs_in_from_the_environment_and_sends_both_parts(monkeypatch):
     import smtplib
 
     from tessella.config import Email
-    from tessella.integrations import ci_email
+    from tessella.ci import email as ci_email
 
     seen = {}
 

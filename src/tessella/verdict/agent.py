@@ -18,8 +18,8 @@ from pydantic import BaseModel, create_model
 
 from tessella.collect.findings import CERTAIN
 from tessella.config import ModelSettings, Settings
-from tessella.integrations import llm
-from tessella.integrations.llm import DataClass, PolicyViolation
+from tessella import llm
+from tessella.llm import DataClass, PolicyViolation
 from tessella.investigate import tools
 from tessella.models import Case, Category, EvidenceKind, Verdict
 from tessella.verdict import prompts

@@ -8,7 +8,7 @@ import shutil
 from pathlib import Path
 
 from tessella.config import Settings
-from tessella.integrations.llm import PolicyViolation
+from tessella.llm import PolicyViolation
 from tessella.investigate import git_diff, preflight
 from tessella.investigate.logs import log_evidence
 from tessella.investigate.rerun import rerun as rerun_test

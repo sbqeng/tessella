@@ -10,12 +10,14 @@ from pathlib import Path
 
 import typer
 
-from tessella import config, egress, pipeline
+from tessella import config, pipeline
+from tessella.safety import egress
 from tessella.cli.common import CONFIG, app, console, offline_verdict, settings
-from tessella.integrations import ci_comment, ci_email
+from tessella.ci import comment as ci_comment
+from tessella.ci import email as ci_email
 from tessella.memory.store import Store
-from tessella.net import is_allowed
-from tessella.report import drafts as page
+from tessella.safety.net import is_allowed
+from tessella.ci import drafts_page as page
 
 DIGEST = typer.Argument(..., help="The file tessella ci --digest wrote.")
 LINK = typer.Option([], "--link", help="A report to link, as NAME=URL. Repeat it.")

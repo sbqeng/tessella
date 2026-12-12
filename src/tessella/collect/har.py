@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from tessella.models import Flow, Step
-from tessella.redact import redact_headers, redact_text
+from tessella.safety.redact import redact_headers, redact_text
 
 _SKIP_TYPES = ("image/", "font/", "text/css", "javascript")
 

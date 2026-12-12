@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from tessella import calibrate
+from tessella.measure import calibrate
 from tessella.memory.store import Store
 from tessella.models import (Action, Case, Category, Decision, Draft, DraftKind, Origin,
                              Verdict)
@@ -217,7 +217,7 @@ def test_decisions_remember_whether_they_linked_to_an_existing_ticket():
 
 def test_jira_reports_a_link_to_an_existing_ticket(monkeypatch):
     from tessella.config import Jira
-    from tessella.integrations import jira
+    from tessella.board import jira
 
     monkeypatch.setenv("JIRA_TOKEN", "fake")
     monkeypatch.setattr(jira, "find_by_signature",

@@ -7,7 +7,8 @@ import httpx
 import pytest
 
 from tessella.config import ModelSettings, Settings
-from tessella.integrations import llm, local_llm
+from tessella import llm
+from tessella.llm import local as local_llm
 from tessella.investigate import test_source
 from tessella.models import Case, Category, Evidence, EvidenceKind, Origin
 from tessella.verdict import agent, pack, prompts

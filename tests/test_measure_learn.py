@@ -7,11 +7,14 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tessella import dataset, evaluate, pipeline
+from tessella import pipeline
+from tessella.measure import dataset
+from tessella.measure import evaluate
 from tessella.memory.recall import SimilarRecall
 from tessella.memory import recall as recall_mod
 from tessella.config import ModelSettings, Settings
-from tessella.integrations import llm, local_llm
+from tessella import llm
+from tessella.llm import local as local_llm
 from tessella.memory import vectors
 from tessella.memory.store import Store
 from tessella.models import (

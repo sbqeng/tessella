@@ -13,8 +13,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from tessella.config import Settings
-from tessella.integrations import llm
-from tessella.integrations.llm import DataClass
+from tessella import llm
+from tessella.llm import DataClass
 from tessella.memory.store import Store
 from tessella.memory.vectors import VectorIndex, text_for
 from tessella.models import Case, Decision, Evidence, EvidenceKind

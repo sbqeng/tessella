@@ -9,7 +9,7 @@ import pytest
 
 from tessella import bundle
 from tessella.config import OllamaLocal, Settings
-from tessella.integrations import ollama_runtime
+from tessella.llm import ollama as ollama_runtime
 
 
 def _ollama_store(root: Path, model: str = "qwen3.5:4b") -> Path:

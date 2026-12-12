@@ -9,7 +9,7 @@ from fastapi import APIRouter, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, PlainTextResponse
 
-from tessella import review
+from tessella.ci import review
 from tessella.queue.forms import checked_form, home, signed_in_or, to_case
 
 router = APIRouter()

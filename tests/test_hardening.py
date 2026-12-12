@@ -7,10 +7,11 @@ import sys
 import httpx
 import pytest
 
-from tessella import net
+from tessella.safety import net
 from tessella.collect.allure import READER as ALLURE
 from tessella.config import ModelSettings, Settings
-from tessella.integrations import llm, model_health
+from tessella import llm
+from tessella.llm import health as model_health
 from tessella.investigate import rerun
 from tessella.models import Case, Category, Evidence, EvidenceKind, Origin
 from tessella.pipeline import triage

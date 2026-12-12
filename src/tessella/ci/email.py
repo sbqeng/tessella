@@ -12,7 +12,7 @@ from html import escape
 from urllib.parse import quote
 
 from tessella.config import Email
-from tessella.net import is_allowed
+from tessella.safety.net import is_allowed
 from tessella.words import plural
 
 _LABEL = {"product_bug": "Product bug", "test_bug": "Test bug", "flaky": "Flaky", "environment": "Environment",

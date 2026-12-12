@@ -17,7 +17,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qs, quote, urljoin, urlsplit
 
-from tessella import net
+from tessella.safety import net
 
 ARTIFACT = "tessella-db"  # the name CI publishes it under
 DATABASE = "tessella.sqlite"

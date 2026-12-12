@@ -9,7 +9,8 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from tessella import outcomes, report
+from tessella import report
+from tessella.board import outcomes
 from tessella.report import data
 from tessella.config import Settings
 from tessella.memory.store import Store

@@ -9,11 +9,11 @@ from datetime import datetime
 
 import pytest
 
-from tessella import redact_image
+from tessella.safety import redact_image
 from tessella.collect.traces import TraceReader
 from tessella.config import Logs, ModelSettings, Settings
 from tessella.draft import patch
-from tessella.integrations import llm
+from tessella import llm
 from tessella.investigate import git_diff, logs, tools
 from tessella.memory.store import Store
 from tessella.models import Case, Category, Draft, DraftKind, Evidence, EvidenceKind, Origin

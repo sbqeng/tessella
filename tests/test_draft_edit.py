@@ -118,7 +118,7 @@ def test_a_decided_draft_cannot_be_edited(queue):
 def test_approving_files_the_edited_text(tmp_path, monkeypatch):
     from starlette.testclient import TestClient
 
-    from tessella.integrations import jira
+    from tessella.board import jira
     from tessella.queue.app import create_app
 
     filed = {}
@@ -181,7 +181,7 @@ def test_a_new_triage_keeps_a_reviewers_edits(tmp_path, report, monkeypatch):
 
 def test_ci_asks_the_board_and_skips_what_it_already_has(tmp_path, report, monkeypatch):
     from tessella import board
-    from tessella.integrations import jira
+    from tessella.board import jira
     from tessella.pipeline import triage
 
     monkeypatch.setenv("JIRA_TOKEN", "t")
@@ -208,7 +208,7 @@ def test_ci_asks_the_board_and_skips_what_it_already_has(tmp_path, report, monke
 
 def test_ci_board_check_fails_open(tmp_path, report, monkeypatch):
     from tessella import board
-    from tessella.integrations import jira
+    from tessella.board import jira
     from tessella.pipeline import triage
 
     monkeypatch.setenv("JIRA_TOKEN", "t")

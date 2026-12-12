@@ -8,11 +8,13 @@ from pathlib import Path
 import typer
 from rich.table import Table
 
-from tessella import config, net
+from tessella import config
+from tessella.safety import net
 from tessella.bundle import BundleError
 from tessella.cli.common import CONFIG, app, console, local_models, settings
 from tessella.cli.evaluation import eval_
-from tessella.integrations import local_llm, ollama_runtime
+from tessella.llm import local as local_llm
+from tessella.llm import ollama as ollama_runtime
 from tessella.setup import recommend as rec
 
 log = logging.getLogger(__name__)

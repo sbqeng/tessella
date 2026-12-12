@@ -191,7 +191,7 @@ def bench(ms, allow: list[str], runs: int = 2) -> dict:
     """Load time, prompt and generation speed for one local Ollama model. The first call
     pays the load; later calls show the warm speed triage sees. The prompt is a fixed,
     made-up failure, so no data of yours is sent."""
-    from tessella.integrations import local_llm
+    from tessella.llm import local as local_llm
 
     first = local_llm.generate_stats(ms, BENCH_PROMPT, allow)
     warm = [local_llm.generate_stats(ms, BENCH_PROMPT, allow) for _ in range(max(0, runs - 1))]

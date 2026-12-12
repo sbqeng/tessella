@@ -50,7 +50,7 @@ def test_near_duplicate_and_not_filed_and_no_ticket():
 
 def test_an_approval_that_filed_nothing_is_judged_again_once_a_board_exists():
     from tessella.config import Settings
-    from tessella.board_recall import filed_nothing
+    from tessella.board.recall import filed_nothing
 
     nothing = Decision(action=Action.approve, by="sdet", at=datetime(2026, 10, 18))
     filed = _filed("KAN-7")

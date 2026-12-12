@@ -5,10 +5,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from tessella import net
+from tessella.safety import net
 from tessella.config import Settings
-from tessella.draft.duplicates import jira_duplicates
-from tessella.integrations.jira import auth_header, find_by_signature, search_text
+from tessella.board.duplicates import jira_duplicates
+from tessella.board.jira import auth_header
+from tessella.board.jira import find_by_signature
+from tessella.board.jira import search_text
 from tessella.memory.store import Store
 
 

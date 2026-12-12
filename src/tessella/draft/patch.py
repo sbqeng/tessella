@@ -47,8 +47,8 @@ def test_file_of(case: Case, repo: str) -> Path | None:
 def propose(case: Case, settings: Settings, approver=None) -> Draft | None:
     """A patch to the failing test from the fixer role, as a draft, or None when there is no
     fixer or no test file."""
-    from tessella.integrations import llm
-    from tessella.integrations.llm import DataClass
+    from tessella import llm
+    from tessella.llm import DataClass
 
     fixer = settings.models.fixer
     if fixer is None:

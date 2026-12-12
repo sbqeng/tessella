@@ -9,7 +9,7 @@ Before each call, `authorize_call` checks, in order:
 Then the call is written to the audit log: where it went, which kinds of data, its size and hash.
 
 Local models (Ollama, llama.cpp server, vLLM, LM Studio) are called directly through net.py
-(`integrations/local_llm.py`). LiteLLM is only used for cloud roles: `pip install tessella[llm]`.
+(`llm/local.py`). LiteLLM is only used for cloud roles: `pip install tessella[llm]`.
 LiteLLM makes its own HTTP calls, which do not go through net.client yet.
 
 Tests replace `_ask_model` and `_embed_texts`, so no test ever calls a model.
@@ -32,9 +32,11 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel
 
-from tessella import net
+from tessella.safety import net
 from tessella.config import OLLAMA_PROVIDERS, ModelSettings, Settings
-from tessella.integrations import local_llm, reply_cache, thinking
+from tessella.llm import local as local_llm
+from tessella.llm import reply_cache
+from tessella.llm import thinking
 
 
 class DataClass(StrEnum):

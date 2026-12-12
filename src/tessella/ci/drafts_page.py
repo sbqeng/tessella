@@ -85,7 +85,7 @@ class Online:
 
 def _allure(case: Case, online: Online | None) -> str | None:
     """This test in the run's Allure report, to read it in full before deciding."""
-    from tessella.integrations.ci_comment import allure_uid
+    from tessella.ci.comment import allure_uid
 
     if online is None:
         return None
@@ -99,7 +99,7 @@ def _jira_create(case: Case, online: Online, test_task: bool = False) -> str | N
     it a task to fix the test, its data or its environment, labelled as not a product bug."""
     from urllib.parse import urlencode
 
-    from tessella.integrations.jira import _label
+    from tessella.board.jira import _label
 
     d = case.draft
     if not (d and online.jira_url and online.project_id and online.issue_type_id):

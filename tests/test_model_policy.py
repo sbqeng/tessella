@@ -4,8 +4,9 @@ import pytest
 
 from tessella.config import ModelSettings, Settings
 from tessella.draft import patch
-from tessella.integrations import llm, thinking
-from tessella.integrations.llm import DataClass, PolicyViolation
+from tessella import llm
+from tessella.llm import thinking
+from tessella.llm import DataClass, PolicyViolation
 from tessella.models import Case, Category, Evidence, EvidenceKind, Origin, Verdict
 from tessella.verdict import agent
 

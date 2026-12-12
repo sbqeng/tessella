@@ -10,7 +10,8 @@ import pytest
 
 from tessella import config
 from tessella.config import ModelSettings, Settings
-from tessella.integrations import llm, thinking
+from tessella import llm
+from tessella.llm import thinking
 
 respx = pytest.importorskip("respx")
 
@@ -137,7 +138,7 @@ def test_flag_on_forces_think_true_over_config_false_and_says_so_once(shown, tmp
 
 def test_forced_think_has_its_own_cache_key(shown, tmp_path):
     s, _ = _reader_settings(tmp_path, "false")
-    from tessella.integrations import reply_cache
+    from tessella.llm import reply_cache
 
     messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "u"}]
     off = reply_cache.key(s.models.reader, messages, None)

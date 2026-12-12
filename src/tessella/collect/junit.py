@@ -8,7 +8,7 @@ from pathlib import Path
 import defusedxml.ElementTree as SafeET
 
 from tessella.models import Case, Evidence, EvidenceKind, Origin
-from tessella.redact import redact_text
+from tessella.safety.redact import redact_text
 
 
 def _local_time(stamp: str | None) -> datetime | None:
