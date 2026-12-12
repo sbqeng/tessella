@@ -32,6 +32,8 @@ _LIBRARY = ("site-packages", "node_modules", "/usr/lib", "<frozen")
 
 
 def normalize(message: str) -> str:
+    """The first line of a failure message with the parts that change between runs (ids, numbers,
+    times, paths) replaced, so the same failure reads the same."""
     out = message.strip().splitlines()[0] if message.strip() else ""
     for pattern, repl in _RULES:
         out = pattern.sub(repl, out)
@@ -50,11 +52,14 @@ def top_project_frame(stack: str) -> str:
 
 
 def signature(case: Case) -> str:
+    """A short id for what failed and where: the normalized message plus the first project frame.
+    Failures with the same signature are one cluster."""
     base = f"{normalize(case.message or case.stack)}|{top_project_frame(case.stack)}"
     return hashlib.sha1(base.encode(), usedforsecurity=False).hexdigest()[:16]
 
 
 def cluster(cases: list[Case]) -> dict[str, list[Case]]:
+    """The failures grouped by signature. Each case gets its signature filled in."""
     groups: dict[str, list[Case]] = defaultdict(list)
     for case in cases:
         case.signature = case.signature or signature(case)

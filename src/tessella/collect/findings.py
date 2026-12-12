@@ -55,6 +55,7 @@ _HEADER = re.compile(r"(-H\s+)(['\"])([^:'\"]+):\s*[^'\"]*\2")
 
 
 def _signature(*parts: str) -> str:
+    """A short, stable id from the parts that identify a finding."""
     return hashlib.sha1("|".join(parts).encode(), usedforsecurity=False).hexdigest()[:16]
 
 
@@ -63,7 +64,9 @@ def redact_curl(command: str, keys: list[str]) -> str:
     secret = {k.lower() for k in keys} | {"authorization", "cookie", "x-api-key",
                                            "proxy-authorization"}
 
-    def mask(m: re.Match) -> str:
+    def mask(match: re.Match) -> str:
+        """The header with its value masked, if it is a secret one."""
+        m = match
         name = m.group(3).strip()
         if name.lower() in secret:
             return f"{m.group(1)}{m.group(2)}{name}: {MASK}{m.group(2)}"
@@ -79,15 +82,19 @@ def _text(value) -> str:
 
 
 class SchemathesisReader:
+    """Reads a Schemathesis JUnit report into Cases, one per API check that failed."""
+
     name = "schemathesis"
 
     def can_read(self, path: Path) -> bool:
+        """Is this a JUnit file written by Schemathesis?"""
         if path.suffix.lower() != ".xml" or not path.is_file():
             return False
         head = path.read_text(errors="ignore")[:2000]
         return bool(re.search(r"<testsuite[^>]*name=\"schemathesis\"", head))
 
     def read(self, path: Path, redact_keys: list[str]) -> list[Case]:
+        """One probe-finding Case per failed check, with the values of `redact_keys` masked."""
         cases: list[Case] = []
         for tc in SafeET.parse(path).getroot().iter("testcase"):
             failure = tc.find("failure")
@@ -108,6 +115,7 @@ class SchemathesisReader:
 
     def _case(self, path: Path, operation: str, chunk: str,
               redact_keys: list[str]) -> Case | None:
+        """The Case for one failed operation, or None when none of its checks failed."""
         checks = []
         for m in _CHECK.finditer(chunk):
             title = m.group(2).strip()
@@ -146,15 +154,19 @@ class SchemathesisReader:
 
 
 class ZapReader:
+    """Reads an OWASP ZAP JSON report into Cases, one per alert."""
+
     name = "zap"
 
     def can_read(self, path: Path) -> bool:
+        """Is this a ZAP JSON report?"""
         if path.suffix.lower() != ".json" or not path.is_file():
             return False
         head = path.read_text(errors="ignore")[:500]
         return '"@programName"' in head and "ZAP" in head
 
     def read(self, path: Path, redact_keys: list[str]) -> list[Case]:
+        """One probe-finding Case per alert, with the values of `redact_keys` masked."""
         data = json.loads(path.read_text(errors="ignore"))
         cases: list[Case] = []
         for site in data.get("site", []):
@@ -166,6 +178,7 @@ class ZapReader:
         return cases
 
     def _case(self, path: Path, host: str, alert: dict, redact_keys: list[str]) -> Case:
+        """The Case for one ZAP alert on one host."""
         name = alert.get("alert") or alert.get("name") or "ZAP alert"
         risk = ZAP_RISK.get(str(alert.get("riskcode", "")), "low")
         confidence = str(alert.get("confidence", ""))

@@ -16,6 +16,7 @@ _ID_KEY = re.compile(r"(^id$|_id$|Id$|token|ref$|uuid)", re.I)
 
 
 def _walk(obj: Any, path: str = "$"):
+    """Every (JSON path, value) pair in a parsed body, looking at the first 20 items of a list."""
     if isinstance(obj, dict):
         for k, v in obj.items():
             yield from _walk(v, f"{path}.{k}")
@@ -27,6 +28,8 @@ def _walk(obj: Any, path: str = "$"):
 
 
 def _is_candidate(path: str, value: Any) -> bool:
+    """Could this value be an id a later request reuses (an id-like key, a large number, a long
+    token)?"""
     if isinstance(value, bool) or value is None:
         return False
     text = str(value)
@@ -39,6 +42,7 @@ def _is_candidate(path: str, value: Any) -> bool:
 
 
 def _var_name(path: str, used: set[str]) -> str:
+    """A variable name from the last part of a JSON path, made unique among `used`."""
     base = re.sub(r"\[\d+\]", "", path.rsplit(".", 1)[-1]) or "value"
     base = re.sub(r"\W", "_", base).lower()
     name, i = base, 2

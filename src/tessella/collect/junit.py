@@ -11,7 +11,8 @@ from tessella.models import Case, Evidence, EvidenceKind, Origin
 from tessella.redact import redact_text
 
 
-def _local(stamp: str | None) -> datetime | None:
+def _local_time(stamp: str | None) -> datetime | None:
+    """A report timestamp as naive local time (how logs are read), or None if it cannot be read."""
     try:
         t = datetime.fromisoformat(stamp) if stamp else None
     except ValueError:
@@ -25,7 +26,7 @@ def _times(root) -> dict[int, tuple[datetime, datetime]]:
     out: dict[int, tuple[datetime, datetime]] = {}
     suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
     for suite in suites:
-        at = _local(suite.get("timestamp"))
+        at = _local_time(suite.get("timestamp"))
         if at is None:
             continue
         for tc in suite.findall("testcase"):
@@ -39,15 +40,19 @@ def _times(root) -> dict[int, tuple[datetime, datetime]]:
 
 
 class JUnitReader:
+    """Reads JUnit XML into Cases, one per failed test."""
+
     name = "junit"
 
     def can_read(self, path: Path) -> bool:
+        """Is this path JUnit XML?"""
         if path.suffix.lower() != ".xml" or not path.is_file():
             return False
         head = path.read_text(errors="ignore")[:2000]
         return "<testsuite" in head or "<testsuites" in head
 
     def read(self, path: Path, redact_keys: list[str]) -> list[Case]:
+        """One Case per failed or broken test, with the values of `redact_keys` masked."""
         root = SafeET.parse(path).getroot()
         times = _times(root)
         cases: list[Case] = []

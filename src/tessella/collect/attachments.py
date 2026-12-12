@@ -20,6 +20,7 @@ EXTRACT_DIR = Path(".tessella/attachments")
 
 
 def is_image(content_type: str | None = None, name: str | None = None) -> bool:
+    """Is this attachment a picture, judged by its content type or its file name?"""
     if content_type and content_type.lower() in IMAGE_TYPES:
         return True
     return bool(name and name.lower().endswith(IMAGE_SUFFIXES))
