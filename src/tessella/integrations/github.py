@@ -5,6 +5,7 @@ from __future__ import annotations
 from tessella import net
 from tessella.config import GitHub
 from tessella.models import Draft
+from tessella.ports import Filed
 
 
 def create_issue(cfg: GitHub, draft: Draft, allow: list[str]) -> tuple[str, str]:
@@ -20,3 +21,28 @@ def create_issue(cfg: GitHub, draft: Draft, allow: list[str]) -> tuple[str, str]
         r.raise_for_status()
         data = r.json()
         return f"#{data['number']}", data["html_url"]
+
+
+class GitHubBoard:
+    """GitHub Issues as a `ports.Board`. It only files: it cannot look tickets up by failure,
+    so `can_read` is False and nothing asks it to."""
+
+    name = "github"
+
+    def __init__(self, cfg: GitHub, allow: list[str]):
+        self._cfg, self._allow = cfg, allow
+
+    def can_file(self) -> bool:
+        return bool(self._cfg.repo)
+
+    def can_read(self) -> bool:
+        return False
+
+    def file(self, draft: Draft) -> Filed:
+        return Filed(*create_issue(self._cfg, draft, self._allow), linked=False)
+
+    def exists(self, key: str) -> bool:  # noqa: ARG002 - the Board interface; GitHub can't tell
+        return True
+
+    def find(self, signature: str) -> Filed | None:  # noqa: ARG002 - the Board interface; GitHub can't tell
+        return None

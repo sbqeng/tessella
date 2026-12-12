@@ -10,6 +10,7 @@ from pathlib import Path
 from tessella import net
 from tessella.config import Jira
 from tessella.models import Draft
+from tessella.ports import Filed
 
 
 def _error_detail(r) -> str:
@@ -242,3 +243,28 @@ def search(cfg: Jira, clause: str, allow: list[str], limit: int = 20) -> list[di
                     "status": (fields.get("status") or {}).get("name"),
                     "url": f"{base}/browse/{i['key']}"})
     return out
+
+
+class JiraBoard:
+    """The Jira project as a `ports.Board`."""
+
+    name = "jira"
+
+    def __init__(self, cfg: Jira, allow: list[str]):
+        self._cfg, self._allow = cfg, allow
+
+    def can_file(self) -> bool:
+        return bool(self._cfg.url and self._cfg.project)
+
+    def can_read(self) -> bool:
+        return self.can_file() and bool(self._cfg.token)
+
+    def file(self, draft: Draft) -> Filed:
+        return Filed(*create_or_link(self._cfg, draft, self._allow))
+
+    def exists(self, key: str) -> bool:
+        return issue_exists(self._cfg, key, self._allow)
+
+    def find(self, signature: str) -> Filed | None:
+        found = find_by_signature(self._cfg, signature, self._allow)
+        return Filed(*found, linked=True) if found else None

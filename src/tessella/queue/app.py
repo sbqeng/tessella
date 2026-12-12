@@ -19,9 +19,11 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from tessella.config import Settings
+from tessella.integrations.boards import board_for
 from tessella.memory.store import Store
 from tessella.models import Action, Decision, RejectReason
 from tessella.queue.housekeeping import UNREACHABLE, Housekeeping
+from tessella.redact_image import for_upload
 
 log = logging.getLogger(__name__)
 
@@ -96,13 +98,7 @@ def create_app(settings: Settings):
 
     def _file(case):
         """File a case's draft on the board. Screenshots leave the machine here."""
-        from tessella.integrations import github, jira
-        from tessella.redact_image import for_upload
-
-        draft = for_upload(case.draft, settings)
-        if settings.board == "jira":
-            return jira.create_or_link(settings.jira, draft, settings.network.allow)
-        return (*github.create_issue(settings.github, draft, settings.network.allow), False)
+        return board_for(settings).file(for_upload(case.draft, settings))
 
     app.state.housekeeping = Housekeeping(settings, store, _file)
 

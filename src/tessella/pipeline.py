@@ -10,14 +10,16 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from tessella import egress
 from tessella.cluster import cluster
-from tessella.memory.recall import recall
 from tessella.collect import collect_cases, collect_flows
 from tessella.collect.findings import at_least
 from tessella.config import Settings
 from tessella.draft.ticket import duplicates_block, keep_edits, patch_block, ticket
 from tessella.integrations import llm
+from tessella.integrations.boards import board_for
 from tessella.memory import decisions_file
+from tessella.memory.recall import recall
 from tessella.memory.store import Store
 from tessella.models import (
     Action,
@@ -31,6 +33,7 @@ from tessella.models import (
     RejectReason,
     Verdict,
 )
+from tessella.ports import Board
 from tessella.verdict import agent
 
 log = logging.getLogger(__name__)
@@ -56,39 +59,33 @@ class RunResult:
 
 
 def ticket_gone(settings: Settings, past) -> bool:
-    """True only when a previously filed Jira ticket is confirmed deleted (404). Fails open:
-    if Jira isn't the board, isn't configured, or can't be reached, returns False so triage
-    keeps the existing recall and never re-files on doubt (offline/CI stay unaffected)."""
-    if past.board != "jira" or not past.ticket_key:
+    """True only when a ticket filed earlier on this board is confirmed deleted. Fails open:
+    another board, a board that can't be asked, or one that can't be reached returns False, so
+    triage keeps the existing recall and never re-files on doubt (offline/CI stay unaffected)."""
+    board = board_for(settings)
+    if not (board and past.ticket_key and past.board == board.name and board.can_read()):
         return False
-    j = settings.jira
-    if settings.board != "jira" or not (j.url and j.project and j.token):
-        return False
-    from tessella.integrations import jira
-
     try:
-        return not jira.issue_exists(j, past.ticket_key, settings.network.allow)
-    except Exception:
+        return not board.exists(past.ticket_key)
+    except Exception:  # noqa: BLE001 - never re-file or stop a run on doubt
         return False
 
 
 def filed_on_board(settings: Settings, signature: str) -> Decision | None:
-    """The Jira ticket already labelled with this failure, for a machine with no memory of
+    """The ticket already on the board for this failure, for a machine with no memory of
     filing it (a CI runner). Only `tessella ci` asks: on a laptop the store knows, and
     `tessella forget` must be able to bring a failure back. Fails open."""
-    j = settings.jira
-    if not _can_ask_board(settings):
+    board = board_for(settings)
+    if not _can_ask_board(board):
         return None
-    from tessella.integrations import jira
-
     try:
-        found = jira.find_by_signature(j, signature, settings.network.allow)
+        found = board.find(signature)
     except Exception:  # noqa: BLE001 - never re-file or stop a run on doubt
         return None
     if not found:
         return None
-    return Decision(action=Action.approve, by="", at=datetime.now(), board="jira",
-                    ticket_key=found[0], ticket_url=found[1], linked_existing=True)
+    return Decision(action=Action.approve, by="", at=datetime.now(), board=board.name,
+                    ticket_key=found.key, ticket_url=found.url, linked_existing=True)
 
 
 def _worth_rechecking(settings: Settings, past: Decision, use_model: bool) -> bool:
@@ -138,11 +135,8 @@ def _stands(result: RunResult, members: list[Case], past: Decision, prior: Case 
             c.verdict = Verdict(category=Category.unknown, confidence=1.0, root_cause=note)
 
 
-def _can_ask_board(settings: Settings) -> bool:
-    from tessella import egress
-
-    j = settings.jira
-    return settings.board == "jira" and bool(j.url and j.project and j.token) and not egress.active()
+def _can_ask_board(board: Board | None) -> bool:
+    return bool(board and board.can_read()) and not egress.active()
 
 
 def _history(store: Store, signatures, last: int = 20) -> dict[str, tuple[int, int]]:
@@ -161,11 +155,8 @@ def _filed_nothing(settings: Settings, past) -> bool:
     queue. Approvals with a ticket and rejections stand."""
     if past.action != Action.approve or past.ticket_key or past.pending:
         return False
-    if settings.board == "jira":
-        return bool(settings.jira.url and settings.jira.project)
-    if settings.board == "github":
-        return bool(settings.github.repo)
-    return False
+    board = board_for(settings)
+    return bool(board and board.can_file())
 
 
 def _keep_screenshots(case: Case, settings: Settings) -> None:
@@ -315,13 +306,13 @@ class _Memory:
     def recall(self, lead: Case, settings: Settings, store: Store) -> None:
         """Embed the lead, cite a near-duplicate decision, pick examples. Fails open: memory
         only ever adds evidence, so an embedder that is down changes nothing else."""
+        from tessella.integrations.llm import DataClass
         from tessella.memory.recall import (
             duplicate_evidence,
             duplicate_keys,
             examples_text,
             similar_decided,
         )
-        from tessella.integrations.llm import DataClass
         from tessella.memory.vectors import text_for
 
         try:
@@ -404,7 +395,7 @@ def triage(settings: Settings, rerun: bool = True, use_model: bool = True,
     clusters = cluster(cases)
     result = RunResult(cases=cases, clusters=clusters, flows=flows, used_model=use_model,
                        history=_history(store, clusters),
-                       board_checked=ask_board and _can_ask_board(settings))
+                       board_checked=ask_board and _can_ask_board(board_for(settings)))
     todo: list[list[Case]] = []
     verdicts: dict[str, Verdict | None] = {}
     rechecks: dict[str, Decision] = {}
