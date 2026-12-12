@@ -911,7 +911,7 @@ tessella/
 │   ├── draft/                ticket, patch (fixer role), regression
 │   ├── memory/               store (SQLite), vectors (embedding index for similarity recall)
 │   ├── integrations/         llm (model gateway), jira, github, ollama_runtime, ci_comment
-│   ├── queue/                FastAPI + HTMX review UI and its template
+│   ├── queue/                the live dashboard: app (wiring), cases and review_links (routes), deciding, housekeeping
 │   └── report/               the dashboard: data (build), panels, cases, saved (time saved), timevalue, the template
 ├── tests/                    unit tests per stage, plus fixtures
 └── examples/demo_shop/       Mosaic Market: a tile shop and its test suite
