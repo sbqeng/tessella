@@ -20,11 +20,13 @@ from tessella.safety.fail_open import quietly
 
 _WORD = re.compile(r"[A-Za-z][A-Za-z0-9]{2,}")
 # Words every failure has; searching or scoring on them only adds noise.
-_COMMON = frozenset("""
-the and for with from that this was were not but are has have had into when then than
-test tests failed failure fails error errors assert assertion assertionerror expected
-actual got none true false null should would could product bug origin
-""".split())
+_COMMON = frozenset({
+    "the", "and", "for", "with", "from", "that", "this", "was", "were", "not", "but", "are",
+    "has", "have", "had", "into", "when", "then", "than", "test", "tests", "failed", "failure",
+    "fails", "error", "errors", "assert", "assertion", "assertionerror", "expected", "actual",
+    "got", "none", "true", "false", "null", "should", "would", "could", "product", "bug",
+    "origin"
+})
 
 
 def words(text: str) -> list[str]:

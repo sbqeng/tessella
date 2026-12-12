@@ -6,10 +6,10 @@ import json
 import httpx
 import pytest
 
-from tessella.config import ModelSettings, Settings
 from tessella import llm
-from tessella.llm import local as local_llm
+from tessella.config import ModelSettings, Settings
 from tessella.investigate import test_source
+from tessella.llm import local as local_llm
 from tessella.models import Case, Category, Evidence, EvidenceKind, Origin
 from tessella.verdict import agent, pack, prompts
 
@@ -66,7 +66,7 @@ def test_ollama_request_carries_schema_options_and_images(tmp_path):
     with respx.mock:
         route = respx.post(f"{OLLAMA}/api/chat").mock(return_value=httpx.Response(
             200, json={"message": {"content": "{}"}, "prompt_eval_count": 7, "eval_count": 3}))
-        text, tokens = local_llm.chat(ms, messages, ["localhost:11435"], schema={"type": "object"})
+        text, tokens = local_llm.chat(ms, local_llm.Chat(messages, {"type": "object"}), ["localhost:11435"])
     body = json.loads(route.calls[0].request.content)
     assert (text, tokens) == ("{}", 10)
     assert body["format"] == {"type": "object"} and body["stream"] is False
@@ -82,7 +82,7 @@ def test_other_local_servers_get_the_schema_as_response_format():
         route = respx.post("http://localhost:1234/v1/chat/completions").mock(
             return_value=httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}],
                                                    "usage": {"total_tokens": 5}}))
-        assert local_llm.chat(ms, [], ["localhost:1234"], schema={"type": "object"}) == ("ok", 5)
+        assert local_llm.chat(ms, local_llm.Chat([], {"type": "object"}), ["localhost:1234"]) == ("ok", 5)
     body = json.loads(route.calls[0].request.content)
     assert body["response_format"]["json_schema"]["schema"] == {"type": "object"}
 
@@ -90,7 +90,7 @@ def test_other_local_servers_get_the_schema_as_response_format():
 def test_local_calls_go_through_the_allowlist():
     ms = ModelSettings(provider="ollama_chat", name="m", base_url="http://10.1.2.3:11434")
     with pytest.raises(Exception, match="not in network.allow"):
-        local_llm.chat(ms, [], ["localhost:11434"])
+        local_llm.chat(ms, local_llm.Chat([]), ["localhost:11434"])
 
 
 def test_local_roles_never_import_litellm(tmp_path, monkeypatch):
@@ -98,7 +98,7 @@ def test_local_roles_never_import_litellm(tmp_path, monkeypatch):
 
     monkeypatch.setitem(sys.modules, "litellm", None)  # importing it would now fail
     monkeypatch.setattr(local_llm, "chat", lambda *a, **k: ("hi", 1))
-    assert llm.complete("reader", _settings(tmp_path), "s", "u", []) == ("hi", 1)
+    assert llm.complete("reader", _settings(tmp_path), llm.Prompt("s", "u", [])) == ("hi", 1)
 
 
 # --- schema, repair and coercion ------------------------------------------------------
@@ -106,7 +106,7 @@ def test_local_roles_never_import_litellm(tmp_path, monkeypatch):
 def test_invalid_reply_is_retried_once_with_the_error(tmp_path, monkeypatch):
     call, sent = _replies("not json at all", CLASSIFIED)
     monkeypatch.setattr(llm, "_ask_model", call)
-    reply, _raw, tokens = llm.complete_json("reader", _settings(tmp_path), "s", "u", [],
+    reply, _raw, tokens = llm.complete_json("reader", _settings(tmp_path), llm.Prompt("s", "u", []),
                                             prompts.Classification)
     assert reply.category == "product_bug" and tokens == 20
     assert sent[0]["schema"]["properties"]["category"]["enum"][0] == "product_bug"
@@ -118,7 +118,7 @@ def test_invalid_reply_is_retried_once_with_the_error(tmp_path, monkeypatch):
 def test_two_bad_replies_give_none(tmp_path, monkeypatch):
     call, _ = _replies("nope", "still nope")
     monkeypatch.setattr(llm, "_ask_model", call)
-    assert llm.complete_json("reader", _settings(tmp_path), "s", "u", [],
+    assert llm.complete_json("reader", _settings(tmp_path), llm.Prompt("s", "u", []),
                              prompts.Classification)[0] is None
 
 
@@ -204,8 +204,8 @@ def test_same_prompt_is_answered_from_the_cache(tmp_path, monkeypatch):
     call, sent = _replies("first")
     monkeypatch.setattr(llm, "_ask_model", call)
     s = _settings(tmp_path)
-    assert llm.complete("reader", s, "sys", "u", []) == ("first", 10)
-    assert llm.complete("reader", s, "sys", "u", []) == ("first", 0)  # no call, no tokens
+    assert llm.complete("reader", s, llm.Prompt("sys", "u", [])) == ("first", 10)
+    assert llm.complete("reader", s, llm.Prompt("sys", "u", [])) == ("first", 0)  # no call, no tokens
     assert len(sent) == 1
     audit = (tmp_path / "calls.jsonl").read_text().splitlines()
     assert len(audit) == 1  # the audit log lists calls that were made
@@ -215,11 +215,11 @@ def test_sampled_calls_and_disabled_cache_always_call(tmp_path, monkeypatch):
     call, sent = _replies("a", "b", "c", "d")
     monkeypatch.setattr(llm, "_ask_model", call)
     s = _settings(tmp_path)
-    llm.complete("reader", s, "sys", "u", [], temperature=0.7)
-    llm.complete("reader", s, "sys", "u", [], temperature=0.7)
+    llm.complete("reader", s, llm.Prompt("sys", "u", [], temperature=0.7))
+    llm.complete("reader", s, llm.Prompt("sys", "u", [], temperature=0.7))
     s.cache.enabled = False
-    llm.complete("reader", s, "sys", "u", [])
-    llm.complete("reader", s, "sys", "u", [])
+    llm.complete("reader", s, llm.Prompt("sys", "u", []))
+    llm.complete("reader", s, llm.Prompt("sys", "u", []))
     assert len(sent) == 4
 
 

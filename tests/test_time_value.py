@@ -6,9 +6,8 @@ from datetime import datetime, timedelta
 import pytest
 
 from tessella.measure import calibrate
-from tessella.memory.store import Store
-from tessella.models import (Action, Case, Category, Decision, Draft, DraftKind, Origin,
-                             Verdict)
+from tessella.memory.store import ManualSample, RunRecord, Store
+from tessella.models import Action, Case, Category, Decision, Draft, DraftKind, Origin, Verdict
 from tessella.report import timevalue
 
 T0 = datetime(2026, 10, 24, 9, 0, 0)
@@ -171,7 +170,7 @@ def test_an_old_database_is_upgraded_in_place_and_keeps_its_rows(tmp_path):
     assert (sig, d.action, d.linked_existing) == ("s1", Action.approve, False)
     run, = store.runs()
     assert run["failures"] == 3 and run["duration_s"] is None and run["model_s"] is None
-    store.record_run(1, 1, 0, 0, {}, duration_s=2.5, model_s=1.5)  # the new columns work
+    store.record_run(RunRecord(1, 1, 0, 0, {}, duration_s=2.5, model_s=1.5))  # the new columns work
     assert store.runs()[-1]["duration_s"] == 2.5
     Store(path)  # opening it again must not try to add the columns twice
 
@@ -216,8 +215,8 @@ def test_decisions_remember_whether_they_linked_to_an_existing_ticket():
 
 
 def test_jira_reports_a_link_to_an_existing_ticket(monkeypatch):
-    from tessella.config import Jira
     from tessella.board import jira
+    from tessella.config import Jira
 
     monkeypatch.setenv("JIRA_TOKEN", "fake")
     monkeypatch.setattr(jira, "find_by_signature",
@@ -275,7 +274,7 @@ def test_candidates_prefer_unseen_untimed_undecided_clusters():
         store.save_case(c)
     store.mark_shown([seen.id])
     store.record(decided, Decision(action=Action.approve, by="sdet", at=T0))
-    store.add_manual_sample(600, True, signature="sd")
+    store.add_manual_sample(ManualSample(600, True, signature="sd"))
     assert [c.signature for c in calibrate.candidates(store)] == ["sc", "sb", "sa"]
     assert calibrate.pick(store).signature == "sc"
     assert calibrate.pick(store, "sa").signature == "sa"
@@ -321,7 +320,7 @@ def _approved_after(store, seconds, shown=True, linked=False):
 def test_a_fully_evidenced_figure_says_so_and_offers_nothing_to_edit(tmp_path):
     def setup(store):
         _approved_after(store, 120)
-        store.add_manual_sample(30 * 60, True)
+        store.add_manual_sample(ManualSample(30 * 60, True))
 
     page = _render(tmp_path, setup)
     assert "Every input is measured or timed by your team." in page
@@ -340,7 +339,7 @@ def test_an_assumed_figure_is_flagged_everywhere_it_is_shown(tmp_path):
 def test_a_net_loss_shows_a_minus_sign(tmp_path):
     def setup(store):
         _approved_after(store, 300)  # 5 minutes of review...
-        store.add_manual_sample(2 * 60, True)  # ...for work that takes 2 minutes by hand
+        store.add_manual_sample(ManualSample(2 * 60, True))  # ...for work that takes 2 minutes by hand
 
     assert '<span id="h-net">−3 min</span>' in _render(tmp_path, setup)
 
@@ -356,7 +355,7 @@ def test_with_nothing_reviewed_the_page_claims_no_time_saved(tmp_path):
 def test_compute_time_and_avoided_duplicates_are_shown_apart_from_the_hours(tmp_path):
     def setup(store):
         _approved_after(store, 120, linked=True)
-        store.record_run(3, 1, 0, 1, {"s1": 3}, duration_s=300.0, model_s=225.0)
+        store.record_run(RunRecord(3, 1, 0, 1, {"s1": 3}, duration_s=300.0, model_s=225.0))
 
     page = _render(tmp_path, setup)
     assert "Tessella ran for 5 min across 1 run, 75% of it waiting on models." in page

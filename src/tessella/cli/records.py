@@ -14,7 +14,7 @@ from tessella.cli.common import CONFIG, app, console, settings
 from tessella.measure import calibrate as cal
 from tessella.measure import dataset
 from tessella.memory import decisions_file, vectors
-from tessella.memory.store import Store
+from tessella.memory.store import ManualSample, Store
 
 
 def _store(config_file: Path | None) -> Store:
@@ -147,7 +147,7 @@ def _time_one(store: Store, signature: str | None) -> None:
         console.print("Cancelled, nothing recorded.")
         return
     seconds, filed, why = result
-    store.add_manual_sample(seconds, filed, signature=case.signature, note=why, source="timer")
+    store.add_manual_sample(ManualSample(seconds, filed, signature=case.signature, note=why, source="timer"))
     total = len(store.manual_samples())
     console.print(f"Recorded {seconds / 60:.1f} min ({'ended in a ticket' if filed else 'no ticket'}). "
                   f"{total} sample{'s' if total != 1 else ''} so far; five of each kind give a steady median.")

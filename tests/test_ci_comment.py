@@ -213,8 +213,8 @@ def test_email_is_structured_and_escapes_everything():
 def test_email_never_leaves_for_a_host_outside_the_allowlist(monkeypatch):
     import smtplib
 
-    from tessella.config import Email
     from tessella.ci import email as ci_email
+    from tessella.config import Email
 
     monkeypatch.setattr(smtplib, "SMTP", lambda *a, **k: pytest.fail("connected"))
     with pytest.raises(PermissionError, match="network.allow"):
@@ -224,8 +224,8 @@ def test_email_never_leaves_for_a_host_outside_the_allowlist(monkeypatch):
 def test_email_logs_in_from_the_environment_and_sends_both_parts(monkeypatch):
     import smtplib
 
-    from tessella.config import Email
     from tessella.ci import email as ci_email
+    from tessella.config import Email
 
     seen = {}
 

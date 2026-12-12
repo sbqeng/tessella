@@ -64,8 +64,7 @@ def propose(case: Case, settings: Settings, approver=None) -> Draft | None:
     if not fixer.is_cloud:
         user = f"{evidence_pack(case, budget_chars(fixer) // 2)}\n\n{user}"
         classes.append(DataClass.evidence_excerpts)
-    reply, _ = llm.complete("fixer", settings, SYSTEM, user, data_classes=classes,
-                            approver=approver)
+    reply, _ = llm.complete("fixer", settings, llm.Prompt(SYSTEM, user, classes, approver=approver))
     if "NO_FIX" in reply or "@@" not in reply:
         return None
     return Draft(kind=DraftKind.test_patch, title=f"Fix test: {case.title}",
@@ -80,29 +79,33 @@ def clean_diff(reply: str) -> str:
     return "\n".join(body).strip() + "\n"
 
 
+def _add_line(hunk: tuple[int, list[str], list[str]], line: str) -> None:
+    """Add one diff line to a hunk: context to both sides, `-` to the old, `+` to the new."""
+    tag, text = (line[:1], line[1:]) if line else (" ", "")
+    if tag in (" ", "-"):
+        hunk[1].append(text)
+    if tag in (" ", "+"):
+        hunk[2].append(text)
+
+
+def _hunks(diff: str) -> list[tuple[int, list[str], list[str]]]:
+    """The hunks of a single-file unified diff, each as (its stated start line, old lines,
+    new lines)."""
+    hunks: list[tuple[int, list[str], list[str]]] = []
+    for line in diff.splitlines():
+        header = _HUNK.match(line)
+        if header:
+            hunks.append((int(header.group(1)), [], []))
+        elif hunks and not line.startswith(("--- ", "+++ ")):
+            _add_line(hunks[-1], line)
+    return hunks
+
+
 def apply_diff(original: str, diff: str) -> str | None:
     """Apply a single-file unified diff. Each hunk's old lines must appear in the file
     (anywhere, nearest to the stated line first); returns None when one does not."""
-    src = original.splitlines()
-    out_lines = list(src)
-    hunks: list[tuple[int, list[str], list[str]]] = []
-    current: tuple[int, list[str], list[str]] | None = None
-    for line in diff.splitlines():
-        m = _HUNK.match(line)
-        if m:
-            current = (int(m.group(1)), [], [])
-            hunks.append(current)
-            continue
-        if current is None or line.startswith(("--- ", "+++ ")):
-            continue
-        tag, text = (line[:1], line[1:]) if line else (" ", "")
-        if tag == " ":
-            current[1].append(text)
-            current[2].append(text)
-        elif tag == "-":
-            current[1].append(text)
-        elif tag == "+":
-            current[2].append(text)
+    out_lines = original.splitlines()
+    hunks = _hunks(diff)
     if not hunks:
         return None
     shift = 0

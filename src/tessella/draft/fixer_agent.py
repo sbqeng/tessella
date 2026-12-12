@@ -185,7 +185,7 @@ def _server_log(case: Case, settings: Settings):
         return None
     # A log that cannot be read costs only this hint.
     return quietly("reading the server log",
-                   lambda: log_evidence(case, settings.logs, settings.network.allow, settings.redact),
+                   lambda: log_evidence(case, settings),
                    None)
 
 
@@ -257,20 +257,26 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+def _answers(url: str) -> bool:
+    """Does anything answer at this address?"""
+    try:
+        httpx.get(url, timeout=1)
+    except httpx.HTTPError:
+        return False
+    return True
+
+
 def _wait_until_ready(process: subprocess.Popen, url: str, errors, seconds: int = 30) -> None:
     """Poll the app until it answers. Raises RuntimeError, with the app's own error output,
     if it exits first or does not answer in time."""
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
-        try:
-            httpx.get(url, timeout=1)
+        if _answers(url):
             return
-        except httpx.HTTPError:
-            if process.poll() is not None:
-                errors.seek(0)
-                raise RuntimeError("the app exited while starting from the copy: "
-                                   + errors.read()[-900:].strip()) from None
-            time.sleep(0.3)
+        if process.poll() is not None:
+            errors.seek(0)
+            raise RuntimeError("the app exited while starting from the copy: " + errors.read()[-900:].strip())
+        time.sleep(0.3)
     raise RuntimeError(f"the app did not answer within {seconds} s")
 
 
@@ -388,6 +394,14 @@ def check(case: Case, settings: Settings, box: Sandbox,
                   f"suite fails no new test ({len(baseline)} already failing without the patch)")
 
 
+def _open_sandbox(repo: Path) -> Sandbox | str:
+    """A fresh copy of the repository to try patches in, or why it could not be made."""
+    try:
+        return Sandbox(repo)
+    except OSError as exc:
+        return str(exc)
+
+
 def run(case: Case, settings: Settings, approver=None) -> tuple[str, str]:
     """(diff, status): a checked fix, or an empty diff with the reason. Never raises: a fixer
     that breaks costs only the fix."""
@@ -396,10 +410,9 @@ def run(case: Case, settings: Settings, approver=None) -> tuple[str, str]:
     repo = Path(settings.inputs.repo).resolve()
     if repository_size(repo) > MAX_COPY_BYTES:
         return "", "no fix: the repository is too large to copy for a check"
-    try:
-        box = Sandbox(repo)
-    except OSError as exc:
-        return "", f"no fix: could not copy the repository ({exc})"
+    box = _open_sandbox(repo)
+    if isinstance(box, str):
+        return "", f"no fix: could not copy the repository ({box})"
     session = _Session(case, settings, repo, box, approver)
     try:
         return contained(session.run, lambda error: ("", f"no fix: {type(error).__name__}: {str(error)[:160]}"))
@@ -445,8 +458,8 @@ class _Session:
         """Ask for one step and carry it out. Returns the final (diff, status), or None to go on."""
         # The brief and the latest turns: a small model's context stays short.
         prompt = "\n\n".join(self.transcript[:1] + self.transcript[1:][-4:]) + "\n\nChoose the next step."
-        step, _raw, _ = llm.complete_json("fixer", self.settings, SYSTEM, prompt, self.DATA, Step,
-                                          approver=self.approver)
+        step, _raw, _ = llm.complete_json("fixer", self.settings,
+                                          llm.Prompt(SYSTEM, prompt, self.DATA, approver=self.approver), Step)
         if step is None:
             self.transcript.append("Your reply was not a valid step. Reply with one JSON object.")
             return None

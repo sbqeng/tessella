@@ -22,16 +22,21 @@ Box = tuple[int, int, int, int]
 Word = tuple[str, Box, tuple[int, int, int]]  # text, (x0, y0, x1, y1), (block, par, line)
 
 
-def ocr_words(path: str) -> list[Word] | None:
-    """Words with boxes, or None when OCR is not installed."""
+def _ocr_data(path: str) -> dict | None:
+    """Tesseract's words and boxes for the image, or None when OCR is not installed or fails."""
     try:
         import pytesseract  # noqa: PLC0415 - the ocr extra
         from PIL import Image  # noqa: PLC0415 - the vision extra (pillow)
-    except ImportError:
+
+        return pytesseract.image_to_data(Image.open(path), output_type=pytesseract.Output.DICT)
+    except (ImportError, OSError, RuntimeError):  # TesseractNotFoundError is an OSError
         return None
-    try:
-        data = pytesseract.image_to_data(Image.open(path), output_type=pytesseract.Output.DICT)
-    except (OSError, RuntimeError, getattr(pytesseract, "TesseractNotFoundError", OSError)):
+
+
+def ocr_words(path: str) -> list[Word] | None:
+    """Words with boxes, or None when OCR is not installed."""
+    data = _ocr_data(path)
+    if data is None:
         return None
     out = []
     for i, text in enumerate(data["text"]):
@@ -49,19 +54,21 @@ def secret_boxes(words: list[Word], keys: list[str]) -> list[Box]:
     lines: dict[tuple[int, int, int], list[Word]] = {}
     for w in words:
         lines.setdefault(w[2], []).append(w)
-    boxes: list[Box] = []
-    for line in lines.values():
-        flagged = set()
-        for i, (text, _box, _key) in enumerate(line):
-            prev = line[i - 1][0].lower().strip(":=\"' ") if i else ""
-            if redact_text(text, keys) != text or prev in labels:
-                flagged.add(i)
-        joined = " ".join(t for t, _, _ in line)
-        if not flagged and redact_text(joined, keys) != joined:
-            flagged = {i for i, (t, _, _) in enumerate(line) if any(ch.isdigit() for ch in t)}
-            flagged = flagged or set(range(len(line)))
-        boxes.extend(line[i][1] for i in sorted(flagged))
-    return boxes
+    return [box for line in lines.values() for box in _secret_boxes_on_line(line, keys, labels)]
+
+
+def _secret_boxes_on_line(line: list[Word], keys: list[str], labels: set[str]) -> list[Box]:
+    """The boxes to black out on one line: words a redaction rule matches or that follow a
+    secret label. When only the whole line matches (a secret split over words), its words with
+    digits, or all of them."""
+    flagged = {i for i, (text, _box, _key) in enumerate(line)
+               if redact_text(text, keys) != text
+               or (i and line[i - 1][0].lower().strip(":=\"' ") in labels)}
+    joined = " ".join(t for t, _, _ in line)
+    if not flagged and redact_text(joined, keys) != joined:
+        flagged = {i for i, (t, _, _) in enumerate(line) if any(ch.isdigit() for ch in t)}
+        flagged = flagged or set(range(len(line)))
+    return [line[i][1] for i in sorted(flagged)]
 
 
 def redact_image(path: str, keys: list[str], out_dir: str | Path) -> tuple[str | None, int]:

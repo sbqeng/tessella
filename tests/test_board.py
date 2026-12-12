@@ -49,8 +49,8 @@ def test_near_duplicate_and_not_filed_and_no_ticket():
 
 
 def test_an_approval_that_filed_nothing_is_judged_again_once_a_board_exists():
-    from tessella.config import Settings
     from tessella.board.recall import filed_nothing
+    from tessella.config import Settings
 
     nothing = Decision(action=Action.approve, by="sdet", at=datetime(2026, 10, 18))
     filed = _filed("KAN-7")
@@ -113,8 +113,8 @@ def test_a_measured_time_does_not_change_the_failures_identity():
 
 def test_screenshots_survive_the_report_being_rebuilt(tmp_path):
     from tessella.config import Settings
-    from tessella.models import Evidence, EvidenceKind
     from tessella.investigate.gather import keep_screenshots
+    from tessella.models import Evidence, EvidenceKind
 
     shot = tmp_path / "report" / "a.png"
     shot.parent.mkdir()

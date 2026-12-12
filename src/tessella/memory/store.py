@@ -8,6 +8,7 @@ import sqlite3
 import tempfile
 import threading
 from contextlib import AbstractContextManager, nullcontext
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -108,6 +109,51 @@ _RECENT_CURRENT = ("SELECT c.payload, d.action, d.reason, d.by, d.at, d.board, d
                    "FROM decisions d JOIN cases c ON c.id = d.case_id WHERE d.signature = c.signature "
                    "ORDER BY d.id DESC LIMIT ?")
 
+@dataclass
+class RunRecord:
+    """One triage run: how many failures and clusters it saw, how many were recalled or
+    drafted, the clusters with their test counts, and how long it took."""
+
+    failures: int
+    clusters: int
+    recalled: int
+    drafted: int
+    detail: dict[str, int]
+    at: datetime | None = None
+    duration_s: float | None = None
+    model_s: float | None = None
+    git_commit: str | None = None
+
+
+@dataclass
+class ManualSample:
+    """One timed manual investigation: how long a person took without Tessella, whether it
+    ended in a ticket, and where the time comes from."""
+
+    seconds: float
+    filed: bool
+    signature: str | None = None
+    note: str = ""
+    by: str = "sdet"
+    source: str = "timer"
+    at: datetime | None = None
+
+
+@dataclass
+class TicketOutcome:
+    """What the board says about a filed ticket: its status, resolution and dates, and the
+    outcome Tessella read from them."""
+
+    key: str
+    outcome: str
+    signature: str | None = None
+    status: str | None = None
+    resolution: str | None = None
+    created: str | None = None
+    resolved: str | None = None
+    at: datetime | None = None
+
+
 class Store:
     """The SQLite database of everything Tessella keeps: failures, decisions, runs, timings,
     ticket outcomes and probe plans. One file, on this machine."""
@@ -155,18 +201,11 @@ class Store:
         tables = [r[0] for r in ref.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
         with self._lock:
-            for table in tables:  # from _SCHEMA, never user input
-                have = {row[1] for row in self.db.execute(f"PRAGMA table_info({table})")}
-                for _cid, name, ctype, notnull, default, pk in ref.execute(
-                        f"PRAGMA table_info({table})"):
-                    if name in have or pk:
-                        continue
-                    # ADD COLUMN takes NOT NULL only with a default; without one, the column
-                    # is added nullable (old rows have no value, new inserts always give one).
-                    decl = ctype
-                    if default is not None:
-                        decl += f"{' NOT NULL' if notnull else ''} DEFAULT {default}"
-                    self.db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+            additions = [f"ALTER TABLE {table} ADD COLUMN {name} {declaration}"
+                         for table in tables  # from _SCHEMA, never user input
+                         for name, declaration in self._missing_columns(ref, table)]
+            for statement in additions:
+                self.db.execute(statement)
             # Stores from before boards were generic kept the Jira key in decisions.jira_key.
             if "jira_key" in {row[1] for row in self.db.execute("PRAGMA table_info(decisions)")}:
                 self.db.execute(
@@ -174,6 +213,23 @@ class Store:
                     "WHERE ticket_key IS NULL AND jira_key IS NOT NULL AND jira_key != ''")
             self.db.commit()
         ref.close()
+
+    def _missing_columns(self, reference: sqlite3.Connection, table: str) -> list[tuple[str, str]]:
+        """The columns `reference` (built from _SCHEMA) has in `table` and this database lacks,
+        each with its declaration for ADD COLUMN."""
+        have = {row[1] for row in self.db.execute(f"PRAGMA table_info({table})")}
+        missing = []
+        for _cid, name, column_type, not_null, default, primary_key in reference.execute(
+                f"PRAGMA table_info({table})"):
+            if name in have or primary_key:
+                continue
+            # ADD COLUMN takes NOT NULL only with a default; without one, the column is added
+            # nullable (old rows have no value, new inserts always give one).
+            declaration = column_type
+            if default is not None:
+                declaration += f"{' NOT NULL' if not_null else ''} DEFAULT {default}"
+            missing.append((name, declaration))
+        return missing
 
     def _dedupe_decisions(self) -> None:
         """Collapse duplicate approve/reject rows left by older builds: a double-submitted
@@ -372,10 +428,7 @@ class Store:
 
     # -- run history and read-only views, used by `tessella report` ----------------------------
 
-    def record_run(self, failures: int, clusters: int, recalled: int, drafted: int,
-                   detail: dict[str, int], at: datetime | None = None,
-                   duration_s: float | None = None, model_s: float | None = None,
-                   git_commit: str | None = None) -> None:
+    def record_run(self, run: RunRecord) -> None:
         """One row per triage run. `cases.created_at` is overwritten on every save, so this
         table is the only history of how many failures each run saw and which clusters
         came back."""
@@ -383,8 +436,8 @@ class Store:
             self.db.execute(
                 "INSERT INTO runs (at, failures, clusters, recalled, drafted, detail, "
                 "duration_s, model_s, git_commit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                ((at or datetime.now()).isoformat(), failures, clusters, recalled, drafted,
-                 json.dumps(detail), duration_s, model_s, git_commit),
+                ((run.at or datetime.now()).isoformat(), run.failures, run.clusters, run.recalled,
+                 run.drafted, json.dumps(run.detail), run.duration_s, run.model_s, run.git_commit),
             )
             self.db.commit()
 
@@ -464,16 +517,14 @@ class Store:
                  "shown_at": datetime.fromisoformat(shown) if shown else None}
                 for cid, sig, action, by, at, shown in rows]
 
-    def add_manual_sample(self, seconds: float, filed: bool, signature: str | None = None,
-                          note: str = "", by: str = "sdet", source: str = "timer",
-                          at: datetime | None = None) -> None:
-        """One timed manual investigation: how long a person took without Tessella."""
+    def add_manual_sample(self, sample: ManualSample) -> None:
+        """Keep one timed manual investigation (see `tessella calibrate`)."""
         with self._lock:
             self.db.execute(
                 "INSERT INTO manual_samples (at, seconds, filed, signature, note, by, source) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                ((at or datetime.now()).isoformat(), float(seconds), int(filed), signature,
-                 note, by, source))
+                ((sample.at or datetime.now()).isoformat(), float(sample.seconds), int(sample.filed),
+                 sample.signature, sample.note, sample.by, sample.source))
             self.db.commit()
 
     def manual_samples(self) -> list[dict]:
@@ -495,17 +546,14 @@ class Store:
 
     # -- ticket outcomes: what happened to the tickets Tessella filed -----------------------------
 
-    def save_outcome(self, key: str, outcome: str, signature: str | None = None,
-                     status: str | None = None, resolution: str | None = None,
-                     created: str | None = None, resolved: str | None = None,
-                     at: datetime | None = None) -> None:
+    def save_outcome(self, ticket: TicketOutcome) -> None:
         """Record what the board says about a filed ticket (see `tessella sync`)."""
         with self._lock:
             self.db.execute(
                 "INSERT OR REPLACE INTO ticket_outcomes (ticket_key, signature, status, resolution, "
                 "outcome, created, resolved, checked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (key, signature, status, resolution, outcome, created, resolved,
-                 (at or datetime.now()).isoformat()))
+                (ticket.key, ticket.signature, ticket.status, ticket.resolution, ticket.outcome,
+                 ticket.created, ticket.resolved, (ticket.at or datetime.now()).isoformat()))
             self.db.commit()
 
     def outcomes(self) -> list[dict]:

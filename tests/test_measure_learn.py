@@ -7,15 +7,13 @@ from pathlib import Path
 import httpx
 import pytest
 
-from tessella import pipeline
-from tessella.measure import dataset
-from tessella.measure import evaluate
-from tessella.memory.recall import SimilarRecall
-from tessella.memory import recall as recall_mod
+from tessella import llm, pipeline
 from tessella.config import ModelSettings, Settings
-from tessella import llm
 from tessella.llm import local as local_llm
+from tessella.measure import dataset, evaluate
+from tessella.memory import recall as recall_mod
 from tessella.memory import vectors
+from tessella.memory.recall import SimilarRecall
 from tessella.memory.store import Store
 from tessella.models import (
     Action,
@@ -320,8 +318,8 @@ def test_eval_records_cache_hits_and_images_as_placeholders(tmp_path, monkeypatc
     token = llm.eval_recorder.set(rec.append)
     try:
         for _ in range(2):
-            llm.complete("reader", s, "sys", "look", [llm.DataClass.redacted_summary],
-                         images=[str(shot)])
+            llm.complete("reader", s, llm.Prompt("sys", "look", [llm.DataClass.redacted_summary],
+                                                 images=[str(shot)]))
     finally:
         llm.eval_recorder.reset(token)
     first, second = rec

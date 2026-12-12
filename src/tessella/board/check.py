@@ -27,44 +27,64 @@ def _get(url: str, headers: dict, allow: list[str], **params):
         return c.get(url, params=params or None)
 
 
-def jira(settings: Settings) -> list[Check]:
-    """Can Tessella file to this Jira: settings, token, network, sign-in, project and issue type?"""
-    jira_settings, out = settings.jira, []
+def _jira_setup_problem(settings: Settings) -> Check | None:
+    """What is missing before Jira can be asked at all: the site and project, the token, or the
+    site on the allowlist. None when nothing is."""
+    jira_settings = settings.jira
     if not (jira_settings.url and jira_settings.project):
-        return [Check("config", False, "set jira.url and jira.project")]
+        return Check("config", False, "set jira.url and jira.project")
     if not jira_settings.token:
-        return [Check("token", False, f"the env var {jira_settings.token_env} is not set")]
+        return Check("token", False, f"the env var {jira_settings.token_env} is not set")
     if not net.is_allowed(jira_settings.url, settings.network.allow):
-        return [Check("network", False, f"add {jira_settings.url.split('//')[-1].rstrip('/')} to network.allow")]
+        return Check("network", False, f"add {jira_settings.url.split('//')[-1].rstrip('/')} to network.allow")
+    return None
+
+
+def _issue_type_checks(jira_settings, project: dict) -> list[Check]:
+    """Whether the configured issue type exists in the project, and the numeric ids the drafts
+    page needs."""
+    types = [t["name"] for t in project.get("issueTypes", [])]
+    if jira_settings.issue_type not in types:
+        return [Check("issue type", False, f"'{jira_settings.issue_type}' is not one of: {', '.join(types)}")]
+    type_id = next(t["id"] for t in project["issueTypes"] if t["name"] == jira_settings.issue_type)
+    return [Check("issue type", True, jira_settings.issue_type),
+            Check("ids for the drafts page", None,
+                  f"jira.project_id: \"{project.get('id')}\", jira.issue_type_id: \"{type_id}\" "
+                  "(or the JIRA_PROJECT_ID and JIRA_ISSUE_TYPE_ID variables in CI)")]
+
+
+def _sign_in_and_project(settings: Settings) -> tuple[list[Check], bool]:
+    """Sign in, then look the project up. Returns the checks, and whether every one passed."""
+    jira_settings, allow = settings.jira, settings.network.allow
     base = jira_settings.url.rstrip("/")
     headers = {"Authorization": auth_header(jira_settings), "Accept": "application/json"}
+    response = _get(f"{base}/rest/api/2/myself", headers, allow)
+    if response.status_code >= 400:
+        hint = " (Cloud needs jira.email plus an API token)" if response.status_code == 401 else ""
+        return [Check("sign-in", False, f"Jira answered {response.status_code}{hint}")], False
+    who = response.json()
+    out = [Check("sign-in", True, f"as {who.get('displayName') or who.get('name')}")]
+    response = _get(f"{base}/rest/api/2/project/{jira_settings.project}", headers, allow)
+    if response.status_code >= 400:
+        out.append(Check("project", False, f"project {jira_settings.project} not found or not visible "
+                                           f"({response.status_code}); use the project KEY"))
+        return out, False
+    out.append(Check("project", True, jira_settings.project))
+    return out + _issue_type_checks(jira_settings, response.json()), True
+
+
+def jira(settings: Settings) -> list[Check]:
+    """Can Tessella file to this Jira: settings, token, network, sign-in, project and issue type?"""
+    problem = _jira_setup_problem(settings)
+    if problem:
+        return [problem]
     try:
-        r = _get(f"{base}/rest/api/2/myself", headers, settings.network.allow)
-        if r.status_code >= 400:
-            hint = " (Cloud needs jira.email plus an API token)" if r.status_code == 401 else ""
-            return [Check("sign-in", False, f"Jira answered {r.status_code}{hint}")]
-        who = r.json()
-        out.append(Check("sign-in", True, f"as {who.get('displayName') or who.get('name')}"))
-        r = _get(f"{base}/rest/api/2/project/{jira_settings.project}", headers, settings.network.allow)
-        if r.status_code >= 400:
-            out.append(Check("project", False, f"project {jira_settings.project} not found or not visible "
-                                               f"({r.status_code}); use the project KEY"))
-            return out
-        project = r.json()
-        types = [t["name"] for t in project.get("issueTypes", [])]
-        out.append(Check("project", True, jira_settings.project))
-        if jira_settings.issue_type in types:
-            out.append(Check("issue type", True, jira_settings.issue_type))
-            type_id = next(t["id"] for t in project["issueTypes"] if t["name"] == jira_settings.issue_type)
-            out.append(Check("ids for the drafts page", None,
-                             f"jira.project_id: \"{project.get('id')}\", jira.issue_type_id: \"{type_id}\" "
-                             "(or the JIRA_PROJECT_ID and JIRA_ISSUE_TYPE_ID variables in CI)"))
-        else:
-            out.append(Check("issue type", False, f"'{jira_settings.issue_type}' is not one of: {', '.join(types)}"))
+        out, reached = _sign_in_and_project(settings)
     except (OSError, ValueError, RuntimeError) as exc:
-        out.append(Check("connection", False, str(exc)[:200]))
+        return [Check("connection", False, str(exc)[:200])]
+    if not reached:
         return out
-    found = search_text(jira_settings, ["tessella"], settings.network.allow, limit=5)
+    found = search_text(settings.jira, ["tessella"], settings.network.allow, limit=5)
     out.append(Check("duplicate search", None, "search works; finds "
                      + ", ".join(i["key"] for i in found) if found else
                      "search returned nothing (fine on a new board; a failed search also "

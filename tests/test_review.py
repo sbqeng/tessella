@@ -12,13 +12,23 @@ import httpx
 import pytest
 import respx
 
+from tessella.ci import artifacts as ci_artifacts
 from tessella.ci import review
 from tessella.config import Settings
-from tessella.ci import artifacts as ci_artifacts
 from tessella.investigate import gather as evidence
 from tessella.memory import decisions_file
 from tessella.memory.store import Store
-from tessella.models import Action, Case, Category, Decision, Evidence, EvidenceKind, Origin, RejectReason, Verdict
+from tessella.models import (
+    Action,
+    Case,
+    Category,
+    Decision,
+    Evidence,
+    EvidenceKind,
+    Origin,
+    RejectReason,
+    Verdict,
+)
 from tessella.verdict import judging
 
 NOW = datetime(2026, 11, 9, 10, 0)
@@ -386,8 +396,8 @@ def test_without_a_model_a_rejection_simply_stands(rejected):
 def queue(tmp_path, monkeypatch):
     from starlette.testclient import TestClient
 
-    from tessella.draft.ticket import ticket
     from tessella.board import jira
+    from tessella.draft.ticket import ticket
     from tessella.queue.app import create_app
 
     s = Settings(board="jira")
@@ -490,8 +500,8 @@ def test_email_links_each_failure_to_its_draft_and_never_to_localhost():
 
 
 def test_drafts_page_is_complete_escaped_and_has_no_scripts(tmp_path):
-    from tessella.draft.ticket import ticket
     from tessella.ci import drafts_page as drafts
+    from tessella.draft.ticket import ticket
 
     store = Store(tmp_path / "s.sqlite")
     case = _case()
@@ -517,8 +527,8 @@ def test_drafts_page_is_complete_escaped_and_has_no_scripts(tmp_path):
 def test_drafts_page_embeds_screenshots(tmp_path):
     from PIL import Image
 
-    from tessella.draft.ticket import ticket
     from tessella.ci import drafts_page as drafts
+    from tessella.draft.ticket import ticket
 
     shot = tmp_path / "s.png"
     Image.new("RGB", (2000, 1000), "white").save(shot)
@@ -591,8 +601,8 @@ def test_a_decision_link_can_load_the_run_first(queue, monkeypatch):
 def test_an_approval_with_no_board_can_be_filed_later_or_taken_back(tmp_path, monkeypatch):
     from starlette.testclient import TestClient
 
-    from tessella.draft.ticket import ticket
     from tessella.board import jira
+    from tessella.draft.ticket import ticket
     from tessella.queue.app import create_app
 
     s = Settings()
@@ -617,8 +627,8 @@ def test_an_approval_with_no_board_can_be_filed_later_or_taken_back(tmp_path, mo
 
 
 def test_each_draft_link_shows_that_draft_alone_with_its_decisions(tmp_path):
-    from tessella.draft.ticket import ticket
     from tessella.ci import drafts_page as drafts
+    from tessella.draft.ticket import ticket
 
     store = Store(tmp_path / "s.sqlite")
     case = _case()
@@ -636,8 +646,8 @@ def test_each_draft_link_shows_that_draft_alone_with_its_decisions(tmp_path):
 def test_draft_buttons_go_to_jira_and_github_when_set_up(tmp_path):
     from urllib.parse import parse_qs, urlsplit
 
-    from tessella.draft.ticket import ticket
     from tessella.ci import drafts_page as drafts
+    from tessella.draft.ticket import ticket
 
     store = Store(tmp_path / "s.sqlite")
     case = _case()
@@ -667,8 +677,8 @@ def test_without_jira_an_approval_is_committed_as_pending_and_nothing_links_here
     import html as h
     from urllib.parse import parse_qs, urlsplit
 
-    from tessella.draft.ticket import ticket
     from tessella.ci import drafts_page as drafts
+    from tessella.draft.ticket import ticket
 
     store = Store(tmp_path / "s.sqlite")
     case = _case()
@@ -700,10 +710,9 @@ def test_decision_files_committed_on_github_are_read_and_forgotten(tmp_path, rea
 
 
 def test_the_dashboard_marks_a_ticket_created_in_jira_as_filed(tmp_path, monkeypatch):
-    from starlette.testclient import TestClient
 
-    from tessella.queue import housekeeping
     from tessella.draft.ticket import ticket
+    from tessella.queue import housekeeping
     from tessella.queue.app import create_app
 
     s = Settings()
@@ -731,8 +740,8 @@ def test_five_buttons_show_the_duplicate_ticket_and_file_a_test_fix(tmp_path):
     import html as h
     from urllib.parse import parse_qs, urlsplit
 
-    from tessella.draft.ticket import ticket
     from tessella.ci import drafts_page as drafts
+    from tessella.draft.ticket import ticket
 
     store = Store(tmp_path / "s.sqlite")
     case = _case()
@@ -767,8 +776,10 @@ def test_each_draft_links_to_its_test_in_the_allure_report(tmp_path):
     import html as h
     from urllib.parse import parse_qs, urlsplit
 
+    from tessella.ci import comment as ci_comment
+    from tessella.ci import drafts_page as drafts
+    from tessella.ci import email as ci_email
     from tessella.draft.ticket import ticket
-    from tessella.ci import comment as ci_comment, drafts_page as drafts, email as ci_email
 
     store = Store(tmp_path / "s.sqlite")
     case = _case()

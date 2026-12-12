@@ -35,11 +35,13 @@ class Similar:
     similarity: float
 
 
-def similar_decided(vector: list[float], case: Case, store: Store, index, model: str,
-                    k: int = 10) -> list[Similar]:
+NEAREST = 10  # how many of the most similar earlier failures are looked at
+
+
+def similar_decided(vector: list[float], case: Case, store: Store, index, model: str) -> list[Similar]:
     """Earlier failures with a recorded decision, most similar first."""
     out = []
-    for signature, case_id, sim in index.nearest(vector, model, k=k, exclude=case.signature):
+    for signature, case_id, sim in index.nearest(vector, model, k=NEAREST, exclude=case.signature):
         decision = store.last_decision(signature)
         prior = store.get_case(case_id) if decision else None
         if decision and prior:

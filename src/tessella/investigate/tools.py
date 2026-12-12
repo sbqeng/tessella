@@ -68,8 +68,7 @@ def run(tool: str, argument: str, case: Case, settings: Settings,
     argument = (argument or "").strip()
     repo = settings.inputs.repo
     if tool == "log_window":
-        return log_evidence(case, settings.logs, settings.network.allow, settings.redact,
-                            needle=argument or None, widen=2.0)
+        return log_evidence(case, settings, needle=argument or None, widen=2.0)
     if tool == "git_diff":
         return git_diff.for_case(case, repo, _green(settings), file=argument or None)
     if tool == "test_source":
@@ -82,8 +81,8 @@ def run(tool: str, argument: str, case: Case, settings: Settings,
         return describe_region(case, settings, argument or "center", approver)
     if tool == "rerun_detail":
         with _RERUN_LOCK:
-            passed, output = run_once(case, settings.rerun.command, settings.rerun.detail_args,
-                                      repo=repo)
+            command = f"{settings.rerun.command} {settings.rerun.detail_args}"
+            passed, output = run_once(case, command, repo=repo)
         state = {True: "passed", False: "failed", None: "could not run"}[passed]
         return Evidence(kind=EvidenceKind.rerun,
                         summary=f"Re-run with detailed output: {state}",

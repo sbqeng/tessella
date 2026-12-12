@@ -24,7 +24,7 @@ from tessella.investigate import gather
 from tessella.investigate.git_diff import head
 from tessella.memory import decisions_file, recheck
 from tessella.memory.recall import SimilarRecall, recall
-from tessella.memory.store import Store
+from tessella.memory.store import RunRecord, Store
 from tessella.models import Case, Category, Decision, Flow, Origin, Verdict
 from tessella.safety.fail_open import contained, quietly
 from tessella.verdict import judging
@@ -89,10 +89,10 @@ def _record_run(store: Store, result: RunResult, duration_s: float | None = None
     """Remember this run for `tessella report`. History is a nice-to-have: a failure to
     write it must never fail a triage (or a CI build)."""
     drafted = sum(1 for members in result.clusters.values() if members[0].draft)
-    quietly("recording the run", lambda: store.record_run(
+    quietly("recording the run", lambda: store.record_run(RunRecord(
         failures=len(result.cases), clusters=len(result.clusters), recalled=result.recalled,
         drafted=drafted, detail={sig: len(members) for sig, members in result.clusters.items()},
-        duration_s=duration_s, model_s=model_s, git_commit=git_commit), None)
+        duration_s=duration_s, model_s=model_s, git_commit=git_commit)), None)
 
 
 def _jira_duplicates(lead: Case, settings: Settings, use_model: bool) -> list[dict]:

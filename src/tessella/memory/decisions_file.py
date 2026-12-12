@@ -6,6 +6,7 @@ every triage reads it, and what a store already decided for a failure stands."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 from pathlib import Path
 
@@ -103,13 +104,16 @@ def remove(settings: Settings, signature: str) -> None:
     path = _path(settings)
     if path is None:
         return
-    try:
+    with contextlib.suppress(OSError):  # a file that cannot be changed keeps the decision
         if path.is_file():
             _write(path, [e for e in _read(path) if e["signature"] != signature])
-        where = folder(settings)
-        if where is not None and where.is_dir():
-            for f in where.glob("*.json"):
-                if signature in f.read_text(encoding="utf-8"):
-                    f.unlink()
-    except OSError:
-        pass
+        _drop_decision_files(folder(settings), signature)
+
+
+def _drop_decision_files(where: Path | None, signature: str) -> None:
+    """Delete the one-file decisions (made from the drafts page) about this failure."""
+    if where is None or not where.is_dir():
+        return
+    for decision_file in where.glob("*.json"):
+        if signature in decision_file.read_text(encoding="utf-8"):
+            decision_file.unlink()

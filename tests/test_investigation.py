@@ -9,14 +9,14 @@ from datetime import datetime
 
 import pytest
 
-from tessella.safety import redact_image
+from tessella import llm
 from tessella.collect.traces import TraceReader
 from tessella.config import Logs, ModelSettings, Settings
 from tessella.draft import patch
-from tessella import llm
 from tessella.investigate import git_diff, logs, tools
-from tessella.memory.store import Store
+from tessella.memory.store import RunRecord, Store
 from tessella.models import Case, Category, Draft, DraftKind, Evidence, EvidenceKind, Origin
+from tessella.safety import redact_image
 from tessella.verdict import agent
 
 LOG = """2026-10-18 07:56:57,665 WARNING POST /api/auth/login -> 401 in 1 ms
@@ -42,12 +42,19 @@ def _case(**kw):
 
 # --- logs -----------------------------------------------------------------------------
 
+
+def _log_settings(log_source: Logs, allow: list[str], redact: list[str]) -> Settings:
+    """Settings with this log source, network allowlist and redaction keys."""
+    settings = Settings(logs=log_source, redact=redact)
+    settings.network.allow = allow
+    return settings
+
 def test_logs_are_read_from_the_tests_own_window(tmp_path):
     path = tmp_path / "app.log"
     path.write_text(LOG)
     case = _case(started_at=datetime(2026, 10, 18, 7, 56, 58, 388000),
                  failed_at=datetime(2026, 10, 18, 7, 56, 58, 450000))
-    ev = logs.log_evidence(case, Logs(path=str(path)), [], ["password"])
+    ev = logs.log_evidence(case, _log_settings(Logs(path=str(path)), [], ["password"]))
     assert "KeyError: 'MOSAIC10'" in ev.summary and "Traceback" in ev.excerpt
     assert "something unrelated" not in ev.excerpt  # outside the window
     assert "07:56:56" not in ev.excerpt  # before the test started (minus the pad)
@@ -57,14 +64,14 @@ def test_plain_lines_alone_make_no_evidence(tmp_path):
     path = tmp_path / "app.log"
     path.write_text("2026-10-18 07:56:58,302 INFO GET /api/products -> 200 in 1 ms\n")
     case = _case(started_at=datetime(2026, 10, 18, 7, 56, 58), failed_at=datetime(2026, 10, 18, 7, 56, 59))
-    assert logs.log_evidence(case, Logs(path=str(path)), [], []) is None
+    assert logs.log_evidence(case, _log_settings(Logs(path=str(path)), [], [])) is None
 
 
 def test_log_lines_are_redacted_and_a_needle_filters(tmp_path):
     path = tmp_path / "app.log"
     path.write_text(LOG)
     case = _case(started_at=datetime(2026, 10, 18, 7, 56, 58), failed_at=datetime(2026, 10, 18, 7, 56, 59))
-    ev = logs.log_evidence(case, Logs(path=str(path), window_seconds=1), [], ["password"],
+    ev = logs.log_evidence(case, _log_settings(Logs(path=str(path), window_seconds=1), [], ["password"]),
                            needle="auth/login", widen=3)
     assert "hunter2" not in ev.excerpt and "[REDACTED]" in ev.excerpt
     assert "cancel" not in ev.excerpt
@@ -87,11 +94,11 @@ def test_loki_query_uses_the_window_and_the_allowlist(monkeypatch):
             return_value=httpx.Response(200, json={"data": {"result": [{"values": [
                 [str(int(datetime(2026, 10, 18, 7, 56, 58, 500000).timestamp() * 1e9)),
                  "ERROR cancel failed\nKeyError: 'X'"]]}]}}))
-        ev = logs.log_evidence(case, cfg, ["loki.local:3100"], [])
+        ev = logs.log_evidence(case, _log_settings(cfg, ["loki.local:3100"], []))
     assert route.calls[0].request.url.params["query"] == '{app="shop"}'
     assert "KeyError" in ev.summary
     with pytest.raises(Exception, match="not in network.allow"):
-        logs.log_evidence(case, cfg, [], [])
+        logs.log_evidence(case, _log_settings(cfg, [], []))
 
 
 # --- git diff ---------------------------------------------------------------------------
@@ -136,9 +143,9 @@ def test_no_diff_outside_git(tmp_path):
 
 def test_green_runs_record_their_commit():
     store = Store(":memory:")
-    store.record_run(1, 1, 0, 0, {}, git_commit="a" * 40)
-    store.record_run(0, 0, 0, 0, {}, git_commit="b" * 40)
-    store.record_run(2, 1, 0, 0, {}, git_commit="c" * 40)
+    store.record_run(RunRecord(1, 1, 0, 0, {}, git_commit="a" * 40))
+    store.record_run(RunRecord(0, 0, 0, 0, {}, git_commit="b" * 40))
+    store.record_run(RunRecord(2, 1, 0, 0, {}, git_commit="c" * 40))
     assert store.last_green_commit() == "b" * 40
 
 

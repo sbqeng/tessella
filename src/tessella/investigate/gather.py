@@ -74,7 +74,7 @@ def _logs(case: Case, settings: Settings) -> None:
         return
     # A log server that is down costs only this evidence.
     _add(case, quietly("reading the logs",
-                       lambda: log_evidence(case, settings.logs, settings.network.allow, settings.redact),
+                       lambda: log_evidence(case, settings),
                        None))
 
 

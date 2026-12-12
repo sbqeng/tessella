@@ -9,11 +9,22 @@ from pathlib import Path
 import pytest
 
 from tessella import report
-from tessella.report import panels
 from tessella.config import Settings
-from tessella.memory.store import Store
-from tessella.models import (Action, Case, Category, Decision, Draft, DraftKind, Evidence,
-                             EvidenceKind, Origin, RejectReason, Verdict)
+from tessella.memory.store import RunRecord, Store
+from tessella.models import (
+    Action,
+    Case,
+    Category,
+    Decision,
+    Draft,
+    DraftKind,
+    Evidence,
+    EvidenceKind,
+    Origin,
+    RejectReason,
+    Verdict,
+)
+from tessella.report import panels
 
 FIXTURES = Path(__file__).parent / "fixtures"
 NOW = datetime(2026, 10, 24, 12, 0)
@@ -83,8 +94,8 @@ def test_run_history_round_trip_and_recurring(tmp_path):
     s = _settings(tmp_path)
     store = Store(s.storage.path)
     _seed(store)
-    store.record_run(6, 3, 0, 1, {"a": 3, "b": 1, "c": 2}, at=NOW - timedelta(days=1))
-    store.record_run(4, 2, 2, 1, {"a": 3, "c": 1}, at=NOW)
+    store.record_run(RunRecord(6, 3, 0, 1, {"a": 3, "b": 1, "c": 2}, at=NOW - timedelta(days=1)))
+    store.record_run(RunRecord(4, 2, 2, 1, {"a": 3, "c": 1}, at=NOW))
     runs = store.runs()
     assert [r["failures"] for r in runs] == [6, 4] and runs[1]["detail"] == {"a": 3, "c": 1}
     data = report.build(s, store, now=NOW)
@@ -251,8 +262,8 @@ def test_failures_table_says_what_is_already_filed_and_what_is_new(tmp_path):
     store.save_case(near)
     store.save_case(_case("e", 0))
     store.save_case(_case("old", 0))  # stored, but not in the latest run
-    store.record_run(failures=8, clusters=5, recalled=2, drafted=2,
-                     detail={"a": 3, "b": 1, "c": 2, "d": 1, "e": 1})
+    store.record_run(RunRecord(failures=8, clusters=5, recalled=2, drafted=2,
+                     detail={"a": 3, "b": 1, "c": 2, "d": 1, "e": 1}))
     data = report.build(s, store, now=NOW, project="shop")
     st = data["board"]["status"]
     assert st["a"]["status"] == "on_board" and st["a"]["links"][0]["key"] == "KAN-1"
@@ -289,7 +300,7 @@ def test_board_view_is_read_only_in_a_saved_file_and_decides_on_the_live_page(tm
     s = _settings(tmp_path)
     store = Store(s.storage.path)
     _seed(store)
-    store.record_run(failures=6, clusters=3, recalled=0, drafted=1, detail={"a": 3, "b": 1, "c": 2})
+    store.record_run(RunRecord(failures=6, clusters=3, recalled=0, drafted=1, detail={"a": 3, "b": 1, "c": 2}))
     saved = report.render(report.build(s, store, now=NOW))
     assert 'data-fview-pane="board"' in saved and 'class="kanban"' in saved
     assert 'draggable="true"' not in saved.split('class="kanban"')[1].split("</section></div>")[0]

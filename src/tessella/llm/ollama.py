@@ -62,9 +62,9 @@ def is_up(port: int) -> bool:
     """Does an Ollama server answer on this port?"""
     try:
         httpx.get(f"http://127.0.0.1:{port}/api/tags", timeout=0.5)
-        return True
     except httpx.HTTPError:
         return False
+    return True
 
 
 def _env(ollama: OllamaLocal, repo: str | Path) -> dict[str, str]:

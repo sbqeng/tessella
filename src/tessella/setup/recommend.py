@@ -127,6 +127,36 @@ def _size(tag: str) -> float:
     return dict(QWEN)[tag]
 
 
+def _cap(hardware: Hardware) -> str | None:
+    """The largest model worth running without a GPU (smaller on a machine with few cores)."""
+    if hardware.gpu is not None:
+        return None
+    return SMALL_CPU_CAP if hardware.cpus < 8 else CPU_CAP
+
+
+def _sized_for(hardware: Hardware, budget: float) -> str:
+    """Which memory the recommendation is sized for, in words."""
+    where = {"nvidia": f"{hardware.vram_gb:.0f} GB of NVIDIA GPU memory" if hardware.vram_gb else "",
+             "amd": f"{hardware.vram_gb:.0f} GB of AMD GPU memory" if hardware.vram_gb else "",
+             "apple": f"{hardware.ram_gb:.0f} GB of Apple unified memory" if hardware.ram_gb else ""}
+    memory = where.get(hardware.gpu or "") or f"{hardware.ram_gb:.0f} GB of RAM, no GPU"
+    return f"Sized for {memory} (about {budget:.1f} GB usable for the model)."
+
+
+def _pull_notes(pick: str, fits: list[str], pulled: list[str]) -> list[str]:
+    """Whether the pick is pulled already (or a smaller fitting one is), and the embedder."""
+    have = {p if ":" in p else f"{p}:latest" for p in pulled}
+    if pick in have:
+        notes = [f"{pick} is already pulled."]
+    else:
+        near = [t for t in reversed(fits[:-1]) if t in have]
+        also = f", or start with {near[0]}, which you already have." if near else "."
+        notes = [f"Pull it with `ollama pull {pick}`{also}"]
+    if EMBEDDER not in {h.split(":")[0] for h in have}:
+        notes.append(f"For similarity recall, also `ollama pull {EMBEDDER}` (about 0.3 GB).")
+    return notes
+
+
 def recommend(hardware: Hardware, pulled: list[str] | None = None) -> Recommendation:
     """The largest reader that fits this machine's memory (CPU-only machines are capped),
     preferring one already pulled."""
@@ -134,9 +164,7 @@ def recommend(hardware: Hardware, pulled: list[str] | None = None) -> Recommenda
     if budget is None:
         return Recommendation("qwen3.5:4b", notes=[
             "Could not read this machine's memory, so this is the safe default."])
-    cap = None
-    if hardware.gpu is None:
-        cap = SMALL_CPU_CAP if hardware.cpus < 8 else CPU_CAP
+    cap = _cap(hardware)
     tags = [t for t, _ in QWEN]
     allowed = tags[: tags.index(cap) + 1] if cap else tags
     fits = [t for t in allowed if _size(t) * OVERHEAD <= budget]
@@ -147,31 +175,18 @@ def recommend(hardware: Hardware, pulled: list[str] | None = None) -> Recommenda
             "another machine.")])
     pick = fits[-1]
     spare = budget - _size(pick) * OVERHEAD
-    r = Recommendation(pick)
-    r.num_ctx = 32768 if spare >= 6 else 16384 if spare >= 2.5 else 8192
-    r.parallel = 2 if hardware.gpu and spare >= 8 else 1
-    where = {"nvidia": f"{hardware.vram_gb:.0f} GB of NVIDIA GPU memory" if hardware.vram_gb else "",
-             "amd": f"{hardware.vram_gb:.0f} GB of AMD GPU memory" if hardware.vram_gb else "",
-             "apple": f"{hardware.ram_gb:.0f} GB of Apple unified memory" if hardware.ram_gb else ""}
-    r.notes.append(f"Sized for {where.get(hardware.gpu or '') or f'{hardware.ram_gb:.0f} GB of RAM, no GPU'}"
-                   f" (about {budget:.1f} GB usable for the model).")
+    result = Recommendation(pick, notes=[_sized_for(hardware, budget)])
+    result.num_ctx = 32768 if spare >= 6 else 16384 if spare >= 2.5 else 8192
+    result.parallel = 2 if hardware.gpu and spare >= 8 else 1
     if cap and pick == cap and len(allowed) < len(tags):
-        r.notes.append(f"Without a GPU, models above {cap} answer too slowly for triage, "
-                       "even when they fit.")
+        result.notes.append(f"Without a GPU, models above {cap} answer too slowly for triage, "
+                            "even when they fit.")
     if pick == "qwen3.5:0.8b":
-        r.notes.append("0.8b is very small: expect more `unknown` verdicts. Check with "
-                       "`tessella eval`.")
+        result.notes.append("0.8b is very small: expect more `unknown` verdicts. Check with "
+                            "`tessella eval`.")
     if pulled is not None:
-        have = {p if ":" in p else f"{p}:latest" for p in pulled}
-        if pick in have:
-            r.notes.append(f"{pick} is already pulled.")
-        else:
-            near = [t for t in reversed(fits[:-1]) if t in have]
-            also = f", or start with {near[0]}, which you already have." if near else "."
-            r.notes.append(f"Pull it with `ollama pull {pick}`{also}")
-        if EMBEDDER not in {h.split(":")[0] for h in have}:
-            r.notes.append(f"For similarity recall, also `ollama pull {EMBEDDER}` (about 0.3 GB).")
-    return r
+        result.notes += _pull_notes(pick, fits, pulled)
+    return result
 
 
 BENCH_PROMPT = """You are a senior SDET. Classify this failed test in one sentence.

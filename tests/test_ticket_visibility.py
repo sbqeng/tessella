@@ -6,7 +6,7 @@ from datetime import datetime
 
 import pytest
 
-from tessella.memory.store import Store
+from tessella.memory.store import RunRecord, Store
 from tessella.models import Action, Case, Category, Decision, Origin, RejectReason, Verdict
 
 JUNIT = ('<testsuite timestamp="2026-10-30T10:00:00">'
@@ -108,8 +108,8 @@ def test_queue_recently_decided_shows_test_ticket_and_who(tmp_path):
                                 ticket_url="https://x.atlassian.net/browse/KAN-7"))
     store.record(other, Decision(action=Action.reject, by="bob", at=datetime(2026, 10, 18, 10, 0),
                                  reason=RejectReason.flaky))
-    store.record_run(failures=3, clusters=2, recalled=2, drafted=0,
-                     detail={"sigcancel": 2, "siglogin": 1})
+    store.record_run(RunRecord(failures=3, clusters=2, recalled=2, drafted=0,
+                     detail={"sigcancel": 2, "siglogin": 1}))
 
     page = _queue(tmp_path).get("/").text
     assert "test_cancel" in page
@@ -121,15 +121,16 @@ def test_queue_recently_decided_shows_test_ticket_and_who(tmp_path):
 def test_queue_says_nothing_about_matches_while_cases_are_open(tmp_path):
     store = Store(tmp_path / "t.sqlite")
     store.save_case(Case(id="c1", origin=Origin.test_failure, title="t", signature="s1"))
-    store.record_run(failures=1, clusters=1, recalled=0, drafted=0, detail={"s1": 1})
+    store.record_run(RunRecord(failures=1, clusters=1, recalled=0, drafted=0, detail={"s1": 1}))
     assert "match earlier decisions" not in _queue(tmp_path).get("/").text
 
 
 def test_queue_serves_the_allure_report_and_links_each_failure_to_it(tmp_path, monkeypatch):
+    from starlette.testclient import TestClient
+
     from tessella.config import Settings
     from tessella.models import Evidence, EvidenceKind
     from tessella.queue.app import create_app
-    from starlette.testclient import TestClient
 
     monkeypatch.chdir(tmp_path)
     report = tmp_path / "reports" / "allure-report"
@@ -161,10 +162,11 @@ def test_a_test_that_failed_another_way_is_listed_once(tmp_path):
 
 
 def test_decided_failures_link_to_allure_too(tmp_path, monkeypatch):
+    from starlette.testclient import TestClient
+
     from tessella.config import Settings
     from tessella.models import Evidence, EvidenceKind
     from tessella.queue.app import create_app
-    from starlette.testclient import TestClient
 
     monkeypatch.chdir(tmp_path)
     report = tmp_path / "reports" / "allure-report"

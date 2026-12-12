@@ -1,11 +1,11 @@
 """The board port: the pipeline and dashboard ask "the board", never which one."""
 
-from tessella.config import GitHub, Jira, Settings
 from tessella.board import jira
 from tessella.board.adapters import board_for
 from tessella.board.github import GitHubBoard
 from tessella.board.jira import JiraBoard
 from tessella.board.port import Filed
+from tessella.config import GitHub, Jira, Settings
 
 ALLOW = ["x.atlassian.net"]
 

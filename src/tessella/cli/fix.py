@@ -66,6 +66,7 @@ class _Git:
             raise _fail("[red]You have uncommitted changes.[/] Commit or stash them first.")
 
     def __call__(self, *args: str) -> subprocess.CompletedProcess:
+        """Run one git command in the repository and return what it did."""
         return subprocess.run([self._bin, "-C", str(self._repo), *args], capture_output=True, text=True)
 
 

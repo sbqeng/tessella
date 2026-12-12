@@ -11,11 +11,19 @@ import pytest
 
 from tessella import report
 from tessella.board import outcomes
-from tessella.report import data
 from tessella.config import Settings
-from tessella.memory.store import Store
-from tessella.models import (Action, Case, Category, Decision, Draft, DraftKind, Origin,
-                             RejectReason, Verdict)
+from tessella.memory.store import ManualSample, RunRecord, Store, TicketOutcome
+from tessella.models import (
+    Action,
+    Case,
+    Category,
+    Decision,
+    Draft,
+    DraftKind,
+    Origin,
+    Verdict,
+)
+from tessella.report import data
 
 T0 = datetime(2026, 10, 24, 9, 0, 0)
 NOW = datetime(2026, 10, 24, 12, 0, 0)
@@ -82,7 +90,7 @@ def test_sync_stores_outcomes_and_a_failed_lookup_keeps_the_last_one():
 def test_forgetting_a_decision_drops_its_ticket_outcome():
     store = Store(":memory:")
     _approve(store, _case("a", "s1"), "KAN-1")
-    store.save_outcome("KAN-1", "fixed", "s1")
+    store.save_outcome(TicketOutcome("KAN-1", "fixed", "s1"))
     store.forget("s1")
     assert store.outcomes() == []
 
@@ -97,10 +105,10 @@ def test_the_outcome_summary_counts_closed_tickets_and_says_when_it_is_too_early
     _filed(store, 6)  # KAN-6 is never checked
     made, done = "2026-10-01T09:00:00.000+0400", "2026-10-03T09:00:00.000+0400"
     for key in ("KAN-1", "KAN-2", "KAN-3"):
-        store.save_outcome(key, "fixed", None, "Done", "Done", made, done)
-    store.save_outcome("KAN-4", "not_a_bug", None, "Done", "Won't Do", made, done)
-    store.save_outcome("KAN-5", "open", None, "In Progress")
-    store.save_outcome("KAN-99", "fixed")  # not a ticket Tessella filed: ignored
+        store.save_outcome(TicketOutcome(key, "fixed", None, "Done", "Done", made, done))
+    store.save_outcome(TicketOutcome("KAN-4", "not_a_bug", None, "Done", "Won't Do", made, done))
+    store.save_outcome(TicketOutcome("KAN-5", "open", None, "In Progress"))
+    store.save_outcome(TicketOutcome("KAN-99", "fixed"))  # not a ticket Tessella filed: ignored
     o = data._outcome_summary(store)
     assert (o["filed"], o["checked"], o["closed"]) == (6, 5, 4)
     assert o["counts"] == {"fixed": 3, "not_a_bug": 1, "open": 1}
@@ -118,8 +126,8 @@ def _page(tmp_path, build_store, view="full"):
 def test_the_outcomes_panel_shows_the_rate_and_what_is_still_unchecked(tmp_path):
     def setup(store):
         _filed(store, 3)
-        store.save_outcome("KAN-1", "fixed", None, "Done", "Done")
-        store.save_outcome("KAN-2", "not_a_bug", None, "Done", "Won't Do")
+        store.save_outcome(TicketOutcome("KAN-1", "fixed", None, "Done", "Done"))
+        store.save_outcome(TicketOutcome("KAN-2", "not_a_bug", None, "Done", "Won't Do"))
 
     page = _page(tmp_path, setup)
     assert "1 of 2</p>" in page and "closed tickets were fixed" in page
@@ -179,9 +187,9 @@ def test_merging_adds_what_is_missing_and_a_second_merge_adds_nothing(tmp_path):
     theirs = _seeded(str(tmp_path / "ci.sqlite"))
     new = _case("only-in-ci", "s2")
     _approve(theirs, new, "KAN-5")
-    theirs.record_run(3, 2, 0, 1, {"s1": 1, "s2": 2}, at=T0, duration_s=90.0, model_s=60.0)
-    theirs.add_manual_sample(600, True, signature="s2", at=T0)
-    theirs.save_outcome("KAN-5", "fixed", "s2", at=T0)
+    theirs.record_run(RunRecord(3, 2, 0, 1, {"s1": 1, "s2": 2}, at=T0, duration_s=90.0, model_s=60.0))
+    theirs.add_manual_sample(ManualSample(600, True, signature="s2", at=T0))
+    theirs.save_outcome(TicketOutcome("KAN-5", "fixed", "s2", at=T0))
     theirs.record_probe("flow", 4, 2, {"x": 3}, at=T0)
     theirs.db.close()
     before = _digest(tmp_path / "ci.sqlite")
@@ -285,7 +293,7 @@ def test_drawer_data_carries_review_time_ticket_and_outcome(tmp_path):
     store.mark_shown([case.id], at=T0)
     store.record(case, Decision(action=Action.approve, by="anna", at=T0 + timedelta(seconds=150),
                                 board="jira", ticket_key="KAN-3", ticket_url="https://x/KAN-3"))
-    store.save_outcome("KAN-3", "fixed", "s1", "Done", "Done")
+    store.save_outcome(TicketOutcome("KAN-3", "fixed", "s1", "Done", "Done"))
     d = report.build(s, store, now=NOW)["details"]["c1"]
     assert (d["state"], d["by"], d["review_s"], d["ticket"]) == ("approved", "anna", 150.0, "KAN-3")
     assert d["url"] == "https://x/KAN-3" and d["outcome"] == "Fixed (Done)"

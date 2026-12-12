@@ -108,14 +108,13 @@ class Graded:
         return self.got == self.expected
 
 
-def grade(golden: Golden, verdict: Verdict | None, seconds: float, case: Case | None = None,
-          model: str = "", run: int = 1) -> Graded:
+def grade(golden: Golden, verdict: Verdict | None, seconds: float, case: Case | None = None) -> Graded:
     """How one verdict scores against its golden entry: right or wrong, ticket fields filled,
-    facts mentioned."""
+    facts mentioned. The caller names the model and the run."""
     verdict = verdict or Verdict(category=Category.unknown, confidence=0.0, root_cause="no verdict")
     graded = Graded(golden.match, golden.category.value, verdict.category.value, verdict.confidence,
                     seconds, root_cause=verdict.root_cause[:200],
-                    evidence_used=list(verdict.evidence_used), model=model, run=run)
+                    evidence_used=list(verdict.evidence_used))
     if case is not None:
         graded.title, graded.test_id, graded.error = case.title, case.test_id, case.message[:200]
     if graded.correct and verdict.category in (Category.product_bug, Category.test_bug):
@@ -239,7 +238,9 @@ class _Judging:
         started = self.clock()
         verdict = contained(lambda: judging.judge(case, self.settings, use_model=True, rerun=self.rerun),
                             judging.failed)
-        return grade(entry, verdict, self.clock() - started, lead, self.label, run_number)
+        graded = grade(entry, verdict, self.clock() - started, lead)
+        graded.model, graded.run = self.label, run_number
+        return graded
 
 
 def run(settings: Settings, golden: list[Golden], models: list[str] | None = None,  # noqa: PLR0913 - the options of `tessella eval`
@@ -280,13 +281,11 @@ def write_calls(results: list[EvalResult], folder: str | Path = EVAL_RUNS) -> li
     d.mkdir(parents=True, exist_ok=True)
     at = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     paths = []
-    for r in results:
-        p = (d / f"{at}-{re.sub(r'[^A-Za-z0-9._-]+', '_', r.model)}.jsonl").resolve()
-        with p.open("w") as f:
-            for c in r.calls:
-                f.write(json.dumps(c) + "\n")
-        r.calls_path = str(p)
-        paths.append(p)
+    for result in results:
+        path = (d / f"{at}-{re.sub(r'[^A-Za-z0-9._-]+', '_', result.model)}.jsonl").resolve()
+        path.write_text("".join(json.dumps(call) + "\n" for call in result.calls))
+        result.calls_path = str(path)
+        paths.append(path)
     return paths
 
 

@@ -1,7 +1,8 @@
+import yaml
+
 from tessella.config import OllamaLocal, Settings
 from tessella.llm import ollama as ollama_runtime
 from tessella.setup.wizard import _render_yaml
-import yaml
 
 
 def test_is_up_false_on_unbound_port():

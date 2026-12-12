@@ -17,6 +17,7 @@ from tessella.config import Settings
 from tessella.llm import DataClass
 from tessella.models import Case, Evidence, EvidenceKind
 
+_READER_ROLE = "You are a careful QA engineer reading test failure screenshots."
 PROMPT = """You see the screenshot taken when an automated UI test failed.
 Test: {title}
 Failure message: {message}
@@ -77,14 +78,9 @@ def describe(case: Case, settings: Settings, approver=None) -> Evidence | None:
     image = case.screenshots[-1]
     images = prepare(image, vision.max_image_px, _changed_box(case))
     prompt = PROMPT.format(title=case.title, message=case.message[:300])
-    text, _ = llm.complete(
-        "vision", settings,
-        system="You are a careful QA engineer reading test failure screenshots.",
-        user=prompt + ("\n" + CROP_NOTE if len(images) > 1 else ""),
-        data_classes=[DataClass.screenshots],
-        images=images,
-        approver=approver,
-    )
+    text, _ = llm.complete("vision", settings, llm.Prompt(
+        _READER_ROLE, prompt + ("\n" + CROP_NOTE if len(images) > 1 else ""),
+        [DataClass.screenshots], images=images, approver=approver))
     text = text.strip()
     if not text:
         return None
@@ -137,14 +133,12 @@ def describe_region(case: Case, settings: Settings, spec: str, approver=None,
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"{hashlib.sha1(f'{image}|{box}'.encode(), usedforsecurity=False).hexdigest()[:12]}-region.png"
     crop.save(path)
-    text, _ = llm.complete(
-        "vision", settings,
-        system="You are a careful QA engineer reading test failure screenshots.",
-        user=f"This is the {spec} region of the screenshot taken when this test failed.\n"
-             f"Test: {case.title}\nFailure message: {case.message[:300]}\n"
-             "Describe in at most three short sentences what is visible here: text, "
-             "messages, buttons and their state. Do not guess beyond what is visible.",
-        data_classes=[DataClass.screenshots], images=[str(path)], approver=approver)
+    question = (f"This is the {spec} region of the screenshot taken when this test failed.\n"
+                f"Test: {case.title}\nFailure message: {case.message[:300]}\n"
+                "Describe in at most three short sentences what is visible here: text, "
+                "messages, buttons and their state. Do not guess beyond what is visible.")
+    text, _ = llm.complete("vision", settings, llm.Prompt(
+        _READER_ROLE, question, [DataClass.screenshots], images=[str(path)], approver=approver))
     text = text.strip()
     if not text:
         return None

@@ -1,4 +1,5 @@
 from pathlib import Path
+
 from tessella.cluster.signature import cluster, normalize
 from tessella.collect.junit import READER as JUNIT
 

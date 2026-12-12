@@ -2,9 +2,18 @@ from datetime import datetime
 
 import pytest
 
-from tessella.safety import net
 from tessella.memory.store import Store
-from tessella.models import Action, Case, Category, Decision, Evidence, EvidenceKind, Origin, RejectReason
+from tessella.models import (
+    Action,
+    Case,
+    Category,
+    Decision,
+    Evidence,
+    EvidenceKind,
+    Origin,
+    RejectReason,
+)
+from tessella.safety import net
 from tessella.safety.redact import redact_text
 from tessella.verdict.agent import parse
 

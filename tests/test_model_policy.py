@@ -2,11 +2,10 @@ import json
 
 import pytest
 
+from tessella import llm
 from tessella.config import ModelSettings, Settings
 from tessella.draft import patch
-from tessella import llm
-from tessella.llm import thinking
-from tessella.llm import DataClass, PolicyViolation
+from tessella.llm import DataClass, PolicyViolation, thinking
 from tessella.models import Case, Category, Evidence, EvidenceKind, Origin, Verdict
 from tessella.verdict import agent
 
@@ -98,8 +97,7 @@ def test_screenshots_never_go_to_a_cloud_model(tmp_path):
     s = _settings(tmp_path, vision=_cloud())
     s.network.allow.append("api.anthropic.com")
     with pytest.raises(PolicyViolation):
-        llm.complete("vision", s, "sys", "what is on screen?", data_classes=[],
-                     images=["shot.png"])
+        llm.complete("vision", s, llm.Prompt("sys", "what is on screen?", [], images=["shot.png"]))
 
 
 def test_local_vision_model_receives_the_image(tmp_path, monkeypatch):
@@ -108,7 +106,7 @@ def test_local_vision_model_receives_the_image(tmp_path, monkeypatch):
     s = _settings(tmp_path, vision=ModelSettings(provider="ollama", name="vis"))
     sent = []
     monkeypatch.setattr(llm, "_ask_model", _fake_call(sent))
-    llm.complete("vision", s, "sys", "describe", data_classes=[], images=[str(shot)])
+    llm.complete("vision", s, llm.Prompt("sys", "describe", [], images=[str(shot)]))
     parts = sent[0][1]["content"]
     assert parts[1]["type"] == "image_url"
     assert parts[1]["image_url"]["url"].startswith("data:image/png;base64,")

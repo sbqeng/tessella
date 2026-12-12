@@ -8,9 +8,8 @@ import json
 import httpx
 import pytest
 
-from tessella import config
+from tessella import config, llm
 from tessella.config import ModelSettings, Settings
-from tessella import llm
 from tessella.llm import thinking
 
 respx = pytest.importorskip("respx")
@@ -125,8 +124,8 @@ def test_flag_on_forces_think_true_over_config_false_and_says_so_once(shown, tmp
     assert s.models.reader.think is False
     with respx.mock:
         route = respx.post(f"{OLLAMA}/api/chat").mock(side_effect=lambda req: _ndjson(*STREAM))
-        llm.complete("reader", s, "s", "u1", [])
-        llm.complete("reader", s, "s", "u2", [])
+        llm.complete("reader", s, llm.Prompt("s", "u1", []))
+        llm.complete("reader", s, llm.Prompt("s", "u2", []))
     bodies = [json.loads(c.request.content) for c in route.calls]
     assert [b["think"] for b in bodies] == [True, True]
     assert all(b["stream"] is True for b in bodies)
@@ -147,7 +146,7 @@ def test_forced_think_has_its_own_cache_key(shown, tmp_path):
     reply_cache.put(s.cache.path, off, "answer with think off", 1)
     with respx.mock:
         route = respx.post(f"{OLLAMA}/api/chat").mock(return_value=_ndjson(*STREAM))
-        text, _ = llm.complete("reader", s, "s", "u", [])
+        text, _ = llm.complete("reader", s, llm.Prompt("s", "u", []))
     assert route.called and text == '{"category": "product_bug"}'
 
 
@@ -156,7 +155,7 @@ def test_no_thinking_hint_names_role_and_config(shown, tmp_path):
     reply = [{"message": {"content": "{}"}}, {"message": {"content": ""}, "done": True}]
     with respx.mock:
         respx.post(f"{OLLAMA}/api/chat").mock(return_value=_ndjson(*reply))
-        llm.complete("reader", s, "s", "u", [])
+        llm.complete("reader", s, llm.Prompt("s", "u", []))
     assert (f"qwen3.5:4b (reader) returned no thinking even with think on; this model or "
             f"server may not support it (config {cfg})") in shown.export_text()
 
@@ -168,7 +167,7 @@ def test_flag_off_keeps_config_think_and_does_not_stream(tmp_path, capsys, monke
     with respx.mock:
         route = respx.post(f"{OLLAMA}/api/chat").mock(return_value=httpx.Response(
             200, json={"message": {"content": "ok"}, "prompt_eval_count": 1, "eval_count": 1}))
-        llm.complete("reader", s, "s", "u", [])
+        llm.complete("reader", s, llm.Prompt("s", "u", []))
     body = json.loads(route.calls[0].request.content)
     assert body["think"] is False and body["stream"] is False
     assert thinking.effective(s.models.reader) is s.models.reader
@@ -182,8 +181,8 @@ def test_cached_reply_says_there_is_no_thinking(shown, tmp_path, monkeypatch):
                                  "network": {"allow": ALLOW}})
     s.data_policy.audit_log = str(tmp_path / "calls.jsonl")
     monkeypatch.setattr(llm, "_ask_model", lambda *a, **k: ("hi", 1))
-    llm.complete("reader", s, "s", "u", [])
-    llm.complete("reader", s, "s", "u", [])
+    llm.complete("reader", s, llm.Prompt("s", "u", []))
+    llm.complete("reader", s, llm.Prompt("s", "u", []))
     assert "(cached reply: no thinking)" in shown.export_text()
 
 

@@ -15,8 +15,6 @@ import httpx
 import pytest
 
 from tessella import bundle
-from tessella.safety import egress
-from tessella.safety import net
 from tessella.config import ModelSettings, Settings
 from tessella.memory.store import Store
 from tessella.models import (
@@ -29,6 +27,7 @@ from tessella.models import (
     Origin,
     Verdict,
 )
+from tessella.safety import egress, net
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -145,12 +144,13 @@ def _build(tmp_path: Path) -> Path:
     project.mkdir()
     (project / "pyproject.toml").write_text("[project]\nname = 'tessella'\n")
 
-    def fetch(project, extras, dest, python_version, platform):
+    def fetch(project, contents, dest):
+        """Put the test wheel in the wheelhouse instead of downloading anything."""
         dest.mkdir(parents=True)
         _wheel(dest)
 
     out = tmp_path / "bundle.tar"
-    bundle.build(out, project, ["queue"], ["tiny:1b"], _models(tmp_path / "models"),
+    bundle.build(out, project, bundle.Contents(["queue"], ["tiny:1b"], _models(tmp_path / "models")),
                  fetch=fetch)
     return out
 
@@ -172,7 +172,7 @@ def test_bundle_installs_offline_into_a_new_venv(tmp_path):
         names = tar.getnames()
     assert "tessella-bundle/install.py" in names and "tessella-bundle/MANIFEST.json" in names
     models_dir = tmp_path / "installed-models"
-    result = bundle.install(out, venv=tmp_path / "venv", models_dir=models_dir,
+    result = bundle.install(out, bundle.Destination(venv=tmp_path / "venv", models_dir=models_dir),
                             say=lambda *_: None)
     check = subprocess.run([result["python"], "-c", "import tinypkg; print(tinypkg.VALUE)"],
                            check=False, capture_output=True, text=True)
@@ -194,7 +194,7 @@ def test_a_changed_bundle_installs_nothing(tmp_path):
                 member.size = len(data)
             dst.addfile(member, io.BytesIO(data) if data is not None else None)
     with pytest.raises(bundle.BundleError, match="changed: install.py"):
-        bundle.install(tampered, venv=tmp_path / "venv", models_dir=tmp_path / "m",
+        bundle.install(tampered, bundle.Destination(venv=tmp_path / "venv", models_dir=tmp_path / "m"),
                        say=lambda *_: None)
     assert not (tmp_path / "venv").exists() and not (tmp_path / "m").exists()
 
@@ -275,7 +275,7 @@ def test_model_server_key_comes_from_the_environment(monkeypatch):
     with respx.mock:
         route = respx.post("http://gpu.lan:8000/v1/chat/completions").mock(
             return_value=httpx.Response(200, json={"choices": [{"message": {"content": "hi"}}]}))
-        text, _ = local_llm.chat(ms, [{"role": "user", "content": "x"}], ["gpu.lan:8000"])
+        text, _ = local_llm.chat(ms, local_llm.Chat([{"role": "user", "content": "x"}]), ["gpu.lan:8000"])
     assert text == "hi"
     assert route.calls[0].request.headers["authorization"] == "Bearer k3y"
 

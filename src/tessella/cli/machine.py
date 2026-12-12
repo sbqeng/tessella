@@ -58,8 +58,9 @@ def bundle(  # noqa: PLR0913 - a Typer command: one parameter per option
     if models_dir is None and s.ollama.enabled:
         models_dir = ollama_runtime.models_dir(s.ollama, s.inputs.repo)
     try:
-        manifest = b.build(out, project.resolve(), [e for e in extras.split(",") if e], names,
-                           models_dir, python_version, platform, ollama)
+        contents = b.Contents([e for e in extras.split(",") if e], names, models_dir, ollama,
+                              python_version, platform)
+        manifest = b.build(out, project.resolve(), contents)
     except b.BundleError as exc:
         console.print(f"[red]{exc}[/]")
         raise typer.Exit(1)
@@ -85,8 +86,7 @@ def install_(
     if models_dir is None:
         models_dir = ollama_runtime.models_dir(config.OllamaLocal())
     try:
-        b.install(source, venv=venv, models_dir=models_dir, ollama_dir=ollama_dir,
-                  say=console.print)
+        b.install(source, b.Destination(venv, models_dir, ollama_dir), say=console.print)
     except b.BundleError as exc:
         console.print(f"[red]{exc}[/]")
         raise typer.Exit(1)

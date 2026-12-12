@@ -65,52 +65,65 @@ def create_issue(jira: Jira, draft: Draft, allow: list[str]) -> tuple[str, str]:
     return key, url
 
 
-def create_or_link(jira: Jira, draft: Draft, allow: list[str]) -> tuple[str, str, bool]:
-    """Like create_issue, but also says whether it linked to an existing ticket
-    (True: a duplicate was avoided) or filed a new one (False)."""
+def _require_settings(jira: Jira) -> None:
+    """Raise RuntimeError, saying what to set, when the site, project or token is missing."""
     missing = [n for n, v in (("jira.url", jira.url), ("jira.project", jira.project)) if not v]
     if missing:
         raise RuntimeError(f"Set {' and '.join(missing)} in tessella.yaml (project must be the "
                            "project KEY, e.g. KAN — not its display name).")
-    if not jira.token:
-        hint = ""
-        if len(jira.token_env) > 40 or jira.token_env.startswith("ATATT"):
-            hint = (" It looks like the API token itself was pasted into jira.token_env; "
-                    "token_env must be the NAME of an env var (e.g. JIRA_TOKEN).")
-        raise RuntimeError(
-            f"No Jira token: the environment variable named by jira.token_env "
-            f"('{jira.token_env[:12]}…') is not set.{hint} "
-            f"Set token_env to a name like JIRA_TOKEN, then `export JIRA_TOKEN=<your-api-token>`."
-        )
-    existing = find_by_signature(jira, draft.signature, allow)
-    if existing:
-        return existing[0], existing[1], True
+    if jira.token:
+        return
+    hint = ""
+    if len(jira.token_env) > 40 or jira.token_env.startswith("ATATT"):
+        hint = (" It looks like the API token itself was pasted into jira.token_env; "
+                "token_env must be the NAME of an env var (e.g. JIRA_TOKEN).")
+    raise RuntimeError(
+        f"No Jira token: the environment variable named by jira.token_env "
+        f"('{jira.token_env[:12]}…') is not set.{hint} "
+        f"Set token_env to a name like JIRA_TOKEN, then `export JIRA_TOKEN=<your-api-token>`.")
+
+
+def _rejection(jira: Jira, base: str, client, response) -> RuntimeError:
+    """Why Jira refused the issue, with the project's issue types when the type was wrong."""
+    detail = _error_detail(response)
+    if "issuetype" in detail.lower():
+        types = _issue_types(jira, base, client)
+        if types:
+            detail += (f". Project {jira.project}'s issue types are: {', '.join(types)}"
+                       f" — set jira.issue_type to one of these (currently '{jira.issue_type}').")
+    return RuntimeError(f"Jira rejected the issue ({response.status_code}): {detail}")
+
+
+def _new_issue_key(jira: Jira, base: str, draft: Draft, allow: list[str]) -> str:
+    """Create the issue, labelled for its failure, and return its key."""
     labels = ["tessella"] + ([label(draft.signature)] if draft.signature else [])
     payload = {"fields": {"project": {"key": jira.project}, "summary": draft.title,
                           "description": wiki(draft.body), "issuetype": {"name": jira.issue_type},
                           "labels": labels}}
-    base = jira.url.rstrip("/")
     headers = {"Authorization": auth_header(jira), "Content-Type": "application/json",
                "Accept": "application/json"}
-    with net.client(allow, timeout=20, headers=headers, follow_redirects=True) as c:
-        r = c.post(f"{base}/rest/api/2/issue", json=payload)
-        if r.status_code >= 400:
-            detail = _error_detail(r)
-            if "issuetype" in detail.lower():
-                types = _issue_types(jira, base, c)
-                if types:
-                    detail += (f". Project {jira.project}'s issue types are: {', '.join(types)}"
-                               f" — set jira.issue_type to one of these (currently '{jira.issue_type}').")
-            raise RuntimeError(f"Jira rejected the issue ({r.status_code}): {detail}")
-        try:
-            data = r.json()
-        except ValueError:
-            raise RuntimeError(
-                f"Jira returned {r.status_code} but not JSON — jira.url is probably wrong. "
-                f"It must be the site base only (https://your-site.atlassian.net), with no "
-                f"/jira/... path. Body starts: {r.text[:200]!r}"
-            )
-        key = data["key"]
+    with net.client(allow, timeout=20, headers=headers, follow_redirects=True) as client:
+        response = client.post(f"{base}/rest/api/2/issue", json=payload)
+        if response.status_code >= 400:
+            raise _rejection(jira, base, client, response)
+    try:
+        return response.json()["key"]
+    except ValueError:
+        raise RuntimeError(
+            f"Jira returned {response.status_code} but not JSON — jira.url is probably wrong. "
+            f"It must be the site base only (https://your-site.atlassian.net), with no "
+            f"/jira/... path. Body starts: {response.text[:200]!r}") from None
+
+
+def create_or_link(jira: Jira, draft: Draft, allow: list[str]) -> tuple[str, str, bool]:
+    """Like create_issue, but also says whether it linked to an existing ticket
+    (True: a duplicate was avoided) or filed a new one (False)."""
+    _require_settings(jira)
+    existing = find_by_signature(jira, draft.signature, allow)
+    if existing:
+        return existing[0], existing[1], True
+    base = jira.url.rstrip("/")
+    key = _new_issue_key(jira, base, draft, allow)
     _attach(jira, base, key, draft.images, allow)
     return key, f"{base}/browse/{key}", False
 

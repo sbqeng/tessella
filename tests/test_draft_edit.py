@@ -6,7 +6,7 @@ import pytest
 
 from tessella.config import Settings
 from tessella.draft.ticket import edit, keep_edits, render, ticket, undo_edits
-from tessella.memory.store import Store
+from tessella.memory.store import RunRecord, Store
 from tessella.models import Action, Case, Category, Decision, Origin, Verdict
 from tessella.report import panels
 from tessella.verdict import agent, judging
@@ -287,7 +287,6 @@ JUNIT_TWO = """<testsuite tests="2" failures="2">
 
 def test_flaky_tests_always_get_a_draft_to_review(tmp_path, report, monkeypatch):
     from tessella import board, pipeline
-    from tessella.draft.ticket import ticket
 
     monkeypatch.setattr(judging, "judge", lambda lead, *a, **k: Verdict(
         category=Category.flaky, confidence=0.9, root_cause="Passed 1 of 3 re-runs: flaky"))
@@ -319,7 +318,7 @@ def test_every_row_of_a_filed_failure_shows_its_status_and_ticket(tmp_path):
                              verdict=Verdict(category=Category.product_bug, confidence=0.9, root_cause="x")))
     store.record(store.get_case("a"), Decision(action=Action.approve, by="anna", at=datetime(2026, 11, 8),
                                                ticket_key="KAN-7", ticket_url="https://j/KAN-7"))
-    store.record_run(failures=2, clusters=1, recalled=1, drafted=0, detail={"same": 2})
+    store.record_run(RunRecord(failures=2, clusters=1, recalled=1, drafted=0, detail={"same": 2}))
     html = page.render(page.build(settings, store))
     table = html[html.index('<table class="cases">'):html.index("</table>", html.index('<table class="cases">'))]
     assert table.count("Already on the board") == 2 and table.count(">KAN-7</a>") == 2
@@ -335,8 +334,8 @@ def test_comparison_is_plain_numbers_and_never_says_fixed(tmp_path):
                          verdict=Verdict(category=Category.product_bug, confidence=0.9, root_cause="x")))
     store.save_case(Case(id="b", origin=Origin.test_failure, title="b", signature="fl",
                          verdict=Verdict(category=Category.flaky, confidence=0.9, root_cause="x")))
-    store.record_run(failures=1, clusters=1, recalled=0, drafted=0, detail={"bug": 1}, at=datetime(2026, 11, 1))
-    store.record_run(failures=3, clusters=2, recalled=0, drafted=0, detail={"bug": 2, "fl": 1}, at=datetime(2026, 11, 2))
+    store.record_run(RunRecord(failures=1, clusters=1, recalled=0, drafted=0, detail={"bug": 1}, at=datetime(2026, 11, 1)))
+    store.record_run(RunRecord(failures=3, clusters=2, recalled=0, drafted=0, detail={"bug": 2, "fl": 1}, at=datetime(2026, 11, 2)))
     data = page.build(settings, store)
     assert [(r["failed"], r["bugs"], r["flaky"]) for r in data["trend"]] == [(1, 1, 0), (3, 2, 1)]
     body, take = panels.trend(data)

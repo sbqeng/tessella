@@ -73,6 +73,13 @@ class VectorIndex:
         return sorted(scored, key=lambda r: r[2], reverse=True)[:k]
 
 
+def _embed_and_add(settings, index: VectorIndex, cases: list[Case], model: str) -> None:
+    """Embed a batch of failures in one call and add their vectors to the index."""
+    vectors = llm.embed(settings, [text_for(case) for case in cases], [DataClass.evidence_excerpts])
+    for case, vector in zip(cases, vectors):
+        index.add(case.signature, case.id, vector, model)
+
+
 def reindex(settings, store, batch: int = 16) -> dict:
     """Embed every decided failure the index does not have yet, for `tessella reindex`:
     after turning on the embedder, after `tessella merge`, or after switching embedder
@@ -87,9 +94,6 @@ def reindex(settings, store, batch: int = 16) -> dict:
         if case.signature not in todo and not index.has(case.signature, model):
             todo[case.signature] = case
     cases = list(todo.values())
-    for i in range(0, len(cases), batch):
-        chunk = cases[i:i + batch]
-        vectors = llm.embed(settings, [text_for(c) for c in chunk], [DataClass.evidence_excerpts])
-        for c, v in zip(chunk, vectors):
-            index.add(c.signature, c.id, v, model)
+    for start in range(0, len(cases), batch):
+        _embed_and_add(settings, index, cases[start:start + batch], model)
     return {"embedded": len(cases), "model": model}

@@ -30,6 +30,7 @@ import tarfile
 import tempfile
 import time
 import venv as venv_mod
+from dataclasses import dataclass, field
 from pathlib import Path
 
 FORMAT = 1
@@ -123,10 +124,34 @@ def _run(cmd: list[str]) -> None:
         raise BundleError(f"{' '.join(cmd[:4])} ... failed:\n{(proc.stderr or proc.stdout)[-2000:]}")
 
 
-def fetch_wheels(project: Path, extras: list[str], dest: Path, python_version: str | None,
-                 platform: str | None, python: str = sys.executable) -> None:
+@dataclass
+class Contents:
+    """What goes into a bundle: Tessella's optional parts, the Ollama models (and the folder
+    they are in), the Ollama program, and the machine it is for (this one's Python and
+    platform when not given)."""
+
+    extras: list[str] = field(default_factory=list)
+    models: list[str] = field(default_factory=list)
+    models_dir: Path | None = None
+    ollama: Path | None = None
+    python_version: str | None = None
+    platform: str | None = None
+
+
+@dataclass
+class Destination:
+    """Where an offline install puts things: a new virtual environment (else this Python), the
+    project's models folder, and the folder for the Ollama program."""
+
+    venv: Path | None = None
+    models_dir: Path | None = None
+    ollama_dir: Path | None = None
+
+
+def fetch_wheels(project: Path, contents: Contents, dest: Path, python: str = sys.executable) -> None:
     """Build Tessella's wheel from `project`, then download every dependency as a wheel.
     The only step that needs the internet (PyPI, or your own index via pip's config)."""
+    extras, python_version, platform = contents.extras, contents.python_version, contents.platform
     dest.mkdir(parents=True, exist_ok=True)
     _run([python, "-m", "pip", "wheel", "--no-deps", "--quiet", "-w", str(dest), str(project)])
     built = sorted(dest.glob("tessella-*.whl"))
@@ -142,46 +167,50 @@ def fetch_wheels(project: Path, extras: list[str], dest: Path, python_version: s
     _run(cmd)
 
 
-def build(out: Path, project: Path, extras: list[str], models: list[str],
-          models_dir: Path | None = None, python_version: str | None = None,
-          platform: str | None = None, ollama: Path | None = None,
-          fetch=fetch_wheels) -> dict:
-    """Write the bundle to `out`; returns its manifest. `fetch` fills the wheelhouse (tests
-    pass a stand-in so they need no network)."""
+def _copy_models(contents: Contents, root: Path) -> None:
+    """Copy each model's files (manifest and blobs, each blob once) into the bundle."""
+    models_dir = contents.models_dir or default_models_dir()
+    files = {rel for model in contents.models for rel in model_files(models_dir, model)}
+    for rel in sorted(files):
+        target = root / MODELS / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(models_dir / rel, target)
+
+
+def _manifest(contents: Contents, root: Path) -> dict:
+    """The bundle's manifest: its format, what it holds and the SHA-256 of every file."""
     from tessella import __version__  # noqa: PLC0415 - build only: install.py must run with no Tessella installed
 
+    return {
+        "format": FORMAT,
+        "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "tessella": __version__,
+        "python": contents.python_version or f"{sys.version_info.major}.{sys.version_info.minor}",
+        "platform": contents.platform or f"{sys.platform}-{_platform.machine()}",
+        "extras": contents.extras,
+        "models": contents.models,
+        "ollama": contents.ollama.name if contents.ollama else None,
+        "files": {str(p.relative_to(root)): sha256(p) for p in sorted(root.rglob("*")) if p.is_file()},
+    }
+
+
+def build(out: Path, project: Path, contents: Contents, fetch=fetch_wheels) -> dict:
+    """Write the bundle to `out`; returns its manifest. `fetch` fills the wheelhouse (tests
+    pass a stand-in so they need no network)."""
     if not (project / "pyproject.toml").is_file():
         raise BundleError(f"{project} has no pyproject.toml; run from the Tessella source "
                           "folder or pass --project")
-    models_dir = models_dir or default_models_dir()
     with tempfile.TemporaryDirectory(prefix="tessella-bundle-") as tmp:
         root = Path(tmp) / "tessella-bundle"
         wheelhouse = root / WHEELHOUSE
-        fetch(project, extras, wheelhouse, python_version, platform)
+        fetch(project, contents, wheelhouse)
         (root / LOCK).write_text("\n".join(lock_lines(wheelhouse)) + "\n")
-        for model in models:
-            for rel in model_files(models_dir, model):
-                target = root / MODELS / rel
-                target.parent.mkdir(parents=True, exist_ok=True)
-                if not target.exists():
-                    shutil.copy2(models_dir / rel, target)
-        if ollama:
+        _copy_models(contents, root)
+        if contents.ollama:
             (root / BIN).mkdir()
-            shutil.copy2(ollama, root / BIN / ollama.name)
+            shutil.copy2(contents.ollama, root / BIN / contents.ollama.name)
         shutil.copy2(Path(__file__), root / "install.py")
-        files = {str(p.relative_to(root)): sha256(p)
-                 for p in sorted(root.rglob("*")) if p.is_file()}
-        manifest = {
-            "format": FORMAT,
-            "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-            "tessella": __version__,
-            "python": python_version or f"{sys.version_info.major}.{sys.version_info.minor}",
-            "platform": platform or f"{sys.platform}-{_platform.machine()}",
-            "extras": extras,
-            "models": models,
-            "ollama": ollama.name if ollama else None,
-            "files": files,
-        }
+        manifest = _manifest(contents, root)
         (root / MANIFEST).write_text(json.dumps(manifest, indent=1))
         out.parent.mkdir(parents=True, exist_ok=True)
         with tarfile.open(out, "w") as tar:
@@ -262,12 +291,13 @@ def install_ollama(root: Path, dest: Path) -> Path | None:
     return found
 
 
-def install(bundle: Path, venv: Path | None = None, models_dir: Path | None = None,
-            ollama_dir: Path | None = None, python: str = sys.executable,
+def install(bundle: Path, where: Destination | None = None, python: str = sys.executable,
             say=print) -> dict:
     """Verify, then install wheels and models. Raises BundleError before changing anything
     if the bundle does not match its manifest."""
     with tempfile.TemporaryDirectory(prefix="tessella-install-") as tmp:
+        where = where or Destination()
+        venv, models_dir, ollama_dir = where.venv, where.models_dir, where.ollama_dir
         root = unpack(bundle, Path(tmp))
         problems = verify(root)
         if problems:
@@ -323,9 +353,9 @@ def main(argv: list[str] | None = None) -> int:
 def _main_install(bundle: Path, args) -> int:
     """`install.py` on the offline machine: install, and exit 1 with the reason on a BundleError."""
     try:
-        install(bundle, venv=Path(args.venv) if args.venv else None,
-                models_dir=Path(args.models_dir) if args.models_dir else None,
-                ollama_dir=Path(args.ollama_dir))
+        install(bundle, Destination(venv=Path(args.venv) if args.venv else None,
+                                    models_dir=Path(args.models_dir) if args.models_dir else None,
+                                    ollama_dir=Path(args.ollama_dir)))
     except BundleError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

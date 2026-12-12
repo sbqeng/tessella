@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from tessella.config import OLLAMA_PROVIDERS, ModelSettings
@@ -70,23 +71,38 @@ def _ollama_messages(messages: list[dict]) -> list[dict]:
     return out
 
 
-def ollama_chat(model: ModelSettings, messages: list[dict], allow: list[str],
-                schema: dict | None = None, temperature: float = 0,
-                watch: Call | None = None) -> tuple[str, int]:
-    """`watch` (--show-thinking) streams the reply so its thinking is shown as it arrives.
-    --show-thinking also sends think: true, whatever the config says."""
-    model = thinking.effective(model)
-    options: dict = {"temperature": temperature}
+@dataclass
+class Chat:
+    """One chat request to a local server: the messages, the JSON schema the reply must keep
+    to (if any), and the temperature."""
+
+    messages: list[dict]
+    schema: dict | None = None
+    temperature: float = 0
+
+
+def _ollama_body(model: ModelSettings, request: Chat) -> dict:
+    """The body of an Ollama /api/chat call, with the model's own options."""
+    options: dict = {"temperature": request.temperature}
     if model.num_ctx:
         options["num_ctx"] = model.num_ctx
-    body: dict = {"model": model.name, "messages": _ollama_messages(messages), "stream": False,
+    body: dict = {"model": model.name, "messages": _ollama_messages(request.messages), "stream": False,
                   "options": options}
     if model.think is not None:
         body["think"] = model.think
     if model.keep_alive:
         body["keep_alive"] = model.keep_alive
-    if schema:
-        body["format"] = schema
+    if request.schema:
+        body["format"] = request.schema
+    return body
+
+
+def ollama_chat(model: ModelSettings, request: Chat, allow: list[str], watch: Call | None = None) -> tuple[str, int]:
+    """One chat call to Ollama's own API. Returns (reply, tokens). `watch` (--show-thinking)
+    streams the reply so its thinking is shown as it arrives; --show-thinking also sends
+    think: true, whatever the config says."""
+    model = thinking.effective(model)
+    body = _ollama_body(model, request)
     if watch is not None and watch.live:
         return _ollama_stream(model, body, allow, watch)
     with net.client(allow, timeout=model.timeout_s, headers=headers(model)) as c:
@@ -127,17 +143,15 @@ def _ollama_stream(model: ModelSettings, body: dict, allow: list[str],
     return "".join(content), watch.prompt_tokens + watch.eval_tokens
 
 
-def openai_chat(model: ModelSettings, messages: list[dict], allow: list[str],
-                schema: dict | None = None, temperature: float = 0,
-                watch: Call | None = None) -> tuple[str, int]:
+def openai_chat(model: ModelSettings, request: Chat, allow: list[str]) -> tuple[str, int]:
     """One chat call to an OpenAI-compatible server (vLLM, llama.cpp, LM Studio). Returns (reply,
-    tokens)."""
+    tokens). These servers show no thinking, so there is nothing to watch."""
     base = base_url(model)
     url = f"{base}/chat/completions" if base.endswith("/v1") else f"{base}/v1/chat/completions"
-    body: dict = {"model": model.name, "messages": messages, "temperature": temperature}
-    if schema:
+    body: dict = {"model": model.name, "messages": request.messages, "temperature": request.temperature}
+    if request.schema:
         body["response_format"] = {"type": "json_schema",
-                                   "json_schema": {"name": "reply", "schema": schema}}
+                                   "json_schema": {"name": "reply", "schema": request.schema}}
     with net.client(allow, timeout=model.timeout_s, headers=headers(model)) as c:
         r = c.post(url, json=body)
         _ok(r, model)
@@ -146,13 +160,12 @@ def openai_chat(model: ModelSettings, messages: list[dict], allow: list[str],
     return text, (data.get("usage") or {}).get("total_tokens") or 0
 
 
-def chat(model: ModelSettings, messages: list[dict], allow: list[str],
-         schema: dict | None = None, temperature: float = 0,
-         watch: Call | None = None) -> tuple[str, int]:
+def chat(model: ModelSettings, request: Chat, allow: list[str], watch: Call | None = None) -> tuple[str, int]:
     """One chat call to a local server, Ollama's own API or the OpenAI-compatible one. Returns
     (reply, tokens)."""
-    send = ollama_chat if model.provider in OLLAMA_PROVIDERS else openai_chat
-    return send(model, messages, allow, schema=schema, temperature=temperature, watch=watch)
+    if model.provider in OLLAMA_PROVIDERS:
+        return ollama_chat(model, request, allow, watch)
+    return openai_chat(model, request, allow)
 
 
 def embed(model: ModelSettings, texts: list[str], allow: list[str]) -> list[list[float]]:

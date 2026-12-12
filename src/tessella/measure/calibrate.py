@@ -13,7 +13,7 @@ from collections import defaultdict
 from statistics import median
 from typing import Callable
 
-from tessella.memory.store import Store
+from tessella.memory.store import ManualSample, Store
 from tessella.models import Case
 
 MAX_MINUTES = 1440.0  # one day: anything longer is a typo, not an investigation
@@ -72,12 +72,12 @@ def time_manual(case: Case, ask: Callable[[str], str], say: Callable[[str], None
 
 
 def record_minutes(store: Store, minutes: float, filed: bool = True, note: str = "",
-                   signature: str | None = None, by: str = "sdet") -> None:
+                   signature: str | None = None) -> None:
     """Import a time you already know, for example from a time tracker."""
     if not 0 < minutes <= MAX_MINUTES:
         raise ValueError(f"minutes must be more than 0 and at most {MAX_MINUTES:.0f}")
-    store.add_manual_sample(minutes * 60, filed, signature=signature, note=note, by=by,
-                            source="imported")
+    store.add_manual_sample(ManualSample(minutes * 60, filed, signature=signature, note=note,
+                                         source="imported"))
 
 
 def summary(store: Store) -> dict:

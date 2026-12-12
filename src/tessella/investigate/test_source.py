@@ -8,6 +8,7 @@ from the case's test id or title, the line from the stack (or a Playwright `file
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 from tessella.models import Case, Evidence, EvidenceKind
@@ -66,8 +67,7 @@ def test_source_evidence(case: Case, repo: str | Path = ".", context: int = 20,
     line = _failing_line(case, path)
     if line is None:
         return None
-    return _excerpt(path, repo, line, context, redact_keys,
-                    "the line the test failed on")
+    return _TestFile(path, repo, redact_keys or []).excerpt(line, context, "the line the test failed on")
 
 
 def around(case: Case, repo: str | Path, line: int, context: int = 30,
@@ -77,21 +77,28 @@ def around(case: Case, repo: str | Path, line: int, context: int = 30,
     path = _test_file(case, repo)
     if path is None:
         return None
-    return _excerpt(path, repo, line, context, redact_keys, "as the investigator asked")
+    return _TestFile(path, repo, redact_keys or []).excerpt(line, context, "as the investigator asked")
 
 
-def _excerpt(path: Path, repo: Path, line: int, context: int, redact_keys: list[str] | None,
-             why: str) -> Evidence | None:
-    """`context` lines either side of `line`, numbered, with the failing line marked and secrets
-    masked."""
-    lines = path.read_text(errors="ignore").splitlines()
-    if not 1 <= line <= len(lines):
-        return None
-    first, last = max(1, line - context), min(len(lines), line + context)
-    width = len(str(last))
-    excerpt = "\n".join(
-        f"{'>' if n == line else ' '} {n:>{width}} | {lines[n - 1]}" for n in range(first, last + 1))
-    rel = path.relative_to(repo.resolve())
-    return Evidence(kind=EvidenceKind.test_source,
-                    summary=f"Test source around {rel}:{line}, {why}",
-                    excerpt=redact_text(excerpt, redact_keys or []), ref=f"{rel}:{line}")
+@dataclass
+class _TestFile:
+    """The failing test's file: where it is, the repository it belongs to, and the secrets to
+    mask when quoting it."""
+
+    path: Path
+    repo: Path
+    redact_keys: list[str]
+
+    def excerpt(self, line: int, context: int, why: str) -> Evidence | None:
+        """`context` lines either side of `line`, numbered, with that line marked and secrets
+        masked. None when the file has no such line."""
+        lines = self.path.read_text(errors="ignore").splitlines()
+        if not 1 <= line <= len(lines):
+            return None
+        first, last = max(1, line - context), min(len(lines), line + context)
+        width = len(str(last))
+        numbered = "\n".join(f"{'>' if n == line else ' '} {n:>{width}} | {lines[n - 1]}"
+                             for n in range(first, last + 1))
+        rel = self.path.relative_to(self.repo.resolve())
+        return Evidence(kind=EvidenceKind.test_source, summary=f"Test source around {rel}:{line}, {why}",
+                        excerpt=redact_text(numbered, self.redact_keys), ref=f"{rel}:{line}")

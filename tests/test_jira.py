@@ -1,9 +1,8 @@
 import httpx
-import pytest
 import respx
 
-from tessella.config import Jira
 from tessella.board import jira
+from tessella.config import Jira
 from tessella.models import Draft, DraftKind
 
 ALLOW = ["x.atlassian.net"]
@@ -160,8 +159,8 @@ def test_search_text_queries_plain_words_and_fails_open(monkeypatch):
 
 @respx.mock
 def test_jira_duplicates_lists_near_matches_only(monkeypatch):
-    from tessella.config import Settings
     from tessella.board.duplicates import jira_duplicates
+    from tessella.config import Settings
 
     monkeypatch.setenv("JIRA_TOKEN", "faketoken")
     respx.get("https://x.atlassian.net/rest/api/3/search/jql").mock(return_value=_search_reply(
@@ -180,9 +179,9 @@ def test_jira_duplicates_lists_near_matches_only(monkeypatch):
 
 @respx.mock
 def test_jira_duplicates_scores_with_the_embedder_when_configured(monkeypatch):
-    from tessella.config import Settings
-    from tessella.board.duplicates import jira_duplicates
     from tessella import llm
+    from tessella.board.duplicates import jira_duplicates
+    from tessella.config import Settings
 
     monkeypatch.setenv("JIRA_TOKEN", "faketoken")
     respx.get("https://x.atlassian.net/rest/api/3/search/jql").mock(return_value=_search_reply(
@@ -206,8 +205,8 @@ def test_note_duplicates_adds_keys_and_body_lines():
 
 @respx.mock
 def test_board_check_reads_only_and_names_the_problem(monkeypatch, tmp_path):
-    from tessella.config import Settings
     from tessella.board import check as board_check
+    from tessella.config import Settings
 
     settings = Settings(board="jira", jira=CFG, network={"allow": ALLOW},
                         storage={"path": str(tmp_path / "t.sqlite")})
@@ -229,8 +228,8 @@ def test_board_check_reads_only_and_names_the_problem(monkeypatch, tmp_path):
 def test_board_check_verifies_link_back_and_duplicate_search_per_filed_ticket(monkeypatch, tmp_path):
     from datetime import datetime
 
-    from tessella.config import Settings
     from tessella.board import check as board_check
+    from tessella.config import Settings
     from tessella.memory.store import Store
     from tessella.models import Action, Decision
 

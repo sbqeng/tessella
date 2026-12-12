@@ -112,8 +112,8 @@ class _Reader:
             pack = f"{pack}\n{self.examples}\n"
         system, schema = ((prompts.CLASSIFY_SYSTEM, prompts.Classification) if self.model.two_step
                           else (prompts.SYSTEM, prompts.FullVerdict))
-        reply, raw, tokens = llm.complete_json("reader", self.settings, system, pack,
-                                               _data_classes(self.case), schema, coerce=prompts.coerce, temperature=temperature)
+        request = llm.Prompt(system, pack, _data_classes(self.case), temperature=temperature)
+        reply, raw, tokens = llm.complete_json("reader", self.settings, request, schema, prompts.coerce)
         self.budget.spend(tokens)
         return (Verdict(**reply.model_dump()) if reply else None), raw
 
@@ -166,8 +166,8 @@ class _Reader:
         system = prompts.INVESTIGATE_SYSTEM.format(menu="\n".join(f"- {k}: {d}" for k, d in menu.items()))
         prompt = prompts.investigate_prompt(prompts.evidence_pack(self.case, budget_chars(self.model)),
                                             verdict.category, verdict.confidence, verdict.root_cause, tried)
-        choice, _raw, tokens = llm.complete_json("reader", self.settings, system, prompt,
-                                                 _data_classes(self.case), _choice_model(list(menu)))
+        choice, _raw, tokens = llm.complete_json(
+            "reader", self.settings, llm.Prompt(system, prompt, _data_classes(self.case)), _choice_model(list(menu)))
         self.budget.spend(tokens)
         if choice is None or choice.tool == "done":
             return None
@@ -192,9 +192,9 @@ class _Reader:
 
         def ask() -> prompts.TicketFields | None:
             """The reader's ticket fields, counted against the budget."""
-            fields, _raw, tokens = llm.complete_json(
-                "reader", self.settings, prompts.TICKET_SYSTEM, prompt, _data_classes(self.case),
-                prompts.TicketFields, coerce=prompts.coerce)
+            request = llm.Prompt(prompts.TICKET_SYSTEM, prompt, _data_classes(self.case))
+            fields, _raw, tokens = llm.complete_json("reader", self.settings, request,
+                                                     prompts.TicketFields, prompts.coerce)
             self.budget.spend(tokens)
             return fields
 

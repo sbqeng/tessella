@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from tessella.config import Logs
+from tessella.config import Logs, Settings
 from tessella.models import Case, Evidence, EvidenceKind
 from tessella.safety import net
 from tessella.safety.redact import redact_text
@@ -198,11 +198,12 @@ def gather(case: Case, logs: Logs, allow: list[str], widen: float = 1.0) -> tupl
     return fetch(logs, span[0], span[1], allow), logs.url or logs.source
 
 
-def log_evidence(case: Case, logs: Logs, allow: list[str], redact_keys: list[str],
-                 needle: str | None = None, widen: float = 1.0) -> Evidence | None:
+def log_evidence(case: Case, settings: Settings, needle: str | None = None,
+                 widen: float = 1.0) -> Evidence | None:
     """Evidence from the logs, or None when the window holds nothing worth reading.
     `needle` (the investigator's tool) keeps only lines that contain it."""
-    found, ref = gather(case, logs, allow, widen)
+    logs, redact_keys = settings.logs, settings.redact
+    found, ref = gather(case, logs, settings.network.allow, widen)
     if not found:
         return None
     wanted = needles(case)
