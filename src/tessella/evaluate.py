@@ -162,7 +162,7 @@ class EvalResult:
 
 class CallLog:
     """Every model call made while one golden failure is judged, tagged with that failure
-    and run. Installed as llm.recorder for the eval run only."""
+    and run. Installed as llm.eval_recorder for the eval run only."""
 
     def __init__(self) -> None:
         self.calls: list[dict] = []
@@ -213,7 +213,7 @@ def run(settings: Settings, golden: list[Golden], models: list[str] | None = Non
             judging.warm_models(s)
         results = []
         log = CallLog()
-        token = llm.recorder.set(log.add)
+        token = llm.eval_recorder.set(log.add)
         try:
             for n in range(1, runs + 1):
                 for g, lead in targets:
@@ -226,7 +226,7 @@ def run(settings: Settings, golden: list[Golden], models: list[str] | None = Non
                         v = judging.failed(exc)
                     results.append(grade(g, v, clock() - started, lead, label, n))
         finally:
-            llm.recorder.reset(token)
+            llm.eval_recorder.reset(token)
         out.append(EvalResult(label, metrics(results, runs), results, missing, log.calls))
     return out
 

@@ -31,7 +31,8 @@ class Inputs(_Section):
     green_ref: str | None = None
 
 
-LOCAL_PROVIDERS = {"ollama", "ollama_chat", "vllm", "hosted_vllm", "lm_studio"}
+OLLAMA_PROVIDERS = {"ollama", "ollama_chat"}
+LOCAL_PROVIDERS = {*OLLAMA_PROVIDERS, "vllm", "hosted_vllm", "lm_studio"}
 
 
 class ModelSettings(_Section):

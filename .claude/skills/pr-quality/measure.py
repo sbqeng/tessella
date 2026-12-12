@@ -16,7 +16,8 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
-RULES = "PLC0415,C901,PLR0911,PLR0912,PLR0913,PLR0915,SIM,ARG,ERA001"
+# D100-D104, D106: a public module, class, method or function with no docstring.
+RULES = "PLC0415,C901,PLR0911,PLR0912,PLR0913,PLR0915,SIM,ARG,ERA001,D100,D101,D102,D103,D104,D106"
 
 
 def git(*args: str) -> str:
@@ -40,8 +41,10 @@ def findings(ruff: str, files: dict[str, str]) -> Counter:
                                  "--no-cache", "."], cwd=tmp, capture_output=True, text=True)
         rows = json.loads(result.stdout or "[]")
     # sizes in a message ("Too many statements (203 > 50)") change with any edit: not a new finding
-    return Counter((str(Path(r["filename"]).relative_to(Path(tmp).resolve())), r["code"],
-                    re.sub(r"\s*\(\d+ > \d+\)", "", r["message"])) for r in rows)
+    found = Counter((str(Path(r["filename"]).relative_to(Path(tmp).resolve())), r["code"],
+                     re.sub(r"\s*\(\d+ > \d+\)", "", r["message"])) for r in rows)
+    # A test's name already says what it checks: docstrings are required in src/ only.
+    return Counter({k: n for k, n in found.items() if not (k[1].startswith("D") and k[0].startswith("tests/"))})
 
 
 def source_at(rev: str, path: str) -> str | None:

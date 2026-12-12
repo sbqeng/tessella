@@ -57,7 +57,7 @@ def test_flag_off_sends_no_stream_and_prints_nothing(tmp_path, capsys):
         route = respx.post(f"{OLLAMA}/api/chat").mock(return_value=httpx.Response(
             200, json={"message": {"content": "ok", "thinking": "hmm"},
                        "prompt_eval_count": 2, "eval_count": 1}))
-        assert llm._call(_ms(), [], allow=ALLOW) == ("ok", 3)
+        assert llm._ask_model(_ms(), [], allow=ALLOW) == ("ok", 3)
     assert json.loads(route.calls[0].request.content)["stream"] is False
     assert capsys.readouterr() == ("", "")
     assert not (tmp_path / "thinking.jsonl").exists()
@@ -66,7 +66,7 @@ def test_flag_off_sends_no_stream_and_prints_nothing(tmp_path, capsys):
 def test_flag_on_streams_thinking_in_order_and_assembles_the_answer(shown, tmp_path):
     with respx.mock:
         route = respx.post(f"{OLLAMA}/api/chat").mock(return_value=_ndjson(*STREAM))
-        text, tokens = llm._call(_ms(), [{"role": "user", "content": "why?"}], allow=ALLOW)
+        text, tokens = llm._ask_model(_ms(), [{"role": "user", "content": "why?"}], allow=ALLOW)
     assert json.loads(route.calls[0].request.content)["stream"] is True
     assert (text, tokens) == ('{"category": "product_bug"}', 150)
     lines = [x for x in shown.export_text().splitlines()
@@ -89,7 +89,7 @@ def test_think_block_in_content_is_shown_and_stripped(shown, tmp_path):
               "eval_count": 1}]
     with respx.mock:
         respx.post(f"{OLLAMA}/api/chat").mock(return_value=_ndjson(*reply))
-        assert llm._call(_ms(), [], allow=ALLOW) == ("{}", 2)
+        assert llm._ask_model(_ms(), [], allow=ALLOW) == ("{}", 2)
     assert "  Check the logs first." in shown.export_text()
     record = json.loads((tmp_path / "thinking.jsonl").read_text())
     assert (record["thinking"], record["answer"]) == ("Check the logs first.", "{}")
@@ -100,8 +100,8 @@ def test_empty_thinking_hints_once_per_run(shown):
              {"message": {"content": ""}, "done": True}]
     with respx.mock:
         respx.post(f"{OLLAMA}/api/chat").mock(side_effect=lambda req: _ndjson(*reply))
-        llm._call(_ms(), [], allow=ALLOW)
-        llm._call(_ms(), [], allow=ALLOW)
+        llm._ask_model(_ms(), [], allow=ALLOW)
+        llm._ask_model(_ms(), [], allow=ALLOW)
     hint = ("qwen3.5:4b returned no thinking even with think on; this model or server may "
             "not support it (config (none loaded))")
     assert shown.export_text().count(hint) == 1
@@ -180,7 +180,7 @@ def test_cached_reply_says_there_is_no_thinking(shown, tmp_path, monkeypatch):
                                                        "base_url": OLLAMA}},
                                  "network": {"allow": ALLOW}})
     s.data_policy.audit_log = str(tmp_path / "calls.jsonl")
-    monkeypatch.setattr(llm, "_call", lambda *a, **k: ("hi", 1))
+    monkeypatch.setattr(llm, "_ask_model", lambda *a, **k: ("hi", 1))
     llm.complete("reader", s, "s", "u", [])
     llm.complete("reader", s, "s", "u", [])
     assert "(cached reply: no thinking)" in shown.export_text()

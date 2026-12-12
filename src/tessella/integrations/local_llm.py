@@ -17,16 +17,13 @@ import os
 from typing import TYPE_CHECKING
 
 from tessella import net
-from tessella.config import ModelSettings
+from tessella.config import OLLAMA_PROVIDERS, ModelSettings
 from tessella.integrations import thinking
 
 log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from tessella.integrations.thinking import Call
-
-OLLAMA_PROVIDERS = {"ollama", "ollama_chat"}
-
 
 
 def _ok(r, ms: ModelSettings) -> None:

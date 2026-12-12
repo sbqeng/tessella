@@ -104,7 +104,7 @@ def test_local_roles_never_import_litellm(tmp_path, monkeypatch):
 
 def test_invalid_reply_is_retried_once_with_the_error(tmp_path, monkeypatch):
     call, sent = _replies("not json at all", CLASSIFIED)
-    monkeypatch.setattr(llm, "_call", call)
+    monkeypatch.setattr(llm, "_ask_model", call)
     reply, _raw, tokens = llm.complete_json("reader", _settings(tmp_path), "s", "u", [],
                                             prompts.Classification)
     assert reply.category == "product_bug" and tokens == 20
@@ -116,7 +116,7 @@ def test_invalid_reply_is_retried_once_with_the_error(tmp_path, monkeypatch):
 
 def test_two_bad_replies_give_none(tmp_path, monkeypatch):
     call, _ = _replies("nope", "still nope")
-    monkeypatch.setattr(llm, "_call", call)
+    monkeypatch.setattr(llm, "_ask_model", call)
     assert llm.complete_json("reader", _settings(tmp_path), "s", "u", [],
                              prompts.Classification)[0] is None
 
@@ -139,7 +139,7 @@ def test_schemas_have_no_refs_so_every_server_can_enforce_them():
 
 def test_two_step_classifies_then_writes_the_ticket(tmp_path, monkeypatch):
     call, sent = _replies(CLASSIFIED, FIELDS)
-    monkeypatch.setattr(llm, "_call", call)
+    monkeypatch.setattr(llm, "_ask_model", call)
     v = agent.decide(_case(), _settings(tmp_path))
     assert v.category == Category.product_bug and v.evidence_used == [0, 1]
     assert v.steps_to_reproduce == "1. Pay an order\n2. Cancel it"
@@ -151,7 +151,7 @@ def test_two_step_classifies_then_writes_the_ticket(tmp_path, monkeypatch):
 def test_no_ticket_call_for_flaky_or_unknown(tmp_path, monkeypatch):
     call, sent = _replies(json.dumps({"category": "environment", "confidence": 0.95,
                                       "root_cause": "DNS down", "evidence_used": [0]}))
-    monkeypatch.setattr(llm, "_call", call)
+    monkeypatch.setattr(llm, "_ask_model", call)
     assert agent.decide(_case(), _settings(tmp_path)).category == Category.environment
     assert len(sent) == 1
 
@@ -159,7 +159,7 @@ def test_no_ticket_call_for_flaky_or_unknown(tmp_path, monkeypatch):
 def test_one_step_asks_for_everything_at_once(tmp_path, monkeypatch):
     combined = {**json.loads(CLASSIFIED), **json.loads(FIELDS)}
     call, sent = _replies(json.dumps(combined))
-    monkeypatch.setattr(llm, "_call", call)
+    monkeypatch.setattr(llm, "_ask_model", call)
     v = agent.decide(_case(), _settings(tmp_path, two_step=False))
     assert v.expected_result == "200 and a refund" and len(sent) == 1
 
@@ -174,7 +174,7 @@ def _verdict(category, confidence):
 def test_borderline_verdict_is_voted_and_agreement_lifts_it(tmp_path, monkeypatch):
     call, sent = _replies(_verdict("test_bug", 0.55), _verdict("test_bug", 0.6),
                           _verdict("test_bug", 0.5), FIELDS)
-    monkeypatch.setattr(llm, "_call", call)
+    monkeypatch.setattr(llm, "_ask_model", call)
     v = agent.decide(_case(), _settings(tmp_path, investigate_steps=0))
     assert [s["temperature"] for s in sent[:3]] == [0, agent.VOTE_TEMPERATURE,
                                                     agent.VOTE_TEMPERATURE]
@@ -185,14 +185,14 @@ def test_borderline_verdict_is_voted_and_agreement_lifts_it(tmp_path, monkeypatc
 def test_split_vote_stays_below_the_threshold(tmp_path, monkeypatch):
     call, _ = _replies(_verdict("test_bug", 0.6), _verdict("product_bug", 0.6),
                        _verdict("flaky", 0.6))
-    monkeypatch.setattr(llm, "_call", call)
+    monkeypatch.setattr(llm, "_ask_model", call)
     v = agent.decide(_case(), _settings(tmp_path, investigate_steps=0))
     assert v.category == Category.unknown and v.agreement == pytest.approx(0.33, abs=0.01)
 
 
 def test_confident_verdict_is_not_voted(tmp_path, monkeypatch):
     call, sent = _replies(CLASSIFIED, FIELDS)
-    monkeypatch.setattr(llm, "_call", call)
+    monkeypatch.setattr(llm, "_ask_model", call)
     agent.decide(_case(), _settings(tmp_path))
     assert [s["temperature"] for s in sent] == [0, 0]
 
@@ -201,7 +201,7 @@ def test_confident_verdict_is_not_voted(tmp_path, monkeypatch):
 
 def test_same_prompt_is_answered_from_the_cache(tmp_path, monkeypatch):
     call, sent = _replies("first")
-    monkeypatch.setattr(llm, "_call", call)
+    monkeypatch.setattr(llm, "_ask_model", call)
     s = _settings(tmp_path)
     assert llm.complete("reader", s, "sys", "u", []) == ("first", 10)
     assert llm.complete("reader", s, "sys", "u", []) == ("first", 0)  # no call, no tokens
@@ -212,7 +212,7 @@ def test_same_prompt_is_answered_from_the_cache(tmp_path, monkeypatch):
 
 def test_sampled_calls_and_disabled_cache_always_call(tmp_path, monkeypatch):
     call, sent = _replies("a", "b", "c", "d")
-    monkeypatch.setattr(llm, "_call", call)
+    monkeypatch.setattr(llm, "_ask_model", call)
     s = _settings(tmp_path)
     llm.complete("reader", s, "sys", "u", [], temperature=0.7)
     llm.complete("reader", s, "sys", "u", [], temperature=0.7)
@@ -377,7 +377,7 @@ def test_test_source_never_reads_outside_the_repo(tmp_path):
 
 def test_reader_declares_the_test_file_when_it_sends_it(tmp_path, monkeypatch):
     call, _ = _replies(CLASSIFIED, FIELDS)
-    monkeypatch.setattr(llm, "_call", call)
+    monkeypatch.setattr(llm, "_ask_model", call)
     case = _case()
     case.evidence.append(Evidence(kind=EvidenceKind.test_source, summary="src", excerpt="x"))
     agent.decide(case, _settings(tmp_path))

@@ -1,6 +1,6 @@
 ---
 name: pr-quality
-description: Score a change or pull request in Tessella against SOLID, DRY, YAGNI, KISS and the import and structure rules, out of 10, with findings by file and line. Use before every commit, before opening or updating a pull request, and whenever asked to review code quality, readability, maintainability or "spaghetti code".
+description: Score a change or pull request in Tessella against SOLID, DRY, YAGNI, KISS, plain names and docstrings, and the import and structure rules, out of 12, with findings by file and line. Use before every commit, before opening or updating a pull request, and whenever asked to review code quality, readability, maintainability or "spaghetti code".
 ---
 
 # PR quality: a 10-point scale
@@ -29,7 +29,8 @@ venv/bin/python .claude/skills/pr-quality/measure.py --base HEAD   # uncommitted
 
 Rules measured: imports inside functions (PLC0415), complexity (C901), too many returns,
 branches, arguments or statements (PLR0911, PLR0912, PLR0913, PLR0915), simplifiable code
-(SIM), unused arguments (ARG) and commented-out code (ERA001). An import inside a function
+(SIM), unused arguments (ARG), commented-out code (ERA001), and public modules, classes,
+methods or functions with no docstring (D100 to D104, D106; in src/ only, a test's name says what it checks). An import inside a function
 is allowed only for an optional extra (see CLAUDE.md); say so in the finding instead of
 counting it.
 
@@ -44,32 +45,34 @@ finding with `file:line`, what is wrong, and the fix.
 | **Open/closed and dependencies (O, I, D)** | New behaviour plugs into existing seams; collaborators passed in | New `if kind == ...` chains where a registry exists (`READER`, `ORACLES`, model roles); reaching into another module's `_private` names; hard-wired globals that tests must patch |
 | **DRY** | No logic or literal repeated; existing helpers reused | Copy-pasted blocks with small edits; a new helper that duplicates one already in the codebase (grep for it); the same string, path or number in several places |
 | **YAGNI** | Only what the task needs | Parameters, options, config keys or branches nothing uses yet; abstractions with one caller "for later"; dead or commented-out code; leftovers the change made unused |
-| **KISS, readability and structure** | Short, flat, well-named code; imports at the top | Functions over ~40 lines, over ~5 parameters or nested over 3 deep; clever one-liners; vague names (`data`, `tmp`, `do_it`); imports inside functions (except optional extras); hidden state; error handling that swallows or hides failures |
+| **KISS and structure** | Short, flat code; imports at the top | Functions over ~40 lines, over ~5 parameters or nested over 3 deep; clever one-liners; imports inside functions (except optional extras); hidden state; error handling that swallows or hides failures |
+| **Names and docstrings** | A person new to the code understands every name and every docstring without reading the body | Abbreviations and initials (`ms`, `rec`, `cfg`, `d`, `tv`); vague or generic names (`data`, `tmp`, `do_it`, `_call`, `_send`, `handle`, `process`); a name that says how instead of what (`_raw`, `_Capture`); a module, class or function with no docstring, or one that repeats the name, uses jargon, or doesn't say what it returns or why it exists. Read every name the change adds or touches, and every function in a touched file that has no docstring |
 
-**Total out of 10.** Any new measured finding from step 2 that is not an allowed exception
+**Total out of 12.** Any new measured finding from step 2 that is not an allowed exception
 takes the matching criterion to at most 1.
 
 | Score | Verdict |
 |---|---|
-| 9 to 10 | Ready: commit or merge |
-| 7 to 8 | Fix the findings first, then score again |
-| 0 to 6 | Rework: the design needs to change, not just details |
+| 11 to 12 | Ready: commit or merge |
+| 8 to 10 | Fix the findings first, then score again |
+| 0 to 7 | Rework: the design needs to change, not just details |
 
 ## 4. Report
 
 Reply in this shape, nothing longer than it needs to be:
 
 ```text
-PR quality: 8/10 (fix first)
+PR quality: 9/12 (fix first)
   Single responsibility   2
   Open/closed, deps       2
   DRY                     1   src/tessella/foo.py:42 repeats the URL building in bar.py:17; call bar.url()
   YAGNI                   2
   KISS and structure      1   src/tessella/foo.py:88 import inside run(); move to the top
-Measured: 1 new finding (PLC0415 foo.py:88)
+  Names and docstrings    1   src/tessella/foo.py:12 `ms` and `_go()` say nothing; `model`, `_send_to_server()`, and a docstring
+Measured: 2 new findings (PLC0415 foo.py:88, D103 foo.py:12)
 ```
 
 Then, if asked to fix or if this skill runs before your own commit, fix every finding,
-re-run `measure.py` and the tests (`venv/bin/pytest`), and score again until it is 9 or 10.
+re-run `measure.py` and the tests (`venv/bin/pytest`), and score again until it is 11 or 12.
 Never lower the bar by editing the rules, adding `noqa` or `nosec` to silence a finding, or
 moving code around without simplifying it.

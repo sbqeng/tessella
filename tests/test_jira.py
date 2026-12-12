@@ -188,7 +188,7 @@ def test_jira_duplicates_scores_with_the_embedder_when_configured(monkeypatch):
     respx.get("https://x.atlassian.net/rest/api/3/search/jql").mock(return_value=_search_reply(
         ("KAN-3", "Promo codes do nothing"), ("KAN-5", "Login button misaligned")))
     # The failure and KAN-3 point the same way; KAN-5 does not.
-    monkeypatch.setattr(llm, "_embed", lambda ms, texts, allow: [[1, 0], [0.95, 0.05], [0, 1]])
+    monkeypatch.setattr(llm, "_embed_texts", lambda ms, texts, allow: [[1, 0], [0.95, 0.05], [0, 1]])
     settings = Settings(board="jira", jira=CFG, network={"allow": [*ALLOW, "localhost:11435"]},
                         models={"embedder": {"name": "nomic-embed-text"}})
     found = jira_duplicates(_case_with_draft(), settings)

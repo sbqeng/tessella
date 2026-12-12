@@ -1,15 +1,18 @@
-"""The only door to language models. Every call, local or cloud, goes through complete().
+"""The only way Tessella talks to a language model. Every call, local or cloud, goes through
+`complete` (a text reply), `complete_json` (a reply checked against a schema) or `embed`.
 
-Before a call it checks, in order:
-1. the role is configured (reader, vision, fixer);
-2. for a cloud model, every data class in the payload is allowed by the data policy;
+Before each call, `authorize_call` checks, in order:
+1. the role (reader, vision, fixer, embedder) is configured;
+2. for a cloud model, the data policy lets every kind of data in the call leave the network;
 3. the model's host is on the network allowlist;
-4. if the role says approve_each_call, a human approved this call.
-Every call is written to the audit log (where it went, which data classes, size, hash).
+4. if the role says approve_each_call, a person approved this call.
+Then the call is written to the audit log: where it went, which kinds of data, its size and hash.
 
 Local models (Ollama, llama.cpp server, vLLM, LM Studio) are called directly through net.py
-(integrations.local_llm). LiteLLM is only needed for cloud roles: `pip install tessella[llm]`.
-complete_json() adds schema-enforced replies with one repair retry.
+(`integrations/local_llm.py`). LiteLLM is only used for cloud roles: `pip install tessella[llm]`.
+LiteLLM makes its own HTTP calls, which do not go through net.client yet.
+
+Tests replace `_ask_model` and `_embed_texts`, so no test ever calls a model.
 """
 
 from __future__ import annotations
@@ -18,11 +21,10 @@ import base64
 import hashlib
 import json
 import mimetypes
-import re
 import threading
 import time
 from contextvars import ContextVar
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Callable
@@ -31,16 +33,19 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel
 
 from tessella import net
-from tessella.config import ModelSettings, Settings
+from tessella.config import OLLAMA_PROVIDERS, ModelSettings, Settings
 from tessella.integrations import local_llm, reply_cache, thinking
 
 
 class DataClass(StrEnum):
+    """A kind of data a model call carries. The data policy says which kinds may go to a
+    cloud model; everything else stays inside the network."""
+
     raw_logs = "raw_logs"
     stack_traces = "stack_traces"
     screenshots = "screenshots"
     test_data = "test_data"
-    evidence_excerpts = "evidence_excerpts"  # redacted log/stack lines gathered as evidence
+    evidence_excerpts = "evidence_excerpts"  # redacted log and stack lines gathered as evidence
     redacted_summary = "redacted_summary"  # titles, categories, one-line evidence summaries
     failing_test_file = "failing_test_file"
     diff_hunk = "diff_hunk"
@@ -48,66 +53,73 @@ class DataClass(StrEnum):
 
 
 class PolicyViolation(RuntimeError):
-    pass
+    """A model call the settings do not allow: the role is missing, the data may not leave,
+    the host is not allowed, or a person did not approve it."""
 
 
-# Hosts used when a cloud provider has no explicit base_url.
+# A function shown a one-line summary of a call; it returns True if a person approves it.
+Approver = Callable[[str], bool]
+
+# The host a cloud provider's API lives on, when the role gives no base_url.
 PROVIDER_HOSTS = {
     "anthropic": "api.anthropic.com",
     "openai": "api.openai.com",
     "gemini": "generativelanguage.googleapis.com",
     "mistral": "api.mistral.ai",
 }
+ROLES = ("reader", "vision", "fixer", "embedder")
+_RETRY_PROMPT = "Reply again with one JSON object only, matching the schema."
+_ERROR_CHARS = 400  # how much of a validation error the model is shown when asked to retry
 
-Approver = Callable[[str], bool]
+
+# --- Policy and audit --------------------------------------------------------------------
 
 
-def model_host(ms: ModelSettings) -> str | None:
-    if ms.base_url:
-        parts = urlsplit(ms.base_url)
+def model_host(model: ModelSettings) -> str | None:
+    """The host (with its port, if any) a role's calls go to, or None if it is not known."""
+    if model.base_url:
+        parts = urlsplit(model.base_url)
         return f"{parts.hostname}:{parts.port}" if parts.port else parts.hostname
-    return PROVIDER_HOSTS.get(ms.provider)
+    return PROVIDER_HOSTS.get(model.provider)
 
 
-def check(role: str, settings: Settings, data_classes: list[DataClass],
-          approver: Approver | None = None) -> ModelSettings:
-    """Raise PolicyViolation unless this call is allowed. Returns the role's settings."""
-    ms = settings.models.get(role)
-    if ms is None:
+def authorize_call(role: str, settings: Settings, data_classes: list[DataClass],
+                   approver: Approver | None = None) -> ModelSettings:
+    """The role's model settings, if this call is allowed. Raises PolicyViolation if not."""
+    model = settings.models.get(role)
+    if model is None:
         raise PolicyViolation(f"model role '{role}' is not configured")
-
-    if ms.is_cloud:
+    if model.is_cloud:
         blocked = [d for d in data_classes if not settings.data_policy.allows(d)]
         if blocked:
             raise PolicyViolation(
-                f"'{role}' is a cloud model; the data policy keeps {', '.join(blocked)} inside the network"
-            )
-
-    host = model_host(ms)
+                f"'{role}' is a cloud model; the data policy keeps {', '.join(blocked)} inside the network")
+    host = model_host(model)
     if host is None or not net.is_allowed(f"https://{host}", settings.network.allow):
         raise PolicyViolation(f"model host {host or '(unknown)'} is not in network.allow")
-
-    if ms.approve_each_call:
-        summary = f"{role} -> {ms.provider}/{ms.name} with {', '.join(data_classes)}"
+    if model.approve_each_call:
+        summary = f"{role} -> {model.provider}/{model.name} with {', '.join(data_classes)}"
         if approver is None or not approver(summary):
             raise PolicyViolation(f"call to '{role}' needs approval and was not approved")
-    return ms
+    return model
 
 
-def audit(settings: Settings, role: str, ms: ModelSettings, data_classes: list[DataClass],
-          payload: str, images: list[str], approved: bool) -> None:
+def write_audit_record(settings: Settings, role: str, model: ModelSettings,
+                       data_classes: list[DataClass], payload: str, images: list[str]) -> None:
+    """Add one line to the audit log for a call about to be made. The payload itself is kept
+    only if data_policy.audit_payloads is on; otherwise only its size and hash."""
     record = {
-        "at": datetime.now(timezone.utc).isoformat(),
+        "at": datetime.now(UTC).isoformat(),
         "role": role,
-        "location": "cloud" if ms.is_cloud else "local",
-        "provider": ms.provider,
-        "model": ms.name,
-        "host": model_host(ms),
+        "location": "cloud" if model.is_cloud else "local",
+        "provider": model.provider,
+        "model": model.name,
+        "host": model_host(model),
         "data_classes": [str(d) for d in data_classes],
         "chars": len(payload),
         "images": len(images),
         "sha256": hashlib.sha256(payload.encode()).hexdigest(),
-        "approved_by_human": approved,
+        "approved_by_human": model.approve_each_call,
     }
     if settings.data_policy.audit_payloads:
         record["payload"] = payload
@@ -117,35 +129,24 @@ def audit(settings: Settings, role: str, ms: ModelSettings, data_classes: list[D
         f.write(json.dumps(record) + "\n")
 
 
-def _image_part(path: str) -> dict:
-    mime = mimetypes.guess_type(path)[0] or "image/png"
-    data = base64.b64encode(Path(path).read_bytes()).decode()
-    return {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}}
+def describe_roles(settings: Settings) -> list[tuple[str, str]]:
+    """Each role and where it runs, e.g. ("reader", "ollama/qwen3.5 (local)"), for `tessella doctor`."""
+    out = []
+    for role in ROLES:
+        model = settings.models.get(role)
+        if model is None:
+            out.append((role, "not configured"))
+            continue
+        where = "cloud" if model.is_cloud else "local"
+        extra = ", asks before each call" if model.approve_each_call else ""
+        out.append((role, f"{model.provider}/{model.name} ({where}{extra})"))
+    return out
 
 
-OLLAMA_PROVIDERS = {"ollama", "ollama_chat"}
-_THINKING = re.compile(r"<think>.*?</think>\s*", re.S)
-
-
-def call_options(ms: ModelSettings, temperature: float = 0) -> dict:
-    """Keyword arguments for litellm.completion (cloud roles), including Ollama-only options."""
-    opts: dict = {"model": f"{ms.provider}/{ms.name}", "api_base": ms.base_url,
-                  "temperature": temperature, "timeout": ms.timeout_s}
-    if ms.provider in OLLAMA_PROVIDERS:
-        if ms.think is not None:
-            opts["think"] = ms.think
-        if ms.num_ctx:
-            opts["num_ctx"] = ms.num_ctx
-    return opts
-
-
-def strip_thinking(text: str) -> str:
-    """Drop a reasoning block some local models put before their answer."""
-    return _THINKING.sub("", text).strip()
-
+# --- Time spent waiting on models ----------------------------------------------------------
 
 _model_seconds = 0.0
-_seconds_lock = threading.Lock()
+_model_seconds_lock = threading.Lock()
 
 
 def model_seconds() -> float:
@@ -154,13 +155,22 @@ def model_seconds() -> float:
     return _model_seconds
 
 
+def _add_model_time(started: float) -> None:
+    global _model_seconds
+    with _model_seconds_lock:
+        _model_seconds += time.monotonic() - started
+
+
+# --- Recording calls for `tessella eval` ---------------------------------------------------
+
 # `tessella eval` sets this to a function that keeps every model call it makes, exactly as
 # sent and answered (evaluate.CallLog). None everywhere else, so triage records nothing.
-recorder: ContextVar[Callable[[dict], None] | None] = ContextVar("llm_recorder", default=None)
-_raw: ContextVar[tuple[str, str] | None] = ContextVar("llm_raw", default=None)
+eval_recorder: ContextVar[Callable[[dict], None] | None] = ContextVar("eval_recorder", default=None)
+# The last reply before its thinking was removed, and that thinking, for the eval recorder.
+_last_reply: ContextVar[tuple[str, str] | None] = ContextVar("last_reply", default=None)
 
 
-class _Capture:
+class _SilentThinking:
     """Collects a call's thinking without printing it, for the eval recorder. It stands in
     for a thinking.Call when --show-thinking is off."""
 
@@ -172,51 +182,19 @@ class _Capture:
         self.eval_tokens: int | None = None
 
     def think(self, text: str) -> None:
+        """Keep a piece of thinking as it arrives."""
         if text:
             self.parts.append(text)
 
     def answer(self) -> None:
-        pass
+        """The answer started; nothing to do when nothing is printed."""
+
+    def thoughts(self) -> list[str]:
+        return self.parts
 
 
-def _call(ms: ModelSettings, messages: list[dict], schema: dict | None = None,
-          temperature: float = 0, allow: list[str] | None = None) -> tuple[str, int]:
-    """The actual model call. Kept separate so tests can replace it. Local servers are
-    called directly through net.py; only cloud roles go through LiteLLM. With
-    --show-thinking the model's thinking is shown as it arrives (integrations.thinking)."""
-    watch = thinking.watch(ms)
-    capture = _Capture() if watch is None and recorder.get() is not None else None
-    try:
-        text, tokens = _send(ms, messages, schema, temperature, allow, watch or capture)
-    except Exception as exc:
-        if watch is not None:
-            watch.fail(exc)
-        raise
-    if watch is not None:
-        watch.finish(text, tokens)
-    if recorder.get() is not None:
-        parts = watch._parts if watch is not None else capture.parts
-        blocks = thinking._THINK_BLOCK.findall(text)
-        _raw.set((text, "\n".join(p.strip() for p in [*parts, *blocks] if p.strip())))
-    return strip_thinking(text), tokens
-
-
-def _send(ms: ModelSettings, messages: list[dict], schema: dict | None, temperature: float,
-          allow: list[str] | None, watch: thinking.Call | None) -> tuple[str, int]:
-    if not ms.is_cloud:
-        if watch is None:
-            return local_llm.chat(ms, messages, allow or [], schema=schema,
-                                  temperature=temperature)
-        return local_llm.chat(ms, messages, allow or [], schema=schema,
-                              temperature=temperature, watch=watch)
-    import litellm  # optional dependency, cloud roles only
-
-    resp = litellm.completion(messages=messages, **call_options(ms, temperature))
-    usage = getattr(resp, "usage", None)
-    return resp.choices[0].message.content or "", getattr(usage, "total_tokens", 0) or 0
-
-
-def _image_placeholder(path: str) -> str:
+def _image_description(path: str) -> str:
+    """What the eval log shows instead of an image: its file name, type and size."""
     try:
         size = f"{Path(path).stat().st_size} bytes"
     except OSError:
@@ -224,103 +202,172 @@ def _image_placeholder(path: str) -> str:
     return f"[image {Path(path).name}, {mimetypes.guess_type(path)[0] or 'image/png'}, {size}]"
 
 
-def _as_sent(messages: list[dict], images: list[str]) -> list[dict]:
-    """`messages` with each image replaced by a placeholder naming its file and size."""
+def _messages_without_images(messages: list[dict], images: list[str]) -> list[dict]:
+    """`messages` with each image replaced by a description, so the eval log stays readable."""
     out = []
     for m in messages:
         content = m["content"]
         if isinstance(content, list):
             pics = iter(images)
             content = [p if p.get("type") == "text"
-                       else {"type": "image", "placeholder": _image_placeholder(next(pics, "?"))}
+                       else {"type": "image", "placeholder": _image_description(next(pics, "?"))}
                        for p in content]
         out.append({**m, "content": content})
     return out
 
 
-def _record(rec: Callable[[dict], None], role: str, ms: ModelSettings, messages: list[dict],
-            images: list[str], schema: dict | None, **result) -> None:
-    rec({"role": role, "model": f"{ms.provider}/{ms.name}",
-         "schema": (schema or {}).get("title"), "messages": _as_sent(messages, images),
-         **result})
+def _record_for_eval(call: dict, **result) -> None:
+    """Hand one finished call to the eval recorder, if `tessella eval` is running."""
+    record = eval_recorder.get()
+    if record is None:
+        return
+    record({"role": call["role"], "model": f"{call['model'].provider}/{call['model'].name}",
+            "schema": (call["schema"] or {}).get("title"),
+            "messages": _messages_without_images(call["messages"], call["images"]), **result})
+
+
+# --- Calling the model ---------------------------------------------------------------------
+
+
+def litellm_options(model: ModelSettings, temperature: float = 0) -> dict:
+    """Keyword arguments for litellm.completion (cloud roles), including Ollama-only options."""
+    options: dict = {"model": f"{model.provider}/{model.name}", "api_base": model.base_url,
+                     "temperature": temperature, "timeout": model.timeout_s}
+    if model.provider in OLLAMA_PROVIDERS:
+        if model.think is not None:
+            options["think"] = model.think
+        if model.num_ctx:
+            options["num_ctx"] = model.num_ctx
+    return options
+
+
+def _send_to_server(model: ModelSettings, messages: list[dict], schema: dict | None,
+                    temperature: float, allow: list[str] | None,
+                    watch: thinking.Call | _SilentThinking | None) -> tuple[str, int]:
+    """Send the messages to a local server directly, or to a cloud model through LiteLLM.
+    Returns (reply text with any thinking still in it, tokens used)."""
+    if not model.is_cloud:
+        extra = {"watch": watch} if watch is not None else {}
+        return local_llm.chat(model, messages, allow or [], schema=schema,
+                              temperature=temperature, **extra)
+    import litellm  # noqa: PLC0415 - the llm extra, cloud roles only
+
+    response = litellm.completion(messages=messages, **litellm_options(model, temperature))
+    usage = getattr(response, "usage", None)
+    return response.choices[0].message.content or "", getattr(usage, "total_tokens", 0) or 0
+
+
+def _ask_model(model: ModelSettings, messages: list[dict], schema: dict | None = None,
+               temperature: float = 0, allow: list[str] | None = None) -> tuple[str, int]:
+    """One model call, with no policy check: `complete` does that first. Tests replace this
+    function. With --show-thinking the model's thinking is printed as it arrives."""
+    watch = thinking.watch(model)
+    silent = _SilentThinking() if watch is None and eval_recorder.get() is not None else None
+    try:
+        text, tokens = _send_to_server(model, messages, schema, temperature, allow, watch or silent)
+    except Exception as exc:
+        if watch is not None:
+            watch.fail(exc)
+        raise
+    if watch is not None:
+        watch.finish(text, tokens)
+    if eval_recorder.get() is not None:
+        parts = [*(watch or silent).thoughts(), *thinking.think_blocks(text)]
+        _last_reply.set((text, "\n".join(p.strip() for p in parts if p.strip())))
+    return thinking.strip_thinking(text), tokens
+
+
+def _image_message_part(path: str) -> dict:
+    """An image file as one part of a chat message (a base64 data URL)."""
+    mime = mimetypes.guess_type(path)[0] or "image/png"
+    data = base64.b64encode(Path(path).read_bytes()).decode()
+    return {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}}
+
+
+def _chat_messages(system: str, user: str, images: list[str], history: list[dict]) -> list[dict]:
+    """The system prompt, the user's message with its images, then any earlier turns."""
+    content: str | list[dict] = user
+    if images:
+        content = [{"type": "text", "text": user}, *(_image_message_part(p) for p in images)]
+    return [{"role": "system", "content": system}, {"role": "user", "content": content}, *history]
+
+
+def _cached_reply(settings: Settings, call: dict, temperature: float) -> tuple[str | None, str | None]:
+    """(cache key, cached reply). Only temperature-0 calls are cached: they answer the same
+    prompt the same way. No key when the cache is off."""
+    if not (settings.cache.enabled and temperature == 0):
+        return None, None
+    key = reply_cache.key(call["model"], call["messages"], call["schema"])
+    hit = reply_cache.get(settings.cache.path, key)
+    return key, hit[0] if hit is not None else None
+
+
+def _timed_call(settings: Settings, call: dict, temperature: float) -> tuple[str, int]:
+    """Ask the model, count the time spent waiting and report the call to the eval recorder."""
+    started = time.monotonic()
+    role_token = thinking.role.set(call["role"])
+    _last_reply.set(None)
+    try:
+        text, tokens = _ask_model(call["model"], call["messages"], schema=call["schema"],
+                                  temperature=temperature, allow=settings.network.allow)
+    except Exception as exc:
+        _record_for_eval(call, reply="", thinking="", tokens=0, cached=False,
+                         seconds=round(time.monotonic() - started, 2), error=f"{type(exc).__name__}: {exc}")
+        raise
+    finally:
+        thinking.role.reset(role_token)
+        _add_model_time(started)
+    raw, thought = _last_reply.get() or (text, "")
+    _record_for_eval(call, reply=raw, thinking=thought, tokens=tokens, cached=False,
+                     seconds=round(time.monotonic() - started, 2))
+    return text, tokens
 
 
 def complete(role: str, settings: Settings, system: str, user: str,
              data_classes: list[DataClass], images: list[str] | None = None,
              approver: Approver | None = None, schema: dict | None = None,
              temperature: float = 0, history: list[dict] | None = None) -> tuple[str, int]:
-    """Policy-checked, audited model call. Returns (reply_text, tokens_used).
+    """Ask the role's model and return (reply text, tokens used), after the policy check and
+    the audit record.
 
-    `schema` asks the server to constrain the reply to that JSON schema (local servers);
-    `history` appends earlier turns, e.g. a reply and the correction asked for it. A
-    temperature-0 call whose exact prompt was answered before is served from the reply
-    cache: no call is made, so nothing is audited and no tokens are spent."""
-    images = images or []
+    `schema` asks the server to keep the reply to that JSON schema (local servers). `history`
+    adds earlier turns, e.g. a reply and the correction asked for it. A temperature-0 call
+    whose exact prompt was answered before comes from the reply cache: no model is asked,
+    nothing is audited and no tokens are spent."""
+    images, history = images or [], history or []
     if images and DataClass.screenshots not in data_classes:
         data_classes = [*data_classes, DataClass.screenshots]
-    ms = thinking.effective(check(role, settings, data_classes, approver), role)
-
-    content: str | list[dict] = user
-    if images:
-        content = [{"type": "text", "text": user}, *(_image_part(p) for p in images)]
-    messages = [{"role": "system", "content": system}, {"role": "user", "content": content},
-                *(history or [])]
-
-    cache_key = None
-    if settings.cache.enabled and temperature == 0:
-        cache_key = reply_cache.key(ms, messages, schema)
-        hit = reply_cache.get(settings.cache.path, cache_key)
-        if hit is not None:
-            thinking.cached(ms)
-            if (rec := recorder.get()) is not None:
-                _record(rec, role, ms, messages, images, schema, reply=hit[0], thinking="",
-                        tokens=0, seconds=0.0, cached=True)
-            return hit[0], 0
-
-    sent = "\n".join([system, user, *(str(m["content"]) for m in history or [])])
-    audit(settings, role, ms, data_classes, sent, images, approved=ms.approve_each_call)
-    global _model_seconds
-    started = time.monotonic()
-    role_token = thinking.role.set(role)
-    rec = recorder.get()
-    _raw.set(None)
-    try:
-        text, tokens = _call(ms, messages, schema=schema, temperature=temperature,
-                             allow=settings.network.allow)
-    except Exception as exc:
-        if rec is not None:
-            _record(rec, role, ms, messages, images, schema, reply="", thinking="", tokens=0,
-                    seconds=round(time.monotonic() - started, 2), cached=False,
-                    error=f"{type(exc).__name__}: {exc}")
-        raise
-    finally:
-        thinking.role.reset(role_token)
-        with _seconds_lock:
-            _model_seconds += time.monotonic() - started
-    if rec is not None:
-        raw, thought = _raw.get() or (text, "")
-        _record(rec, role, ms, messages, images, schema, reply=raw, thinking=thought,
-                tokens=tokens, seconds=round(time.monotonic() - started, 2), cached=False)
+    model = thinking.effective(authorize_call(role, settings, data_classes, approver), role)
+    call = {"role": role, "model": model, "schema": schema, "images": images,
+            "messages": _chat_messages(system, user, images, history)}
+    cache_key, cached = _cached_reply(settings, call, temperature)
+    if cached is not None:
+        thinking.cached(model)
+        _record_for_eval(call, reply=cached, thinking="", tokens=0, seconds=0.0, cached=True)
+        return cached, 0
+    sent = "\n".join([system, user, *(str(m["content"]) for m in history)])
+    write_audit_record(settings, role, model, data_classes, sent, images)
+    text, tokens = _timed_call(settings, call, temperature)
     if cache_key is not None:
         reply_cache.put(settings.cache.path, cache_key, text, tokens)
     return text, tokens
 
 
-def json_object(text: str) -> str:
-    """The outermost {...} of a reply; models sometimes wrap JSON in prose or fences."""
+def outermost_json(text: str) -> str:
+    """The outermost {...} of a reply; models sometimes wrap JSON in prose or code fences."""
     return text[text.find("{"): text.rfind("}") + 1]
 
 
 def complete_json[T: BaseModel](role: str, settings: Settings, system: str, user: str,
-                  data_classes: list[DataClass], model: type[T],
-                  coerce: Callable[[dict], dict] | None = None, images: list[str] | None = None,
-                  approver: Approver | None = None,
-                  temperature: float = 0) -> tuple[T | None, str, int]:
-    """Ask for a reply that validates as `model`, with the model's JSON schema enforced by
-    the server where it can be. A reply that still fails validation gets one retry that
-    shows the model its own reply and the error. `coerce` repairs near-misses first (a list
-    where a string belongs, 80 for 0.8). Returns (parsed or None, last raw reply, tokens)."""
-    schema = model.model_json_schema()
+                                data_classes: list[DataClass], reply_type: type[T],
+                                coerce: Callable[[dict], dict] | None = None,
+                                images: list[str] | None = None, approver: Approver | None = None,
+                                temperature: float = 0) -> tuple[T | None, str, int]:
+    """Ask for a reply that validates as `reply_type`, with its JSON schema enforced by the
+    server where it can be. A reply that still fails validation gets one retry that shows the
+    model its own reply and the error. `coerce` repairs near-misses first (a list where a
+    string belongs, 80 for 0.8). Returns (parsed reply or None, last raw reply, tokens)."""
+    schema = reply_type.model_json_schema()
     history: list[dict] = []
     raw, total = "", 0
     for _ in range(2):
@@ -329,54 +376,38 @@ def complete_json[T: BaseModel](role: str, settings: Settings, system: str, user
                                history=history)
         total += tokens
         try:
-            data = json.loads(json_object(raw))
-            return model.model_validate(coerce(data) if coerce else data), raw, total
+            data = json.loads(outermost_json(raw))
+            return reply_type.model_validate(coerce(data) if coerce else data), raw, total
         except (ValueError, TypeError, AttributeError) as exc:  # ValidationError is a ValueError
             history = [{"role": "assistant", "content": raw},
-                       {"role": "user", "content": f"That reply was not valid: {str(exc)[:400]}\n"
-                        "Reply again with one JSON object only, matching the schema."}]
+                       {"role": "user", "content": f"That reply was not valid: {str(exc)[:_ERROR_CHARS]}\n"
+                                                   + _RETRY_PROMPT}]
     return None, raw, total
+
+
+# --- Embeddings ----------------------------------------------------------------------------
 
 
 def embed(settings: Settings, texts: list[str], data_classes: list[DataClass],
           approver: Approver | None = None) -> list[list[float]]:
-    """Policy-checked, audited embedding call with the `embedder` role. The failure text
-    it embeds is evidence, so the default data policy refuses a cloud embedder."""
-    ms = check("embedder", settings, data_classes, approver)
-    audit(settings, "embedder", ms, data_classes, "\n".join(texts), [],
-          approved=ms.approve_each_call)
-    global _model_seconds
+    """One vector per text from the `embedder` role, after the policy check and the audit
+    record. The failure text it embeds is evidence, so the default data policy refuses a
+    cloud embedder."""
+    model = authorize_call("embedder", settings, data_classes, approver)
+    write_audit_record(settings, "embedder", model, data_classes, "\n".join(texts), [])
     started = time.monotonic()
     try:
-        return _embed(ms, texts, settings.network.allow)
+        return _embed_texts(model, texts, settings.network.allow)
     finally:
-        with _seconds_lock:
-            _model_seconds += time.monotonic() - started
+        _add_model_time(started)
 
 
-def _embed(ms: ModelSettings, texts: list[str], allow: list[str]) -> list[list[float]]:
-    """The actual embedding call. Kept separate so tests can replace it."""
-    if not ms.is_cloud:
-        return local_llm.embed(ms, texts, allow)
-    import litellm  # optional dependency, cloud roles only
+def _embed_texts(model: ModelSettings, texts: list[str], allow: list[str]) -> list[list[float]]:
+    """One embedding call, with no policy check: `embed` does that first. Tests replace it."""
+    if not model.is_cloud:
+        return local_llm.embed(model, texts, allow)
+    import litellm  # noqa: PLC0415 - the llm extra, cloud roles only
 
-    resp = litellm.embedding(model=f"{ms.provider}/{ms.name}", input=texts, api_base=ms.base_url,
-                             timeout=ms.timeout_s)
-    return [d["embedding"] for d in resp.data]
-
-
-def describe_roles(settings: Settings) -> list[tuple[str, str]]:
-    """(role, 'provider/name (local|cloud)') for `tessella doctor`."""
-    out = []
-    for role in ("reader", "vision", "fixer", "embedder"):
-        ms = settings.models.get(role)
-        if ms is None:
-            out.append((role, "not configured"))
-        else:
-            where = "cloud" if ms.is_cloud else "local"
-            extra = ", asks before each call" if ms.approve_each_call else ""
-            out.append((role, f"{ms.provider}/{ms.name} ({where}{extra})"))
-    return out
-
-
-# TODO(v1): route LiteLLM's own HTTP (cloud roles) through net.client too.
+    response = litellm.embedding(model=f"{model.provider}/{model.name}", input=texts,
+                                 api_base=model.base_url, timeout=model.timeout_s)
+    return [d["embedding"] for d in response.data]
