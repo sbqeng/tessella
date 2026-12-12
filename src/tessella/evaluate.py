@@ -49,16 +49,22 @@ EVAL_RUNS = ".tessella/eval_runs"
 
 @dataclass
 class Golden:
+    """One expected answer: the failure it matches by name, its right category, and facts a good
+    diagnosis mentions."""
+
     match: str
     category: Category
     facts: list[str] = field(default_factory=list)
 
     def matches(self, case: Case) -> bool:
+        """Does this failure's title or test id contain the entry's match text?"""
         needle = self.match.lower()
         return needle in case.title.lower() or needle in case.test_id.lower()
 
 
 def load_golden(path: str | Path) -> list[Golden]:
+    """The entries of a golden file. Raises ValueError for an empty file or an entry without
+    match and category."""
     data = yaml.safe_load(Path(path).read_text()) or {}
     entries = data.get("cases") if isinstance(data, dict) else data
     if not entries:
@@ -102,26 +108,31 @@ class Graded:
 
     @property
     def correct(self) -> bool:
+        """Did the model pick the expected category?"""
         return self.got == self.expected
 
 
-def grade(g: Golden, v: Verdict | None, seconds: float, case: Case | None = None,
+def grade(golden: Golden, verdict: Verdict | None, seconds: float, case: Case | None = None,
           model: str = "", run: int = 1) -> Graded:
-    v = v or Verdict(category=Category.unknown, confidence=0.0, root_cause="no verdict")
-    r = Graded(g.match, g.category.value, v.category.value, v.confidence, seconds,
-               root_cause=v.root_cause[:200], evidence_used=list(v.evidence_used),
-               model=model, run=run)
+    """How one verdict scores against its golden entry: right or wrong, ticket fields filled,
+    facts mentioned."""
+    verdict = verdict or Verdict(category=Category.unknown, confidence=0.0, root_cause="no verdict")
+    graded = Graded(golden.match, golden.category.value, verdict.category.value, verdict.confidence,
+                    seconds, root_cause=verdict.root_cause[:200],
+                    evidence_used=list(verdict.evidence_used), model=model, run=run)
     if case is not None:
-        r.title, r.test_id, r.error = case.title, case.test_id, case.message[:200]
-    if r.correct and v.category in (Category.product_bug, Category.test_bug):
-        r.fields = sum(1 for f in TICKET_FIELDS if getattr(v, f).strip()) / len(TICKET_FIELDS)
-    if g.facts:
-        text = " ".join([v.root_cause, *(getattr(v, f) for f in TICKET_FIELDS)]).lower()
-        r.facts = sum(1 for f in g.facts if f.lower() in text) / len(g.facts)
-    return r
+        graded.title, graded.test_id, graded.error = case.title, case.test_id, case.message[:200]
+    if graded.correct and verdict.category in (Category.product_bug, Category.test_bug):
+        filled = sum(1 for f in TICKET_FIELDS if getattr(verdict, f).strip())
+        graded.fields = filled / len(TICKET_FIELDS)
+    if golden.facts:
+        text = " ".join([verdict.root_cause, *(getattr(verdict, f) for f in TICKET_FIELDS)]).lower()
+        graded.facts = sum(1 for f in golden.facts if f.lower() in text) / len(golden.facts)
+    return graded
 
 
 def _mean(xs: list[float]) -> float | None:
+    """The average, rounded, or None for no values."""
     return round(sum(xs) / len(xs), 3) if xs else None
 
 
@@ -152,6 +163,9 @@ def metrics(results: list[Graded], runs: int) -> dict:
 
 @dataclass
 class EvalResult:
+    """One model's results on the golden file: its metrics, each graded answer and every call it
+    made."""
+
     model: str
     metrics: dict
     results: list[Graded]
@@ -169,11 +183,13 @@ class CallLog:
         self.tag: dict = {}
 
     def add(self, call: dict) -> None:
+        """Keep one model call, tagged with the failure and run it belongs to."""
         self.calls.append({"at": datetime.now(UTC).isoformat(timespec="seconds"), **self.tag,
                            **call})
 
 
 def _with_reader(settings: Settings, name: str | None) -> Settings:
+    """A copy of the settings with the reader model swapped for `name`."""
     s = settings.model_copy(deep=True)
     if name:
         s.models.reader.name = name
@@ -254,6 +270,7 @@ def write_calls(results: list[EvalResult], folder: str | Path = EVAL_RUNS) -> li
 
 def append_history(results: list[EvalResult], golden_path: str | Path, runs: int,
                    path: str | Path = HISTORY) -> None:
+    """Add each model's metrics to the eval history file, with the prompt version."""
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     at = datetime.now(UTC).isoformat(timespec="seconds")
@@ -265,6 +282,7 @@ def append_history(results: list[EvalResult], golden_path: str | Path, runs: int
 
 
 def as_json(results: list[EvalResult]) -> str:
+    """The results as JSON, for `tessella eval --json`."""
     return json.dumps([{"model": r.model, "metrics": r.metrics, "missing": r.missing,
                         "prompt_version": prompt_version(), "calls_file": r.calls_path,
                         "results": [asdict(g) | {"correct": g.correct} for g in r.results]}

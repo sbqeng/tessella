@@ -17,10 +17,12 @@ EXTRA_MODULES = {"llm": "litellm", "queue": "fastapi", "vision": "PIL"}
 
 
 def _extra_installed(extra: str) -> bool:
+    """Is this optional part of Tessella installed?"""
     return importlib.util.find_spec(EXTRA_MODULES[extra]) is not None
 
 
 def _install_extra(console: Console, extra: str) -> None:
+    """Offer to pip install an optional part that is missing."""
     if _extra_installed(extra):
         return
     if not Confirm.ask(f"Install tessella[{extra}]?", default=True):
@@ -55,61 +57,64 @@ def _ask_model(console: Console, role: str, default_name: str = "qwen3.5:4b") ->
     return model, False
 
 
-def _render_yaml(a: dict) -> str:
+def _render_yaml(answers: dict) -> str:
+    """tessella.yaml from the answers to the setup questions."""
     lines = [
         "# Written by `tessella init`. Secrets always come from environment variables.",
         "inputs:",
-        f"  reports: {a['reports']!r}",
-        f"  traces: {a['traces']!r}",
+        f"  reports: {answers['reports']!r}",
+        f"  traces: {answers['traces']!r}",
         "  repo: .",
         "",
         "models:",
         "  reader:",
-        f"    provider: {a['reader']['provider']}",
-        f"    name: {a['reader']['name']}",
+        f"    provider: {answers['reader']['provider']}",
+        f"    name: {answers['reader']['name']}",
     ]
-    if "base_url" in a["reader"]:
-        lines.append(f"    base_url: {a['reader']['base_url']}")
-    if a.get("vision"):
-        lines += ["  vision:", f"    provider: {a['vision']['provider']}", f"    name: {a['vision']['name']}"]
-        if "base_url" in a["vision"]:
-            lines.append(f"    base_url: {a['vision']['base_url']}")
+    if "base_url" in answers["reader"]:
+        lines.append(f"    base_url: {answers['reader']['base_url']}")
+    if answers.get("vision"):
+        lines += ["  vision:", f"    provider: {answers['vision']['provider']}", f"    name: {answers['vision']['name']}"]
+        if "base_url" in answers["vision"]:
+            lines.append(f"    base_url: {answers['vision']['base_url']}")
     lines += [
         "",
         "rerun:",
-        f"  command: {a['rerun_command']!r}",
-        f"  attempts: {a['rerun_attempts']}",
+        f"  command: {answers['rerun_command']!r}",
+        f"  attempts: {answers['rerun_attempts']}",
         "",
     ]
-    if a.get("ollama_enabled"):
+    if answers.get("ollama_enabled"):
         lines += [
             "ollama:",
             "  enabled: true",
-            f"  port: {a['ollama_port']}",
-            f"  models_dir: {a['ollama_models_dir']!r}",
+            f"  port: {answers['ollama_port']}",
+            f"  models_dir: {answers['ollama_models_dir']!r}",
             "",
         ]
-    else:  # on by default; this config uses a global Ollama or no local model
+    else:  # on by default; this config uses answers global Ollama or no local model
         lines += ["ollama:", "  enabled: false", ""]
-    if a.get("board"):
-        lines.append(f"board: {a['board']}")
-        if a["board"] == "jira":
-            j = a["jira"]
+    if answers.get("board"):
+        lines.append(f"board: {answers['board']}")
+        if answers["board"] == "jira":
+            j = answers["jira"]
             lines.append(f"jira: {{ url: {j['url']}, project: {j['project']}, token_env: {j['token_env']} }}")
-        elif a["board"] == "github":
-            g = a["github"]
+        elif answers["board"] == "github":
+            g = answers["github"]
             labels = f", labels: {g['labels']!r}" if g.get("labels") else ""
             lines.append(f"github: {{ repo: {g['repo']}, token_env: {g['token_env']}{labels} }}")
         lines.append("")
     lines += [
         "network:",
-        f"  allow: {a['network_allow']!r}",
+        f"  allow: {answers['network_allow']!r}",
         "",
     ]
     return "\n".join(lines)
 
 
 def run(target: Path | None = None) -> None:
+    """`tessella init`: ask the setup questions, write tessella.yaml, and install and pull what
+    it needs."""
     console = Console()
     target = target or Path("tessella.yaml")
     if target.exists() and not Confirm.ask(f"Overwrite existing {target}?", default=False):

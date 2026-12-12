@@ -4,7 +4,7 @@ input says whether it was measured, calibrated or assumed (see `timevalue`)."""
 from __future__ import annotations
 
 from tessella.report import timevalue
-from tessella.report.text import esc, hours, mins
+from tessella.report.text import escape_html, hours, minutes_number
 from tessella.words import plural
 
 
@@ -12,7 +12,7 @@ def _basis(kind: str, detail: str = "") -> str:
     """A label that says where a number came from. Text, not just colour."""
     names = {"measured": "Measured", "calibrated": "Calibrated", "assumed": "Assumed",
              "partly": "Partly measured"}
-    tail = f' <span class="why">{esc(detail)}</span>' if detail else ""
+    tail = f' <span class="why">{escape_html(detail)}</span>' if detail else ""
     return f'<span class="basis b-{kind}">{names[kind]}</span>{tail}'
 
 
@@ -23,14 +23,17 @@ _CALIBRATE = ("Replace the assumed time with your team's own: run <code>tessella
 
 
 def _small(n: int) -> str:
+    """A note when a median comes from fewer samples than make it steady."""
     return " (small sample)" if 0 < n < timevalue.SMALL_SAMPLE else ""
 
 
 def _manual_basis(src: str, n: int) -> str:
+    """Where a manual time comes from: calibrated (with its sample count) or assumed."""
     return _basis("calibrated", f"median of {n} timed{_small(n)}") if src == "calibrated" else _basis("assumed")
 
 
 def _review_basis(r: dict) -> str:
+    """Where the review time comes from: measured, partly measured, or assumed."""
     if r["src"] == "measured":
         return _basis("measured", f"median {r['median_s'] / 60:.1f} min each")
     if r["src"] == "partly measured":
@@ -49,22 +52,24 @@ def _avoid_rows(b: dict, c: dict, a: dict) -> str:
               "other", a["repeat_min"])]
     rows = "".join(
         f'<tr data-count="{count}" data-rate="{rate}" data-kind="avoid">'
-        f'<td>{label} \u00d7 <span data-rate-text="{rate}">{mins(rates[rate][0])}</span> min</td>'
-        f'<td class="num" data-cell>{mins(minutes)}</td><td>{rates[rate][1]}</td></tr>'
+        f'<td>{label} \u00d7 <span data-rate-text="{rate}">{minutes_number(rates[rate][0])}</span> min</td>'
+        f'<td class="num" data-cell>{minutes_number(minutes)}</td><td>{rates[rate][1]}</td></tr>'
         for count, label, rate, minutes in kinds if count)
     return rows or '<tr><td colspan="3" class="dim">Nothing finished yet.</td></tr>'
 
 
 def _review_row(r: dict) -> str:
+    """The ledger line for time spent reviewing."""
     if not r["n"]:
         return '<tr><td colspan="3" class="dim">No reviews recorded yet.</td></tr>'
     untimed_text = f", {r['untimed']} estimated" if r["untimed"] else ""
     return (f'<tr><td>{plural(r["n"], "review")}: {r["timed"]} timed{untimed_text}</td>'
-            f'<td class="num" data-cell-review>\u2212{mins(r["total_min"])}</td>'
+            f'<td class="num" data-cell-review>\u2212{minutes_number(r["total_min"])}</td>'
             f'<td>{_review_basis(r)}</td></tr>')
 
 
 def _field(label: str, kind: str, step: str, value: float) -> str:
+    """An input for one assumed number the reader may change on the page."""
     return (f'<label>{label}<input type="number" min="0" step="{step}" inputmode="numeric" '
             f'data-assume="{kind}" value="{value:g}"></label>')
 
@@ -87,6 +92,7 @@ def _adjust(b: dict, c: dict, r: dict) -> str:
 
 
 def _notes(tv: dict, c: dict, r: dict) -> list[str]:
+    """Notes under the ledger: run time, duplicates avoided, rejected and open drafts."""
     comp = tv["compute"]
     if comp["timed_runs"]:
         share = (f", {comp['model_seconds'] / comp['seconds']:.0%} of it waiting on models"
@@ -101,7 +107,7 @@ def _notes(tv: dict, c: dict, r: dict) -> list[str]:
                      "an existing one. Real, but not given a price, so not in the hours above.")
     if c["rejected"]:
         notes.append(f"{plural(c['rejected'], 'rejected draft')} earned no credit; reviewing "
-                     f"{'it' if c['rejected'] == 1 else 'them'} took {mins(r['rejected_min'])} min, "
+                     f"{'it' if c['rejected'] == 1 else 'them'} took {minutes_number(r['rejected_min'])} min, "
                      "which is already in the review time.")
     if c["open"]:
         notes.append(f"{plural(c['open'], 'cluster')} still open earn nothing until someone "
@@ -110,6 +116,7 @@ def _notes(tv: dict, c: dict, r: dict) -> list[str]:
 
 
 def _ctas(b: dict, c: dict, r: dict) -> str:
+    """What would replace an assumed number with a measured one."""
     ctas = [_CALIBRATE] if any(_uses_assumed_manual_time(b, c)) else []
     if r["src"] in ("assumed", "partly measured", "none"):
         ctas.append("Review times are recorded when you review drafts in <code>tessella queue</code>.")
@@ -117,6 +124,7 @@ def _ctas(b: dict, c: dict, r: dict) -> str:
 
 
 def _how(cap_min: float) -> str:
+    """How the figure is counted, folded away under the ledger."""
     return (
         "<details><summary>How this is counted</summary>"
         "<p>Net = manual work avoided minus time spent reviewing.</p>"
@@ -132,12 +140,15 @@ def _how(cap_min: float) -> str:
 
 
 def _badge(tv: dict) -> str:
+    """Which inputs are still assumed, or that none are."""
     if tv["assumed"]:
-        return f'<p class="badge">Still assumed: {esc(", ".join(tv["assumed"]))}.</p>'
+        return f'<p class="badge">Still assumed: {escape_html(", ".join(tv["assumed"]))}.</p>'
     return '<p class="badge good">Every input is measured or timed by your team.</p>'
 
 
 def time_saved(data: dict) -> str:
+    """The time-saved panel: the net figure, the ledger of work avoided against review time, and
+    where each number comes from."""
     tv = data["time"]
     if not tv["has_data"]:
         return _NOTHING_YET
@@ -146,18 +157,18 @@ def time_saved(data: dict) -> str:
              f'data-timed-total="{r["timed_total_min"]:.4f}" data-untimed="{r["untimed"]}" '
              f'data-review-each="{r["each_min"]:.4f}"')
     total_row = (f'<tr class="net"><td>Net time saved</td><td class="num" id="l-net">'
-                 f'{mins(tv["net_min"])}</td><td></td></tr>')
+                 f'{minutes_number(tv["net_min"])}</td><td></td></tr>')
     return (
         f'<div id="saved" {attrs}>'
         '<div class="split2 saved-split"><div>'
-        f'<p class="big"><span id="saved-out">{esc(hours(tv["net_min"]))}</span></p>'
+        f'<p class="big"><span id="saved-out">{escape_html(hours(tv["net_min"]))}</span></p>'
         '<p class="sub">net, after the time spent reviewing</p>'
         f"{_badge(tv)}</div><div>"
         '<div class="scroll"><table class="ledger"><tbody>'
         f'<tr class="head"><td>Manual work avoided</td><td class="num" id="l-avoid">'
-        f'{mins(a["total_min"])}</td><td></td></tr>{_avoid_rows(b, c, a)}'
+        f'{minutes_number(a["total_min"])}</td><td></td></tr>{_avoid_rows(b, c, a)}'
         f'<tr class="head"><td>Review time spent</td><td class="num" id="l-review">'
-        f'\u2212{mins(r["total_min"])}</td><td></td></tr>{_review_row(r)}'
+        f'\u2212{minutes_number(r["total_min"])}</td><td></td></tr>{_review_row(r)}'
         f"{total_row}</tbody></table></div>"
         '<p class="note">Minutes. Each line says where its number came from.</p>'
         f"</div></div>{_adjust(b, c, r)}{_ctas(b, c, r)}"

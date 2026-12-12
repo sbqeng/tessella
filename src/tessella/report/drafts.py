@@ -162,6 +162,7 @@ def _search_jira(case: Case, online: Online) -> str | None:
 
 
 def _button(url: str, label: str, hint: str, primary: bool = False) -> str:
+    """A link styled as a button, opening in a new tab."""
     return (f'<a{" class=go" if primary else ""} href="{escape(url, quote=True)}" title="{escape(hint)}" '
             f'target="_blank" rel="noopener">{escape(label)}</a>')
 
@@ -175,12 +176,14 @@ def _actions(case: Case, run: str | None, base: str, online: Online | None = Non
     online = online or Online()
 
     def local(key: str) -> str | None:
+        """A link to this decision on the team's own review queue, or None when there is none."""
         if not base:
             return None
         return (f"{base}/review?run={quote(run or '', safe='')}&case={quote(case.id, safe='')}"
                 f"&decide={quote(key, safe=':')}")
 
     def record(action: str, reason: str = "") -> str | None:
+        """The link that records a decision: a commit on GitHub, else the team's review queue."""
         return _commit_decision(case, action, reason, online) or local(f"{action}:{reason}" if reason else action)
 
     buttons, found = [], ""
@@ -218,6 +221,7 @@ def _actions(case: Case, run: str | None, base: str, online: Online | None = Non
 
 def _section(case: Case, row: dict, run: str | None, base: str = "",
              online: Online | None = None) -> str:
+    """One failure's section of the drafts page: the ticket fields and the decision buttons."""
     v, d = case.verdict, case.draft
     kind = _LABEL.get(str(v.category), "Not analysed") if v else "Not analysed"
     sure = f", {v.confidence:.0%} sure" if v and v.confidence else ""

@@ -15,7 +15,7 @@ from tessella.config import Settings
 from tessella.memory.store import Store
 from tessella.models import Action, Case, EvidenceKind
 from tessella.report import timevalue
-from tessella.report.text import safe_url, when
+from tessella.report.text import safe_url, readable_time
 
 # Order is the colour order (see the CSS tokens); "none" means no verdict yet.
 CATEGORIES = ["product_bug", "test_bug", "flaky", "environment", "test_data", "unknown", "none"]
@@ -45,6 +45,8 @@ def _read_audit(path: Path) -> list[dict]:
 
 
 def _models(records: list[dict], settings: Settings) -> dict:
+    """Model calls from the audit log grouped by role, model and where it ran, with the data
+    policy, for the Models panel."""
     groups: dict[tuple, dict] = {}
     for r in records:
         key = (r.get("role", "?"), r.get("model", "?"), r.get("location", "?"), r.get("host", "?"))
@@ -111,6 +113,7 @@ def _compare(runs: list[dict], titles: dict[str, str], states: dict[str, str]) -
     now_, before = set(last["detail"]), set(prev["detail"])
 
     def rows(sigs, source):
+        """The clusters in `sigs` as table rows, the most failures first."""
         return [{"signature": sig, "title": titles.get(sig, sig[:8]), "failures": source[sig],
                  "state": states.get(sig, "open")}
                 for sig in sorted(sigs, key=lambda x: (-source[x], x))]
@@ -166,7 +169,7 @@ def _details(clusters: list[dict], runs: list[dict], review_s: dict[str, float],
                               "cited": i in cited}
                              for i, e in enumerate(lead.evidence[:8])],
                 "state": c["state"], "reason": c["reason"], "by": c["by"],
-                "decided": when(c["decided_at"]) if c["decided_at"] else "",
+                "decided": readable_time(c["decided_at"]) if c["decided_at"] else "",
                 "review_s": review_s.get(c["signature"]),
                 "ticket": c["ticket_key"], "url": safe_url(c["ticket_url"]),
                 "outcome": (outcomes_mod.LABELS[outcome["outcome"]] + (
@@ -205,6 +208,7 @@ def _board(runs: list[dict], by_sig: dict[str, list[Case]], decisions: dict) -> 
              for sig in latest + older}
 
     def view(sigs):
+        """A triage-shaped view of these clusters, so board.classify can be reused."""
         return SimpleNamespace(clusters={sig: [leads[sig]] for sig in sigs}, jira_matches={},
                                decisions={sig: decisions[sig] for sig in sigs if sig in decisions})
 
@@ -269,6 +273,7 @@ def _agreement(approved: list[dict], rejected: list[dict]) -> dict:
 def _evidence_stats(judged: list[dict]) -> dict:
     """How well the judged clusters' verdicts are backed."""
     def share(pred) -> float | None:
+        """The share of judged clusters whose lead case passes the test, or None."""
         return round(sum(1 for c in judged if pred(c["lead"])) / len(judged), 3) if judged else None
 
     return {
@@ -292,6 +297,7 @@ def _groups(clusters: list[dict]) -> dict[str, list[dict]]:
 
 
 def _totals(n_fail: int, clusters: list[dict], g: dict[str, list[dict]]) -> dict:
+    """The counts the page's headline and funnel are built from."""
     drafted, approved = g["drafted"], g["approved"]
     return {
         "failures": n_fail, "clusters": len(clusters), "judged": len(g["judged"]),
@@ -335,6 +341,7 @@ def _time(store: Store, clusters: list[dict], runs: list[dict]) -> tuple[dict, d
 
 def build(settings: Settings, store: Store, now: datetime | None = None,
           project: str | None = None) -> dict:
+    """Everything the page shows, built from the store and the audit log, as a plain dict."""
     now = now or datetime.now()
     cases = store.all_cases()
     decisions = dict(store.all_decisions())  # latest wins

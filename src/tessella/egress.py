@@ -29,6 +29,7 @@ attempts: list[str] = []  # every refused destination, in order
 
 
 def _loopback(host: str) -> bool:
+    """Is this host this machine (localhost, 127.0.0.1, ::1 or any loopback address)?"""
     if host.lower() in LOOPBACK or host == "":
         return True
     try:
@@ -38,17 +39,21 @@ def _loopback(host: str) -> bool:
 
 
 def _allowed(host: str, port: int | None = None) -> bool:
+    """May offline mode let a connection to this host (and port) through?"""
     allow = _state["allow"]
     return _loopback(host) or host in allow or (port is not None and f"{host}:{port}" in allow)
 
 
 def _refuse(target: str) -> None:
+    """Remember the attempt and refuse it."""
     with _lock:
         attempts.append(target)
     raise EgressBlocked(f"offline mode: connection to {target} refused")
 
 
 def _hook(event: str, args: tuple) -> None:
+    """The audit hook: refuse socket connections and DNS lookups that offline mode does not
+    allow."""
     if not _state["active"]:
         return
     if event == "socket.connect":
@@ -100,13 +105,16 @@ def enable(allow: list[str] | None = None) -> None:
 
 
 def disable() -> None:
+    """Make the hook let everything through again (it cannot be removed). For tests."""
     _state["active"] = False
     os.environ.pop(ENV, None)
 
 
 def active() -> bool:
+    """Is offline mode on?"""
     return _state["active"]
 
 
 def requested() -> bool:
+    """Did the environment ask for offline mode (TESSELLA_OFFLINE)?"""
     return os.environ.get(ENV, "").strip().lower() in ("1", "true", "yes", "on")

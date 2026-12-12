@@ -31,6 +31,7 @@ def candidates(store: Store) -> list[Case]:
     seen = store.shown_ids()
 
     def rank(members: list[Case]) -> tuple:
+        """Sort key: clusters never shown and never decided first, then the biggest."""
         sig = members[0].signature
         return (any(m.id in seen for m in members), sig in decided, -len(members), sig)
 

@@ -67,6 +67,7 @@ def baseline(samples: list[dict]) -> dict:
 
 
 def _p90(values: list[float]) -> float:
+    """The 90th percentile of the values."""
     ordered = sorted(values)
     return ordered[max(0, math.ceil(0.9 * len(ordered)) - 1)]
 

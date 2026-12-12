@@ -20,6 +20,7 @@ def report_dirs(settings: Settings) -> list[Path]:
 
 
 def _name(folder: Path) -> str:
+    """What to call a report in the navbar, from its folder name."""
     name = folder.name.lower()
     if "allure" in name:
         return "Allure report"

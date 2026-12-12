@@ -22,7 +22,7 @@ from tessella.report import cases, panels
 from tessella.report.data import build
 from tessella.report.panels import PANELS, TABS, panel
 from tessella.report.saved import time_saved
-from tessella.report.text import esc, when
+from tessella.report.text import escape_html, readable_time
 
 __all__ = ["PANELS", "SUMMARY_PANELS", "TABS", "VIEWS", "build", "render", "write"]
 
@@ -35,10 +35,11 @@ SUMMARY_PANELS = ("saved", "outcomes", "funnel", "trust", "runs", "models")
 
 
 def _tabs(shown: list[tuple[str, str]]) -> str:
+    """The tab buttons for the tabs that have at least one shown panel."""
     ids = {pid for pid, _ in shown}
     buttons = "".join(
         f'<button type="button" role="tab" id="tab-{tid}" data-tab-btn="{tid}" '
-        f'aria-selected="{"true" if i == 0 else "false"}">{esc(label)}</button>'
+        f'aria-selected="{"true" if i == 0 else "false"}">{escape_html(label)}</button>'
         for i, (tid, label, pids) in enumerate(TABS) if ids & set(pids))
     return f'<nav class="tabs" role="tablist" aria-label="Report sections">{buttons}</nav>'
 
@@ -55,7 +56,7 @@ def _where(data: dict) -> str:
     if data["runs"] or not data["clusters"]:
         return ""
     return ('<p class="stale"><b>No triage has run in this folder.</b> These failures are left over '
-            f'from an earlier import. You are looking at <code>{esc(data["folder"])}</code>. Run '
+            f'from an earlier import. You are looking at <code>{escape_html(data["folder"])}</code>. Run '
             "<code>tessella triage</code> in your project's folder, or "
             "<code>tessella review</code> with a CI run's link.</p>")
 
@@ -76,7 +77,7 @@ def render(data: dict, live: bool = False, view: str = "full", csrf: str | None 
                                 "nothing known is filed twice. Select a test for its evidence.",
                                 cases.failures(data, live)),
         "funnel": lambda: panel("funnel", "All runs: how much of the noise became something a person had "
-                                 "to read.", funnel_body, esc(funnel_take)),
+                                 "to read.", funnel_body, escape_html(funnel_take)),
         "saved": lambda: panel("saved", "What reviewing Tessella's work cost, against what doing "
                                 "the same work by hand would have.", time_saved(data)),
         "trust": lambda: panel("trust", "How often a person approved what Tessella drafted.",
@@ -88,7 +89,7 @@ def render(data: dict, live: bool = False, view: str = "full", csrf: str | None 
                                   compare_body, compare_take),
         "runs": lambda: panel("runs", "One row per triage. Clusters that return run after run "
                                "are the ones worth fixing at the source.", runs_body,
-                               esc(runs_take)),
+                               escape_html(runs_take)),
         "evidence": lambda: panel("evidence", "A verdict has to cite evidence that was collected "
                                    "before the model ran.", panels.evidence(data)),
         "models": lambda: panel("models", "Every model call, from the audit log. Local means it "
@@ -101,32 +102,32 @@ def render(data: dict, live: bool = False, view: str = "full", csrf: str | None 
     shown_panels = "".join(all_panels[pid]() for pid, _ in shown)
     controls = "".join(
         f'<li data-panel-row="{pid}"><label><input type="checkbox" data-show="{pid}" checked> '
-        f'{esc(title)}</label><span class="mv">'
-        f'<button type="button" data-move="up" data-for="{pid}" aria-label="Move {esc(title)} up">Up</button>'
-        f'<button type="button" data-move="down" data-for="{pid}" aria-label="Move {esc(title)} down">Down</button>'
+        f'{escape_html(title)}</label><span class="mv">'
+        f'<button type="button" data-move="up" data-for="{pid}" aria-label="Move {escape_html(title)} up">Up</button>'
+        f'<button type="button" data-move="down" data-for="{pid}" aria-label="Move {escape_html(title)} down">Down</button>'
         "</span></li>" for pid, title in shown)
     sections = {
-        "title": (f'Tessella summary for {esc(data["project"])}' if view == "management"
-                  else f'Tessella report for {esc(data["project"])}'),
+        "title": (f'Tessella summary for {escape_html(data["project"])}' if view == "management"
+                  else f'Tessella report for {escape_html(data["project"])}'),
         "view": view,
         "summary": ",".join(SUMMARY_PANELS),
         "details": _json_for_script(data["details"] if view == "full" else {}),
-        "project": esc(data["project"]),
-        "generated": esc(when(data["generated_at"])),
-        "source": f'<code title="{esc(data["source"])}">{esc(data["folder"])}</code>',
+        "project": escape_html(data["project"]),
+        "generated": escape_html(readable_time(data["generated_at"])),
+        "source": f'<code title="{escape_html(data["source"])}">{escape_html(data["folder"])}</code>',
         "headline": (cases.action(data["board"]) if view == "full" and data["board"]["has"]
                      else panels.headline(t, data["time"])),
         "kpis": cases.kpis(data) if view == "full" else "",
         "tabs": _tabs(shown) if view == "full" else "",
-        "nav": ((f'<span class="who">Signed in as <strong>{esc(reviewer)}</strong></span>' if reviewer else "")
-                + "".join(f'<a class="navlink" href="{esc(r["url"])}" target="_blank" rel="noopener">'
-                          f'{esc(r["name"])} &#8599;</a>' for r in links or [])),
+        "nav": ((f'<span class="who">Signed in as <strong>{escape_html(reviewer)}</strong></span>' if reviewer else "")
+                + "".join(f'<a class="navlink" href="{escape_html(r["url"])}" target="_blank" rel="noopener">'
+                          f'{escape_html(r["name"])} &#8599;</a>' for r in links or [])),
         "stale": _where(data) if view == "full" else "",
         "board_json": json.dumps(data["board_name"] or ""),
         "live": "true" if live else "false",
         # The queue's form token, so the live board can record a decision. Only the queue
         # serves this, and only on its own origin: another site cannot read the page.
-        "csrf": esc(csrf) if live and csrf and view == "full" else "",
+        "csrf": escape_html(csrf) if live and csrf and view == "full" else "",
         "footer": ("Served from this machine: screenshots come from it and decisions stay on it "
                    "until you file a ticket. Nothing is fetched from elsewhere." if live else
                    "Nothing on this page was fetched. It is one file with no scripts or fonts from "
@@ -141,6 +142,7 @@ def render(data: dict, live: bool = False, view: str = "full", csrf: str | None 
 
 
 def write(settings: Settings, out: Path, view: str = "full") -> Path:
+    """Build the page from the store and write it to `out`. Returns the path."""
     data = build(settings, Store(settings.storage.path))
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(render(data, view=view), encoding="utf-8")

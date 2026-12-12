@@ -6,7 +6,7 @@ from pathlib import Path
 
 from tessella.report.data import LABELS, MAX_CASE_ROWS
 from tessella.report.panels import swatch
-from tessella.report.text import esc, hours, safe_url, when
+from tessella.report.text import escape_html, hours, safe_url, readable_time
 from tessella.words import plural
 
 BOARD_LABELS = {"on_board": "Already on the board", "likely_on_board": "Probably on the board",
@@ -15,10 +15,11 @@ BOARD_LABELS = {"on_board": "Already on the board", "likely_on_board": "Probably
 
 
 def ticket_links(links: list[dict]) -> str:
+    """Ticket keys as links (only http and https), separated by commas."""
     out = []
     for link in links:
-        url, key = safe_url(link.get("url")), esc(link["key"])
-        out.append(f'<a href="{esc(url)}" rel="noopener noreferrer">{key}</a>' if url else key)
+        url, key = safe_url(link.get("url")), escape_html(link["key"])
+        out.append(f'<a href="{escape_html(url)}" rel="noopener noreferrer">{key}</a>' if url else key)
     return ", ".join(out)
 
 
@@ -42,16 +43,16 @@ def failures(data: dict, live: bool = False) -> str:
             older_from = len(rows)
             rows.append('<tr class="sep"><td colspan="5">Not in the latest run</td></tr>')
         conf = f" {c['confidence']:.0%}" if c["confidence"] is not None else ""
-        badge = (f'<span class="st st-{esc(st["status"])}">{esc(_badge(st))}</span>')
+        badge = (f'<span class="st st-{escape_html(st["status"])}">{escape_html(_badge(st))}</span>')
         for t in c["tests"]:
             rows.append(
-                f'<tr id="case-{esc(t["id"])}" data-case="{esc(t["id"])}"'
+                f'<tr id="case-{escape_html(t["id"])}" data-case="{escape_html(t["id"])}"'
                 f'{"" if st["latest"] or not b["latest"] else " class=old"}>'
-                f'<td class="test">{esc(t["title"])}</td>'
-                f'<td data-label="Verdict">{swatch(c["category"])}{esc(LABELS[c["category"]])}{conf}</td>'
+                f'<td class="test">{escape_html(t["title"])}</td>'
+                f'<td data-label="Verdict">{swatch(c["category"])}{escape_html(LABELS[c["category"]])}{conf}</td>'
                 f'<td data-label="Board">{badge}</td>'
                 f'<td data-label="Ticket">{ticket_links(st["links"])}</td>'
-                f'<td class="todo">{esc(st["note"])}</td></tr>')
+                f'<td class="todo">{escape_html(st["note"])}</td></tr>')
     more = ""
     if len(rows) > MAX_CASE_ROWS:
         more = (f'<p class="note">Showing {MAX_CASE_ROWS} of {len(rows)} rows, the latest run '
@@ -101,30 +102,30 @@ def _kanban(data: dict, live: bool) -> str:
         lead = c["lead"]
         open_ = c["state"] == "open"
         conf = f" {c['confidence']:.0%}" if c["confidence"] is not None else ""
-        thumb = (f'<img class="thumb" loading="lazy" alt="" src="/cases/{esc(lead.id)}/image/0">'
+        thumb = (f'<img class="thumb" loading="lazy" alt="" src="/cases/{escape_html(lead.id)}/image/0">'
                  if live and lead.screenshots and Path(lead.screenshots[0]).is_file() else "")
         links = ticket_links(st["links"])
-        decide = (f'<button type="button" class="decide" data-decide="{esc(lead.id)}">Decide</button>'
+        decide = (f'<button type="button" class="decide" data-decide="{escape_html(lead.id)}">Decide</button>'
                   if live and open_ else "")
         cols[st["status"]].append(
-            f'<article class="card" data-case="{esc(lead.id)}" data-open="{int(open_)}" '
+            f'<article class="card" data-case="{escape_html(lead.id)}" data-open="{int(open_)}" '
             f'data-draft="{int(bool(lead.draft))}" draggable="{"true" if live and open_ else "false"}">'
-            f'{thumb}<p class="ct">{esc(c["tests"][0]["title"])}</p>'
-            f'<p class="cm">{swatch(c["category"])}{esc(LABELS[c["category"]])}{conf}'
+            f'{thumb}<p class="ct">{escape_html(c["tests"][0]["title"])}</p>'
+            f'<p class="cm">{swatch(c["category"])}{escape_html(LABELS[c["category"]])}{conf}'
             + (f' · {plural(len(c["tests"]), "test")}' if len(c["tests"]) > 1 else "")
             + "</p>"
             + (f'<p class="cl">{links}</p>' if links else "")
-            + f'<p class="cn">{esc(st["note"])}</p>{decide}</article>')
+            + f'<p class="cn">{escape_html(st["note"])}</p>{decide}</article>')
     columns = "".join(
-        f'<section class="col col-{k}{"" if cols[k] else " empty"}" aria-label="{esc(BOARD_LABELS[k])}">'
-        f'<h3><span class="st st-{k}">{esc(BOARD_LABELS[k])}</span> <b>{len(cols[k])}</b></h3>'
+        f'<section class="col col-{k}{"" if cols[k] else " empty"}" aria-label="{escape_html(BOARD_LABELS[k])}">'
+        f'<h3><span class="st st-{k}">{escape_html(BOARD_LABELS[k])}</span> <b>{len(cols[k])}</b></h3>'
         + ("".join(cols[k]) or '<p class="none">None</p>') + "</section>"
         for k in KANBAN if cols[k] or k in KANBAN[:4])
     drops = ""
     if live:
         zones = "".join(
             f'<div class="drop" data-action="{a}" data-reason="{r}"'
-            f'{" data-needs-draft" if a == "approve" else ""}>{esc(label)}</div>'
+            f'{" data-needs-draft" if a == "approve" else ""}>{escape_html(label)}</div>'
             for a, r, label in DROPS)
         drops = (f'<div class="drops" aria-label="Drop a card here to decide it">{zones}</div>'
                  '<p class="note">Drag a waiting card onto a decision, or open it to decide. '
@@ -147,11 +148,12 @@ def kpis(data: dict) -> str:
         saved = "\u2014"
 
     def tile(label: str, value: str, sub: str = "", cls: str = "") -> str:
-        return (f'<div class="kpi {cls}"><span class="kl">{esc(label)}</span>'
-                f'<b class="kv">{value}</b>' + (f'<span class="ks">{esc(sub)}</span>' if sub else "")
+        """One of the key numbers: a label, the value and a line under it."""
+        return (f'<div class="kpi {cls}"><span class="kl">{escape_html(label)}</span>'
+                f'<b class="kv">{value}</b>' + (f'<span class="ks">{escape_html(sub)}</span>' if sub else "")
                 + "</div>")
 
-    latest = f"run of {when(b['at'])}" if b["at"] else "no run recorded yet"
+    latest = f"run of {readable_time(b['at'])}" if b["at"] else "no run recorded yet"
     return ('<div class="kpis">'
             + tile("Failures in the latest run", str(b["failures"]), latest)
             + tile("Already on the board", str(c.get("on_board", 0)), "no new ticket needed",

@@ -6,7 +6,8 @@ from datetime import datetime
 from html import escape
 
 
-def esc(value: object) -> str:
+def escape_html(value: object) -> str:
+    """The value as text that is safe inside HTML (None becomes empty)."""
     return escape("" if value is None else str(value), quote=True)
 
 
@@ -17,23 +18,26 @@ def hours(minutes: float) -> str:
     return f"{sign}{m:.0f} min" if m < 60 else f"{sign}{m / 60:.1f} hours"
 
 
-def mins(minutes: float) -> str:
+def minutes_number(minutes: float) -> str:
+    """Minutes as a short number: whole from 10, one decimal below, with a real minus sign."""
     sign = "\u2212" if minutes < -0.05 else ""
-    m = abs(minutes)
-    return f"{sign}{m:.0f}" if m >= 10 else f"{sign}{m:.1f}"
+    size = abs(minutes)
+    return f"{sign}{size:.0f}" if size >= 10 else f"{sign}{size:.1f}"
 
 
-def when(iso: str | None) -> str:
+def readable_time(iso: str | None) -> str:
+    """An ISO time as "12 Dec 2026, 08:30" in local time, or "never" when there is none."""
     if not iso:
         return "never"
     try:
-        when = datetime.fromisoformat(iso)
-        if when.tzinfo:  # the audit log is written in UTC; show it in local time like the rest
-            when = when.astimezone().replace(tzinfo=None)
-        return when.strftime("%d %b %Y, %H:%M")
+        moment = datetime.fromisoformat(iso)
+        if moment.tzinfo:  # the audit log is written in UTC; show it in local time like the rest
+            moment = moment.astimezone().replace(tzinfo=None)
+        return moment.strftime("%d %b %Y, %H:%M")
     except ValueError:
         return str(iso)
 
 
 def safe_url(url: str | None) -> str | None:
+    """The URL if it is http or https, else None, so a link can never run script."""
     return url if url and url.lower().startswith(("http://", "https://")) else None

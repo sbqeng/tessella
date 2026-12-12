@@ -29,6 +29,8 @@ SMALL_CPU_CAP = "qwen3.5:4b"  # under 8 cores
 
 @dataclass
 class Hardware:
+    """What this machine has for running models: RAM, CPU cores and a GPU with its memory."""
+
     ram_gb: float | None
     cpus: int
     gpu: str | None = None  # "nvidia", "amd", "apple" or None
@@ -46,6 +48,7 @@ class Hardware:
 
 
 def _run(cmd: list[str]) -> str | None:
+    """The output of a command, or None when it is missing or fails."""
     if not shutil.which(cmd[0]):
         return None
     try:
@@ -56,6 +59,7 @@ def _run(cmd: list[str]) -> str | None:
 
 
 def _ram_gb() -> float | None:
+    """This machine's RAM in GB (Linux or macOS), or None."""
     meminfo = Path("/proc/meminfo")
     if meminfo.is_file():
         for line in meminfo.read_text().splitlines():
@@ -66,12 +70,14 @@ def _ram_gb() -> float | None:
 
 
 def _nvidia_gb() -> float | None:
+    """The memory of the largest NVIDIA GPU in GB, or None."""
     out = _run(["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"])
     sizes = [float(x) for x in (out or "").split() if x.replace(".", "", 1).isdigit()]
     return max(sizes) / 1024 if sizes else None  # MiB; the largest card holds the model
 
 
 def _amd_gb() -> float | None:
+    """The memory of the largest AMD GPU in GB, or None."""
     out = _run(["rocm-smi", "--showmeminfo", "vram", "--json"])
     try:
         cards = json.loads(out or "{}")
@@ -83,18 +89,21 @@ def _amd_gb() -> float | None:
 
 
 def detect() -> Hardware:
-    hw = Hardware(ram_gb=_ram_gb(), cpus=os.cpu_count() or 1)
+    """This machine's RAM, CPU cores and GPU."""
+    hardware = Hardware(ram_gb=_ram_gb(), cpus=os.cpu_count() or 1)
     if platform.system() == "Darwin" and platform.machine() == "arm64":
-        hw.gpu = "apple"
+        hardware.gpu = "apple"
     elif (vram := _nvidia_gb()) is not None:
-        hw.gpu, hw.vram_gb = "nvidia", vram
+        hardware.gpu, hardware.vram_gb = "nvidia", vram
     elif (vram := _amd_gb()) is not None:
-        hw.gpu, hw.vram_gb = "amd", vram
-    return hw
+        hardware.gpu, hardware.vram_gb = "amd", vram
+    return hardware
 
 
 @dataclass
 class Recommendation:
+    """The models that fit this machine, and why."""
+
     reader: str | None
     num_ctx: int = 8192
     parallel: int = 1
@@ -102,6 +111,7 @@ class Recommendation:
     notes: list[str] = field(default_factory=list)
 
     def yaml(self, base_url: str = "http://127.0.0.1:11435") -> str:
+        """The recommendation as the models: block of tessella.yaml."""
         common = f'provider: ollama_chat, base_url: "{base_url}"'
         return (f"models:\n"
                 f"  reader: {{{common}, name: {self.reader}, num_ctx: {self.num_ctx}, "
@@ -111,17 +121,20 @@ class Recommendation:
 
 
 def _size(tag: str) -> float:
+    """The memory in GB a model tag needs."""
     return dict(QWEN)[tag]
 
 
-def recommend(hw: Hardware, pulled: list[str] | None = None) -> Recommendation:
-    budget = hw.budget_gb
+def recommend(hardware: Hardware, pulled: list[str] | None = None) -> Recommendation:
+    """The largest reader that fits this machine's memory (CPU-only machines are capped),
+    preferring one already pulled."""
+    budget = hardware.budget_gb
     if budget is None:
         return Recommendation("qwen3.5:4b", notes=[
             "Could not read this machine's memory, so this is the safe default."])
     cap = None
-    if hw.gpu is None:
-        cap = SMALL_CPU_CAP if hw.cpus < 8 else CPU_CAP
+    if hardware.gpu is None:
+        cap = SMALL_CPU_CAP if hardware.cpus < 8 else CPU_CAP
     tags = [t for t, _ in QWEN]
     allowed = tags[: tags.index(cap) + 1] if cap else tags
     fits = [t for t in allowed if _size(t) * OVERHEAD <= budget]
@@ -134,11 +147,11 @@ def recommend(hw: Hardware, pulled: list[str] | None = None) -> Recommendation:
     spare = budget - _size(pick) * OVERHEAD
     r = Recommendation(pick)
     r.num_ctx = 32768 if spare >= 6 else 16384 if spare >= 2.5 else 8192
-    r.parallel = 2 if hw.gpu and spare >= 8 else 1
-    where = {"nvidia": f"{hw.vram_gb:.0f} GB of NVIDIA GPU memory" if hw.vram_gb else "",
-             "amd": f"{hw.vram_gb:.0f} GB of AMD GPU memory" if hw.vram_gb else "",
-             "apple": f"{hw.ram_gb:.0f} GB of Apple unified memory" if hw.ram_gb else ""}
-    r.notes.append(f"Sized for {where.get(hw.gpu or '') or f'{hw.ram_gb:.0f} GB of RAM, no GPU'}"
+    r.parallel = 2 if hardware.gpu and spare >= 8 else 1
+    where = {"nvidia": f"{hardware.vram_gb:.0f} GB of NVIDIA GPU memory" if hardware.vram_gb else "",
+             "amd": f"{hardware.vram_gb:.0f} GB of AMD GPU memory" if hardware.vram_gb else "",
+             "apple": f"{hardware.ram_gb:.0f} GB of Apple unified memory" if hardware.ram_gb else ""}
+    r.notes.append(f"Sized for {where.get(hardware.gpu or '') or f'{hardware.ram_gb:.0f} GB of RAM, no GPU'}"
                    f" (about {budget:.1f} GB usable for the model).")
     if cap and pick == cap and len(allowed) < len(tags):
         r.notes.append(f"Without a GPU, models above {cap} answer too slowly for triage, "
@@ -185,6 +198,7 @@ def bench(ms, allow: list[str], runs: int = 2) -> dict:
     speeds = warm or [first]
 
     def avg(key: str) -> float | None:
+        """The average of one speed over the runs that measured it."""
         xs = [s[key] for s in speeds if s[key]]
         return sum(xs) / len(xs) if xs else None
 

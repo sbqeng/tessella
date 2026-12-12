@@ -24,6 +24,7 @@ class _JsonLines(logging.Formatter):
     """One JSON object per record: when, how serious, where from, what, and any traceback."""
 
     def format(self, record: logging.LogRecord) -> str:
+        """One log record as a redacted JSON line."""
         entry = {"at": datetime.fromtimestamp(record.created).isoformat(timespec="milliseconds"),
                  "level": record.levelname, "logger": record.name,
                  "message": redact_text(record.getMessage())}
@@ -60,5 +61,6 @@ def console(verbose: bool) -> None:
 
 
 def _prune(folder: Path) -> None:
+    """Delete all but the newest KEEP run logs."""
     for old in sorted(folder.glob("*.jsonl"))[:-KEEP]:
         old.unlink(missing_ok=True)

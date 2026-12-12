@@ -35,12 +35,17 @@ FileCase = Callable[[Case], tuple[str, str, bool]]
 
 
 class Housekeeping:
+    """Keeps the store in step with the board while the dashboard runs, every INTERVAL_S seconds
+    in a background thread."""
+
     def __init__(self, settings: Settings, store: Store, file_case: FileCase):
         self._settings = settings
         self._store = store
         self._file_case = file_case
 
     def run_once(self) -> None:
+        """One round: drop decisions whose ticket was deleted, record tickets made from the
+        drafts page, file pending approvals, draft flaky failures."""
         self._drop_deleted_tickets()
         self._record_tickets_found_by_label()
         self._file_pending_approvals()
@@ -54,6 +59,7 @@ class Housekeeping:
         return stop
 
     def _loop(self, stop: threading.Event) -> None:
+        """Run rounds until `stop` is set. A failed round is logged and the next one runs."""
         while True:
             try:
                 self.run_once()
