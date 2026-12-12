@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import os
 import re
 import shutil
@@ -76,19 +77,22 @@ def _get(url: str, headers: dict[str, str], own_hosts: tuple[str, ...]) -> bytes
             if r.status_code == 404:
                 raise FileNotFoundError(f"not found on {host}; the artifact may have expired.")
             r.raise_for_status()
-            body = bytearray()
-            for chunk in r.iter_bytes():
-                body += chunk
-                if len(body) > _LIMIT:
-                    raise ValueError("that download is too large to be a Tessella run")
-            return bytes(body)
+            return _read_limited(r)
     raise ValueError("too many redirects")
+
+
+def _read_limited(response) -> bytes:
+    """The response body, refusing one larger than a Tessella run can be."""
+    body = bytearray()
+    for chunk in response.iter_bytes():
+        body += chunk
+        if len(body) > _LIMIT:
+            raise ValueError("that download is too large to be a Tessella run")
+    return bytes(body)
 
 
 def _get_json(url: str, headers: dict[str, str], own_hosts: tuple[str, ...]):
     """A download parsed as JSON."""
-    import json
-
     return json.loads(_get(url, headers, own_hosts))
 
 
@@ -139,7 +143,7 @@ def _from_jenkins(url, link_parts) -> list[bytes]:
     return [_get(f"{parts.scheme}://{parts.netloc}{link_parts['build']}/artifact/*zip*/archive.zip", headers, (parts.hostname, ))]
 
 
-def _from_circleci(url, link_parts) -> list[tuple[str, bytes]]:
+def _from_circleci(_url, link_parts) -> list[tuple[str, bytes]]:
     """The database and screenshots of a CircleCI job, as (path, bytes) pairs."""
     vcs = {"github": "gh", "bitbucket": "bb"}.get(link_parts["vcs"], link_parts["vcs"])
     headers = {"Circle-Token": _env_secret("CIRCLE_TOKEN")}

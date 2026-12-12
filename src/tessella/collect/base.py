@@ -6,6 +6,7 @@ import glob
 from pathlib import Path
 from typing import Protocol
 
+from tessella.collect import allure, findings, har, junit, playwright_html, pytest_html, traces
 from tessella.models import Case, Flow
 
 
@@ -35,8 +36,6 @@ class FlowReader(Protocol):
 
 def _report_readers() -> list[ReportReader]:
     """Every report reader, most specific first: the first that claims a path reads it."""
-    from tessella.collect import allure, findings, junit, playwright_html, pytest_html
-
     # Order matters: the most specific reader that claims a path wins (a Schemathesis
     # report is JUnit XML too).
     return [playwright_html.READER, allure.READER, pytest_html.READER, findings.SCHEMATHESIS,
@@ -45,8 +44,6 @@ def _report_readers() -> list[ReportReader]:
 
 def _flow_readers() -> list[FlowReader]:
     """Every recording reader."""
-    from tessella.collect import har, traces
-
     return [traces.READER, har.READER]
 
 
@@ -60,15 +57,19 @@ def expand(patterns: list[str]) -> list[Path]:
     return sorted(set(paths))
 
 
+def _first_that_reads(readers: list, path: Path):
+    """The first reader that claims this path, or None when none does."""
+    return next((reader for reader in readers if reader.can_read(path)), None)
+
+
 def collect_cases(patterns: list[str], redact_keys: list[str]) -> list[Case]:
     """Every failure in the reports the patterns match, read by the first reader that claims each
     path."""
     cases: list[Case] = []
     for path in expand(patterns):
-        for reader in _report_readers():
-            if reader.can_read(path):
-                cases.extend(reader.read(path, redact_keys))
-                break
+        reader = _first_that_reads(_report_readers(), path)
+        if reader:
+            cases.extend(reader.read(path, redact_keys))
     return cases
 
 
@@ -76,8 +77,7 @@ def collect_flows(patterns: list[str], redact_keys: list[str]) -> list[Flow]:
     """Every recorded flow in the traces and HAR files the patterns match."""
     flows: list[Flow] = []
     for path in expand(patterns):
-        for reader in _flow_readers():
-            if reader.can_read(path):
-                flows.extend(reader.read(path, redact_keys))
-                break
+        reader = _first_that_reads(_flow_readers(), path)
+        if reader:
+            flows.extend(reader.read(path, redact_keys))
     return flows

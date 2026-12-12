@@ -8,8 +8,8 @@ import typer
 from rich.markup import escape
 from rich.table import Table
 
-from tessella.measure import evaluate
 from tessella.cli.common import CONFIG, app, console, settings
+from tessella.measure import evaluate
 
 _COLUMNS = ("Model", "Accuracy", "Unknown", "Brier", "Fields", "Facts", "s/cluster")
 

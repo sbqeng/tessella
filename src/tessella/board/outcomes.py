@@ -12,6 +12,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Callable
 
+from tessella.board import jira
 from tessella.config import Settings
 from tessella.memory.store import Store
 
@@ -48,8 +49,6 @@ def sync(settings: Settings, store: Store,
 
     `fetch(key)` is injectable for tests; by default it asks Jira. A ticket Jira cannot
     answer for keeps its last recorded outcome and is counted as skipped."""
-    from tessella.board import jira  # lazy: the report imports this module for its labels
-
     allow = settings.network.allow
     fetch = fetch or (lambda key: jira.ticket_status(settings.jira, key, allow))
     out = {"checked": 0, "skipped": 0, "changed": 0}

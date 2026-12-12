@@ -16,9 +16,10 @@ import logging
 import os
 from typing import TYPE_CHECKING
 
-from tessella.safety import net
 from tessella.config import OLLAMA_PROVIDERS, ModelSettings
 from tessella.llm import thinking
+from tessella.safety import net
+from tessella.safety.fail_open import quietly
 
 log = logging.getLogger(__name__)
 
@@ -201,9 +202,10 @@ def warm(model: ModelSettings, allow: list[str]) -> None:
     the real call reports it."""
     if model.provider not in OLLAMA_PROVIDERS:
         return
-    try:
-        with net.client(allow, timeout=model.timeout_s, headers=headers(model)) as c:
-            c.post(f"{base_url(model)}/api/generate",
-                   json={"model": model.name, "keep_alive": model.keep_alive or "5m"})
-    except Exception:  # noqa: BLE001, S110 - warm-up is an optimisation only
-        log.debug("model warm-up failed", exc_info=True)
+    def load() -> None:
+        """Ask the server to load the model now, with no prompt."""
+        with net.client(allow, timeout=model.timeout_s, headers=headers(model)) as client:
+            client.post(f"{base_url(model)}/api/generate",
+                        json={"model": model.name, "keep_alive": model.keep_alive or "5m"})
+
+    quietly("warming up the model", load, None)  # an optimisation only

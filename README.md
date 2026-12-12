@@ -906,7 +906,7 @@ tessella/
 │   ├── report/               the dashboard page: data (build), panels, cases, saved (time saved), timevalue, the template
 │   ├── safety/               net (the only HTTP client, the allowlist), egress (offline mode), redact, redact_image
 │   ├── measure/              measuring Tessella: evaluate (`tessella eval`), calibrate, dataset
-│   ├── probe/                linker, identities, mutators, replay, oracles, shrink
+│   ├── probe/                linker, mutators, replay (planned), oracles, shrink
 │   ├── setup/                `tessella init`: the wizard and model recommendations
 │   ├── bundle.py             offline bundle: build it, verify it, install from it (also install.py)
 │   ├── mcp_server.py         `tessella mcp`: read-only cases and evidence for coding assistants

@@ -17,7 +17,9 @@ import sqlite3
 import threading
 from pathlib import Path
 
+from tessella import llm
 from tessella.cluster.signature import normalize, top_project_frame
+from tessella.llm import DataClass
 from tessella.models import Case
 
 
@@ -75,9 +77,6 @@ def reindex(settings, store, batch: int = 16) -> dict:
     """Embed every decided failure the index does not have yet, for `tessella reindex`:
     after turning on the embedder, after `tessella merge`, or after switching embedder
     models. Through the policy gateway like every model call."""
-    from tessella import llm
-    from tessella.llm import DataClass
-
     ms = settings.models.embedder
     if ms is None:
         raise ValueError("no embedder role is configured (models.embedder)")

@@ -126,11 +126,11 @@ class Tools:
 def _server_class():
     """The MCP server class of whichever mcp version is installed."""
     try:
-        from mcp.server.mcpserver import MCPServer  # mcp 2.x
+        from mcp.server.mcpserver import MCPServer  # noqa: PLC0415 - the mcp extra (2.x)
 
         return MCPServer
     except ImportError:
-        from mcp.server.fastmcp import FastMCP  # mcp 1.x
+        from mcp.server.fastmcp import FastMCP  # noqa: PLC0415 - the mcp extra (1.x)
 
         return FastMCP
 

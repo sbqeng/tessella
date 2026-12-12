@@ -105,34 +105,55 @@ def _indent(line: str) -> int:
     return len(line) - len(line.lstrip())
 
 
+def _frame_end(lines: list[str], start: int) -> int:
+    """Where one frame ends: after its own code lines (indented deeper, as Python and pytest
+    print them), at the next frame or at a blank line."""
+    end = start + 1
+    while (end < len(lines) and lines[end].strip() and _frame(lines[end]) is None
+           and _indent(lines[end]) > _indent(lines[start])):
+        end += 1
+    return end
+
+
+def _read_stack(lines: list[str], start: int) -> tuple[list[tuple[list[str], bool]], int]:
+    """The frames of the stack that starts at `start`, each as (its lines, is a library
+    frame), and the index of the first line after the stack."""
+    frames = []
+    while start < len(lines) and (location := _frame(lines[start])) is not None:
+        end = _frame_end(lines, start)
+        frames.append((lines[start:end], bool(_LIBRARY.search(location))))
+        start = end
+    return frames, start
+
+
+def _shortened(frames: list[tuple[list[str], bool]]) -> list[str]:
+    """A stack's lines with runs of library frames in the middle replaced by one marker. The
+    first frame and the last two always stay."""
+    out: list[str] = []
+    dropped: list[list[str]] = []
+    last = len(frames) - 1
+    for number, (body, library) in enumerate(frames):
+        if library and 0 < number < last - 1:
+            dropped.append(body)
+            continue
+        out += _dropped(dropped) + body
+        dropped = []
+    return out
+
+
 def shorten_traces(text: str) -> str:
     """Drop runs of library frames from stack traces. The first frame, the last two, the
     user's own frames and every line that is not a frame (error lines) are kept."""
     lines = text.split("\n")
     out: list[str] = []
-    i = 0
-    while i < len(lines):
-        if _frame(lines[i]) is None:
-            out.append(lines[i])
-            i += 1
+    position = 0
+    while position < len(lines):
+        if _frame(lines[position]) is None:
+            out.append(lines[position])
+            position += 1
             continue
-        frames: list[tuple[list[str], bool]] = []  # (lines, is library) for one stack
-        while i < len(lines) and (loc := _frame(lines[i])) is not None:
-            j = i + 1
-            while (j < len(lines) and lines[j].strip() and _frame(lines[j]) is None
-                   and _indent(lines[j]) > _indent(lines[i])):
-                j += 1  # the frame's code lines (Python, pytest)
-            frames.append((lines[i:j], bool(_LIBRARY.search(loc))))
-            i = j
-        last = len(frames) - 1
-        dropped: list[list[str]] = []
-        for n, (body, library) in enumerate(frames):
-            if library and 0 < n < last - 1:
-                dropped.append(body)
-                continue
-            out.extend(_dropped(dropped))
-            dropped = []
-            out.extend(body)
+        frames, position = _read_stack(lines, position)
+        out += _shortened(frames)
     return "\n".join(out)
 
 
@@ -167,16 +188,14 @@ def _shares(case: Case, excerpts: list[str], room: int) -> list[int]:
     shares = [0] * len(sizes)
     left = {i for i, n in enumerate(sizes) if n}
     while left and room > 0:
-        total_w = sum(weights[i] for i in left)
-        done = [i for i in left if sizes[i] <= room * weights[i] / total_w]
-        if not done:
-            for i in left:
-                shares[i] = int(room * weights[i] / total_w)
-            break
-        for i in done:
-            shares[i] = sizes[i]
-            room -= sizes[i]
-            left.discard(i)
+        total_weight = sum(weights[i] for i in left)
+        fits = {i for i in left if sizes[i] <= room * weights[i] / total_weight}
+        if not fits:  # none fits whole: split what is left by weight
+            return [int(room * weights[i] / total_weight) if i in left else share
+                    for i, share in enumerate(shares)]
+        shares = [sizes[i] if i in fits else share for i, share in enumerate(shares)]
+        room -= sum(sizes[i] for i in fits)
+        left -= fits
     return shares
 
 

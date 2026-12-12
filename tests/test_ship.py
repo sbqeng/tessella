@@ -313,13 +313,13 @@ def test_team_queue_needs_a_signed_in_reviewer(tmp_path, monkeypatch):
 
 def test_queue_will_not_listen_beyond_this_machine_without_reviewers(tmp_path, monkeypatch):
     pytest.importorskip("fastapi")
-    from tessella.queue.app import serve
+    from tessella.queue.app import Listen, serve
 
     s = Settings()
     s.storage.path = str(tmp_path / "t.sqlite")
     with pytest.raises(SystemExit, match="without reviewers"):
-        serve(s, host="0.0.0.0")
+        serve(s, Listen(host="0.0.0.0"))
     s = _team_settings(tmp_path, monkeypatch)
     monkeypatch.delenv("PW_BOB")
     with pytest.raises(SystemExit, match="bob"):
-        serve(s, host="0.0.0.0")
+        serve(s, Listen(host="0.0.0.0"))

@@ -12,8 +12,13 @@ from __future__ import annotations
 import threading
 
 from tessella.config import Settings
+from tessella.investigate import git_diff, test_source
+from tessella.investigate.logs import log_evidence
+from tessella.investigate.rerun import run_once, test_id_for
 from tessella.investigate.vision import describe_region
+from tessella.memory.store import Store
 from tessella.models import Case, Evidence, EvidenceKind
+from tessella.safety.redact import redact_text
 
 # Re-runs share the test environment: never two at once, even when clusters are judged
 # in parallel.
@@ -36,17 +41,12 @@ def _green(settings: Settings) -> str | None:
     """The commit to diff against: inputs.green_ref, or the last triage that saw no failures."""
     if settings.inputs.green_ref:
         return settings.inputs.green_ref
-    from tessella.memory.store import Store
-
     return Store(settings.storage.path).last_green_commit()
 
 
 def available(case: Case, settings: Settings, rerun: bool = True) -> dict[str, str]:
     """The tools that can work for this case, with what each one returns. `rerun` False
     (triage --no-rerun) keeps the re-run tool off the menu."""
-    from tessella.investigate import git_diff, test_source
-    from tessella.investigate.rerun import test_id_for
-
     repo = settings.inputs.repo
     out = {}
     if settings.logs.path or settings.logs.url:
@@ -68,17 +68,11 @@ def run(tool: str, argument: str, case: Case, settings: Settings,
     argument = (argument or "").strip()
     repo = settings.inputs.repo
     if tool == "log_window":
-        from tessella.investigate.logs import log_evidence
-
         return log_evidence(case, settings.logs, settings.network.allow, settings.redact,
                             needle=argument or None, widen=2.0)
     if tool == "git_diff":
-        from tessella.investigate import git_diff
-
         return git_diff.for_case(case, repo, _green(settings), file=argument or None)
     if tool == "test_source":
-        from tessella.investigate import test_source
-
         ev = test_source.test_source_evidence(case, repo, context=60,
                                               redact_keys=settings.redact)
         if ev and argument.isdigit():
@@ -87,13 +81,9 @@ def run(tool: str, argument: str, case: Case, settings: Settings,
     if tool == "screenshot_region":
         return describe_region(case, settings, argument or "center", approver)
     if tool == "rerun_detail":
-        from tessella.investigate.rerun import run_once
-
         with _RERUN_LOCK:
             passed, output = run_once(case, settings.rerun.command, settings.rerun.detail_args,
                                       repo=repo)
-        from tessella.safety.redact import redact_text
-
         state = {True: "passed", False: "failed", None: "could not run"}[passed]
         return Evidence(kind=EvidenceKind.rerun,
                         summary=f"Re-run with detailed output: {state}",

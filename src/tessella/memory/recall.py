@@ -12,12 +12,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from tessella.config import Settings
 from tessella import llm
+from tessella.config import Settings
 from tessella.llm import DataClass
 from tessella.memory.store import Store
 from tessella.memory.vectors import VectorIndex, text_for
 from tessella.models import Case, Decision, Evidence, EvidenceKind
+from tessella.safety.fail_open import quietly
 
 
 def recall(case: Case, store: Store) -> Decision | None:
@@ -113,10 +114,11 @@ class SimilarRecall:
     def recall(self, lead: Case, settings: Settings, store: Store) -> None:
         """Embed the lead, cite a near-duplicate decision, pick examples. An embedder that is
         down changes nothing else."""
-        try:
-            vector = llm.embed(settings, [text_for(lead)], [DataClass.evidence_excerpts])[0]
-        except Exception:  # noqa: BLE001 - memory only adds evidence; without it the run goes on
+        vectors = quietly("embedding the failure",
+                          lambda: llm.embed(settings, [text_for(lead)], [DataClass.evidence_excerpts]), None)
+        if not vectors:
             return
+        vector = vectors[0]
         self.vectors[lead.signature] = vector
         m = settings.memory
         matches = similar_decided(vector, lead, store, self.index, self.model)

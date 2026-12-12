@@ -13,7 +13,10 @@ import re
 from dataclasses import dataclass, field
 from html import escape
 from pathlib import Path
+from urllib.parse import quote, urlencode
 
+from tessella.board.jira import label
+from tessella.ci.comment import allure_uid
 from tessella.memory.decisions_file import FOLDER
 from tessella.memory.store import Store
 from tessella.models import Case
@@ -54,7 +57,7 @@ def _image(path: str) -> str | None:
     if not source.is_file():
         return None
     try:
-        from PIL import Image
+        from PIL import Image  # noqa: PLC0415 - the vision extra (pillow)
 
         with Image.open(source) as im:
             im = im.convert("RGB")
@@ -85,8 +88,6 @@ class Online:
 
 def _allure(case: Case, online: Online | None) -> str | None:
     """This test in the run's Allure report, to read it in full before deciding."""
-    from tessella.ci.comment import allure_uid
-
     if online is None:
         return None
     uid = online.allure_uids.get(case.title) if online.allure_uids else allure_uid(case)
@@ -97,10 +98,6 @@ def _jira_create(case: Case, online: Online, test_task: bool = False) -> str | N
     """Jira's "Create issue" page with this draft filled in and Tessella's label, so the ticket
     is known as this failure's. The person still checks it and clicks Create. `test_task` makes
     it a task to fix the test, its data or its environment, labelled as not a product bug."""
-    from urllib.parse import urlencode
-
-    from tessella.board.jira import _label
-
     d = case.draft
     if not (d and online.jira_url and online.project_id and online.issue_type_id):
         return None
@@ -116,7 +113,7 @@ def _jira_create(case: Case, online: Online, test_task: bool = False) -> str | N
     if test_task:
         params.append(("labels", "tessella-test-fix"))
     if case.signature:
-        params.append(("labels", _label(case.signature)))
+        params.append(("labels", label(case.signature)))
     return f"{online.jira_url.rstrip('/')}/secure/CreateIssueDetails!init.jspa?{urlencode(params)}"
 
 
@@ -124,8 +121,6 @@ def _commit_decision(case: Case, action: str, reason: str, online: Online) -> st
     """GitHub's page for a new file holding this one decision. Committing it records the
     decision where CI and every teammate read it. An approval made this way waits as pending
     and is filed the next time a dashboard with the board's token opens."""
-    from urllib.parse import quote, urlencode
-
     if not (online.github and online.branch):
         return None
     entry = {"case_id": case.id, "signature": case.signature, "action": action, "at": online.at}
@@ -152,8 +147,6 @@ def _matches(case: Case, online: Online) -> list[tuple[str, str, str]]:
 
 def _search_jira(case: Case, online: Online) -> str | None:
     """Jira's issue search for this failure's words, to look for a duplicate by eye."""
-    from urllib.parse import urlencode
-
     if not (online.jira_url and online.project_id):
         return None
     words = " ".join(re.findall(r"[A-Za-z][A-Za-z0-9_]{3,}", case.message or case.title)[:6])
@@ -167,59 +160,81 @@ def _button(url: str, label: str, hint: str, primary: bool = False) -> str:
             f'target="_blank" rel="noopener">{escape(label)}</a>')
 
 
+@dataclass
+class _Decisions:
+    """Where each decision on one failure of the drafts page leads: Jira or GitHub when they
+    are set up, else the team's own dashboard server (`base`), else nowhere."""
+
+    case: Case
+    run: str | None
+    base: str
+    online: Online
+
+    def _on_dashboard(self, key: str) -> str | None:
+        """A link to this decision on the team's own review queue, or None when there is none."""
+        if not self.base:
+            return None
+        return (f"{self.base}/review?run={quote(self.run or '', safe='')}"
+                f"&case={quote(self.case.id, safe='')}&decide={quote(key, safe=':')}")
+
+    def record(self, action: str, reason: str = "") -> str | None:
+        """The link that records a decision: a commit on GitHub, else the team's review queue."""
+        key = f"{action}:{reason}" if reason else action
+        return _commit_decision(self.case, action, reason, self.online) or self._on_dashboard(key)
+
+    def approve(self) -> str | None:
+        """The primary button: Jira's Create page filled in, or a plain approval."""
+        if not self.case.draft:
+            return None
+        url = _jira_create(self.case, self.online)
+        if url:
+            return _button(url, "Review and file in Jira", "Opens Jira's Create page filled in: "
+                           "edit anything, then click Create", True)
+        approve = self.record("approve")
+        return _button(approve, "Approve and file", "File this ticket to the board", True) if approve else None
+
+    def duplicate(self, matches: list) -> str | None:
+        """Mark it a duplicate of the closest match, or search Jira for one when none matched."""
+        if not matches:
+            search = _search_jira(self.case, self.online)
+            return _button(search, "Search Jira for a duplicate",
+                           "Opens Jira's search for this failure's words") if search else None
+        url = self.record("reject", "duplicate")
+        return _button(url, f"Duplicate of {matches[0][0]}", "Record it as a duplicate of that ticket") if url else None
+
+    def others(self) -> list[str]:
+        """Flaky, test or setup problem, and no action needed."""
+        choices = [
+            (self.record("reject", "flaky"), "Flaky test", "It passes on a re-run: nothing wrong with the product"),
+            (_jira_create(self.case, self.online, test_task=True) or self.record("reject", "test_bug"),
+             "Test or setup problem", "The code is fine: the test, its data or its environment needs "
+             "fixing. Opens Jira to file a task for it"),
+            (self.record("reject", "no_action"), "No action needed",
+             "Real, but nothing to file: fixed since, or not worth fixing")]
+        return [_button(url, label, hint) for url, label, hint in choices if url]
+
+
+def _possible_duplicates(matches: list) -> str:
+    """The issues that read like this failure, as a list of links."""
+    if not matches:
+        return ""
+    rows = "".join(f'<li><a href="{escape(link, quote=True)}" target="_blank" rel="noopener">View '
+                   f'{escape(key)}</a> {escape(summary)}</li>' if link else
+                   f"<li>{escape(key)} {escape(summary)}</li>" for key, summary, link in matches)
+    return f'<p class="dup">Possibly already on the board:</p><ul class="dup">{rows}</ul>'
+
+
 def _actions(case: Case, run: str | None, base: str, online: Online | None = None) -> str:
     """Five choices. They open Jira or GitHub, never this machine: the page is read from an
     email, where nothing local can be assumed to be running. A choice that can go to neither
     goes to a team's dashboard server if one is set, or is left out."""
-    from urllib.parse import quote
-
-    online = online or Online()
-
-    def local(key: str) -> str | None:
-        """A link to this decision on the team's own review queue, or None when there is none."""
-        if not base:
-            return None
-        return (f"{base}/review?run={quote(run or '', safe='')}&case={quote(case.id, safe='')}"
-                f"&decide={quote(key, safe=':')}")
-
-    def record(action: str, reason: str = "") -> str | None:
-        """The link that records a decision: a commit on GitHub, else the team's review queue."""
-        return _commit_decision(case, action, reason, online) or local(f"{action}:{reason}" if reason else action)
-
-    buttons, found = [], ""
-    if case.draft:
-        url = _jira_create(case, online)
-        if url:
-            buttons.append(_button(url, "Review and file in Jira", "Opens Jira's Create page filled in: "
-                                   "edit anything, then click Create", True))
-        elif record("approve"):
-            buttons.append(_button(record("approve"), "Approve and file", "File this ticket to the board", True))
-    matches = _matches(case, online)
-    if matches:
-        rows = "".join(f'<li><a href="{escape(link, quote=True)}" target="_blank" rel="noopener">View '
-                       f'{escape(key)}</a> {escape(summary)}</li>' if link else
-                       f"<li>{escape(key)} {escape(summary)}</li>" for key, summary, link in matches)
-        found = f'<p class="dup">Possibly already on the board:</p><ul class="dup">{rows}</ul>'
-        url = record("reject", "duplicate")
-        if url:
-            buttons.append(_button(url, f"Duplicate of {matches[0][0]}", "Record it as a duplicate of that ticket"))
-    elif _search_jira(case, online):
-        buttons.append(_button(_search_jira(case, online), "Search Jira for a duplicate",
-                               "Opens Jira's search for this failure's words"))
-    url = record("reject", "flaky")
-    if url:
-        buttons.append(_button(url, "Flaky test", "It passes on a re-run: nothing wrong with the product"))
-    url = _jira_create(case, online, test_task=True) or record("reject", "test_bug")
-    if url:
-        buttons.append(_button(url, "Test or setup problem", "The code is fine: the test, its data or its "
-                               "environment needs fixing. Opens Jira to file a task for it"))
-    url = record("reject", "no_action")
-    if url:
-        buttons.append(_button(url, "No action needed", "Real, but nothing to file: fixed since, or not worth fixing"))
-    return found + (f'<div class="act">{"".join(buttons)}</div>' if buttons else "")
+    decisions = _Decisions(case, run, base, online or Online())
+    matches = _matches(case, decisions.online)
+    buttons = [b for b in (decisions.approve(), decisions.duplicate(matches)) if b] + decisions.others()
+    return _possible_duplicates(matches) + (f'<div class="act">{"".join(buttons)}</div>' if buttons else "")
 
 
-def _section(case: Case, row: dict, run: str | None, base: str = "",
+def _section(case: Case, run: str | None, base: str = "",
              online: Online | None = None) -> str:
     """One failure's section of the drafts page: the ticket fields and the decision buttons."""
     v, d = case.verdict, case.draft
@@ -268,15 +283,26 @@ def _how(case: Case, online: Online | None) -> str:
     return " ".join(parts)
 
 
-def render(digest: dict, store: Store, ctx: dict, run: str | None, links: list[tuple[str, str]],
-           base: str = "", online: Online | None = None) -> str:
+@dataclass
+class RunPage:
+    """The CI run a drafts page belongs to: its link, where it ran (repository, change, branch,
+    commit), the reports to link, and the team's own dashboard server, if any."""
+
+    link: str | None = None
+    context: dict = field(default_factory=dict)
+    reports: list[tuple[str, str]] = field(default_factory=list)
+    queue_url: str = ""
+
+
+def render(digest: dict, store: Store, run_page: RunPage, online: Online | None = None) -> str:
     """The page, for the failures of this run that still need a person."""
     sections, toc = [], []
+    ctx, links = run_page.context, run_page.reports
     for row in digest["rows"]:
         case = store.get_case(row["case_id"]) if row.get("open") else None
         if case is None:
             continue
-        sections.append(_section(case, row, run, base.rstrip("/"), online))
+        sections.append(_section(case, run_page.link, run_page.queue_url.rstrip("/"), online))
         toc.append(f'<li><a href="#case-{escape(case.id, quote=True)}">{escape(case.title)}</a></li>')
     where = " · ".join(escape(v) for v in (ctx.get("repo"), ctx.get("change"), ctx.get("branch"), ctx.get("commit")) if v)
     nav = "".join(f'<a href="{escape(url, quote=True)}">{escape(name)}</a>' for name, url in links)

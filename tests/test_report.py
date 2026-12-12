@@ -185,7 +185,8 @@ def _page(tmp_path, live=False):
     s = _settings(tmp_path)
     store = Store(s.storage.path)
     _seed(store)
-    return report.render(report.build(s, store, now=NOW, project="shop"), live=live)
+    return report.render(report.build(s, store, now=NOW, project="shop"),
+                         live=report.LivePage() if live else None)
 
 
 def test_live_flag_links_back_to_the_queue(tmp_path):

@@ -16,6 +16,7 @@ from pathlib import Path
 
 import httpx
 
+from tessella.bundle import manifest_path, model_files
 from tessella.config import OllamaLocal
 
 # Where a system-wide or per-user Ollama keeps its models, for `tessella models import`.
@@ -109,8 +110,6 @@ def pull(model: str, ollama: OllamaLocal, repo: str | Path = ".") -> None:
 
 def find_installed(model: str, sources: list[str] | None = None) -> Path | None:
     """The first models folder (yours or the system service's) that has `model`."""
-    from tessella.bundle import manifest_path
-
     for raw in [os.environ.get("OLLAMA_MODELS", ""), *(sources or SYSTEM_MODEL_DIRS)]:
         if not raw:
             continue
@@ -128,8 +127,6 @@ def import_model(model: str, source: Path, ollama: OllamaLocal,
     """Copy one model (manifest and blobs) from another Ollama models folder into the
     project's, without downloading. A blob already there with the same size is kept.
     Returns (files copied, bytes copied)."""
-    from tessella.bundle import model_files
-
     target = models_dir(ollama, repo)
     copied = size = 0
     for rel in model_files(source, model):

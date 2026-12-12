@@ -29,6 +29,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import venv as venv_mod
 from pathlib import Path
 
 FORMAT = 1
@@ -147,7 +148,7 @@ def build(out: Path, project: Path, extras: list[str], models: list[str],
           fetch=fetch_wheels) -> dict:
     """Write the bundle to `out`; returns its manifest. `fetch` fills the wheelhouse (tests
     pass a stand-in so they need no network)."""
-    from tessella import __version__
+    from tessella import __version__  # noqa: PLC0415 - build only: install.py must run with no Tessella installed
 
     if not (project / "pyproject.toml").is_file():
         raise BundleError(f"{project} has no pyproject.toml; run from the Tessella source "
@@ -276,8 +277,6 @@ def install(bundle: Path, venv: Path | None = None, models_dir: Path | None = No
         say(f"Bundle verified: {len(manifest['files'])} files, Tessella {manifest['tessella']}, "
             f"Python {manifest['python']}, {manifest['platform']}.")
         if venv:
-            import venv as venv_mod
-
             venv_mod.EnvBuilder(with_pip=True).create(venv)  # ensurepip works offline
             python = str(venv / ("Scripts" if os.name == "nt" else "bin") / "python")
         _run([python, "-m", "pip", "install", "--no-index", "--find-links",

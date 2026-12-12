@@ -6,6 +6,7 @@ import socket
 import threading
 import webbrowser
 from pathlib import Path
+from typing import NoReturn
 
 import typer
 
@@ -14,15 +15,17 @@ from tessella import report as report_page
 from tessella.ci import review as loader
 from tessella.cli.common import CONFIG, app, console, settings
 from tessella.memory.store import Store
+from tessella.safety.fail_open import contained
 
 PORT = 8484
 
 
 def _serve(s: config.Settings, port: int, **options) -> None:
-    """Start the dashboard server; the queue extra is imported only here."""
-    from tessella.queue.app import serve  # noqa: PLC0415 - the queue extra (fastapi, uvicorn)
+    """Start the dashboard server on `port`; `options` are the other Listen fields. The queue
+    extra is imported only here."""
+    from tessella.queue.app import Listen, serve  # noqa: PLC0415 - the queue extra (fastapi, uvicorn)
 
-    serve(s, port, **options)
+    serve(s, Listen(port=port, **options))
 
 
 @app.command()
@@ -58,6 +61,12 @@ def report(
         webbrowser.open(path.resolve().as_uri())
 
 
+def _could_not_load(error: Exception) -> NoReturn:
+    """Say in one line why a CI run could not be loaded (no traceback) and stop."""
+    console.print(f"[red]Could not load that run:[/] {error}")
+    raise typer.Exit(1)
+
+
 def _running(port: int) -> bool:
     """Is something already listening on this port on this machine?"""
     with socket.socket() as probe:
@@ -73,11 +82,7 @@ def review(source: str | None = typer.Argument(None, help="Link to a CI run (Git
     """Bring a CI run's results here and open the review queue. After the download, everything works offline."""
     s = settings(config_file, models=False)
     if source:
-        try:
-            added = loader.load(s, Store(s.storage.path), source)
-        except Exception as exc:  # noqa: BLE001 - a plain reason, not a traceback
-            console.print(f"[red]Could not load that run:[/] {exc}")
-            raise typer.Exit(1)
+        added = contained(lambda: loader.load(s, Store(s.storage.path), source), _could_not_load)
         console.print(f"Loaded: {added['cases']} new failure(s), {added['decisions']} decision(s).")
     url = f"http://127.0.0.1:{port}/" + (f"#case-{case}" if case else "")
     running = _running(port)

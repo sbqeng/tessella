@@ -32,11 +32,10 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel
 
-from tessella.safety import net
 from tessella.config import OLLAMA_PROVIDERS, ModelSettings, Settings
 from tessella.llm import local as local_llm
-from tessella.llm import reply_cache
-from tessella.llm import thinking
+from tessella.llm import reply_cache, thinking
+from tessella.safety import net
 
 
 class DataClass(StrEnum):

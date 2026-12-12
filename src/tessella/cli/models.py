@@ -2,22 +2,20 @@
 
 from __future__ import annotations
 
-import logging
 from pathlib import Path
 
 import typer
 from rich.table import Table
 
 from tessella import config
-from tessella.safety import net
 from tessella.bundle import BundleError
 from tessella.cli.common import CONFIG, app, console, local_models, settings
 from tessella.cli.evaluation import eval_
 from tessella.llm import local as local_llm
 from tessella.llm import ollama as ollama_runtime
+from tessella.safety import net
+from tessella.safety.fail_open import contained, quietly
 from tessella.setup import recommend as rec
-
-log = logging.getLogger(__name__)
 
 models_app = typer.Typer(help="Choose and measure local models for this machine.", no_args_is_help=True)
 app.add_typer(models_app, name="models")
@@ -25,18 +23,20 @@ app.add_typer(models_app, name="models")
 _GPUS = {"nvidia": "NVIDIA", "amd": "AMD", "apple": "Apple silicon"}
 
 
-def _pulled(s: config.Settings) -> list[str] | None:
-    """The models the reader's Ollama already has, or None if it can't be asked."""
-    ms = s.models.reader
-    if ms.provider not in local_llm.OLLAMA_PROVIDERS:
+def _pulled(settings: config.Settings) -> list[str] | None:
+    """The models the reader's Ollama already has, or None if it can't be asked (then the
+    recommendation is made without them)."""
+    model = settings.models.reader
+    if model.provider not in local_llm.OLLAMA_PROVIDERS:
         return None
-    try:
-        with net.client(s.network.allow, timeout=5) as c:
-            tags = c.get(f"{local_llm.base_url(ms)}/api/tags").json().get("models") or []
-    except Exception:  # noqa: BLE001 - Ollama not running: recommend without it
-        log.debug("no local Ollama to list pulled models", exc_info=True)
-        return None
-    return [t.get("name", "") for t in tags]
+
+    def listed() -> list[str]:
+        """The names of the models the server lists."""
+        with net.client(settings.network.allow, timeout=5) as client:
+            tags = client.get(f"{local_llm.base_url(model)}/api/tags").json().get("models") or []
+        return [tag.get("name", "") for tag in tags]
+
+    return quietly("listing the pulled models", listed, None)
 
 
 @models_app.command("recommend")
@@ -112,6 +112,18 @@ def models_pull(
         ollama_runtime.pull(name, s.ollama, s.inputs.repo)
 
 
+def _timed(reader, name: str, allow: list[str], runs: int) -> list[str]:
+    """One model's speeds as table cells: load, prompt, reply and seconds per judgement."""
+    speeds = rec.bench(reader.model_copy(update={"name": name}), allow, runs)
+    return [_speed(speeds["load_s"]), _speed(speeds["prompt_tps"]), _speed(speeds["gen_tps"]),
+            _speed(rec.estimate_seconds(speeds))]
+
+
+def _failed_row(error: Exception) -> list[str]:
+    """The table cells for a model that could not be timed, saying why."""
+    return ["[red]failed[/]", f"{type(error).__name__}: {str(error)[:60]}", "", ""]
+
+
 def _speed(value) -> str:
     """A speed with one decimal, or a dash when it was not measured."""
     return "—" if value is None else f"{value:.1f}"
@@ -136,14 +148,8 @@ def models_bench(
     table = Table(title="Local model speed (a made-up failure; none of your data is sent)")
     for col in ("Model", "Load s", "Prompt tok/s", "Reply tok/s", "~s per judgement"):
         table.add_column(col)
-    for name in names:
-        try:
-            st = rec.bench(reader.model_copy(update={"name": name}), s.network.allow, runs)
-        except Exception as exc:  # noqa: BLE001 - one model failing still times the others
-            table.add_row(name, "[red]failed[/]", f"{type(exc).__name__}: {str(exc)[:60]}", "", "")
-            continue
-        table.add_row(name, _speed(st["load_s"]), _speed(st["prompt_tps"]), _speed(st["gen_tps"]),
-                      _speed(rec.estimate_seconds(st)))
+    for name in names:  # one model failing still times the others
+        table.add_row(name, *contained(lambda: _timed(reader, name, s.network.allow, runs), _failed_row))
     console.print(table)
     if golden:
         eval_(reports=None, golden=golden, model=names, runs=1, rerun=False, cache=False,

@@ -5,32 +5,29 @@ Each stage reads Cases and returns Cases. Evidence first, model last.
 
 from __future__ import annotations
 
-import logging
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
-from concurrent.futures import ThreadPoolExecutor
-
+from tessella import llm
 from tessella.board import recall as board_recall
+from tessella.board.adapters import board_for
+from tessella.board.duplicates import jira_duplicates
 from tessella.cluster import cluster
 from tessella.collect import collect_cases, collect_flows
 from tessella.collect.findings import at_least
 from tessella.config import Settings
 from tessella.draft import fixer_agent
-from tessella.board.duplicates import jira_duplicates
 from tessella.draft.patch import fix
 from tessella.draft.ticket import duplicates_block, keep_edits, patch_block, ticket
-from tessella import llm
-from tessella.board.adapters import board_for
 from tessella.investigate import gather
 from tessella.investigate.git_diff import head
 from tessella.memory import decisions_file, recheck
 from tessella.memory.recall import SimilarRecall, recall
 from tessella.memory.store import Store
 from tessella.models import Case, Category, Decision, Flow, Origin, Verdict
+from tessella.safety.fail_open import contained, quietly
 from tessella.verdict import judging
-
-log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -81,33 +78,26 @@ def _stands(result: RunResult, members: list[Case], past: Decision, prior: Case 
 def _history(store: Store, signatures, last: int = 20) -> dict[str, tuple[int, int]]:
     """How often each failure showed up in the runs before this one. Nice to have: a store
     that cannot answer costs only this column."""
-    try:
-        runs = [r["detail"] if isinstance(r["detail"], dict) else {} for r in store.runs()[-last:]]
-    except Exception:  # noqa: BLE001
-        return {}
-    return {s: (sum(s in detail for detail in runs), len(runs)) for s in signatures}
+    recent = quietly("reading run history", lambda: store.runs()[-last:], [])
+    runs = [run["detail"] if isinstance(run["detail"], dict) else {} for run in recent]
+    return {signature: (sum(signature in detail for detail in runs), len(runs))
+            for signature in signatures}
 
 
 def _record_run(store: Store, result: RunResult, duration_s: float | None = None,
                 model_s: float | None = None, git_commit: str | None = None) -> None:
     """Remember this run for `tessella report`. History is a nice-to-have: a failure to
     write it must never fail a triage (or a CI build)."""
-    try:
-        drafted = sum(1 for members in result.clusters.values() if members[0].draft)
-        store.record_run(
-            failures=len(result.cases), clusters=len(result.clusters), recalled=result.recalled,
-            drafted=drafted, detail={sig: len(m) for sig, m in result.clusters.items()},
-            duration_s=duration_s, model_s=model_s, git_commit=git_commit)
-    except Exception:  # noqa: BLE001 - run history is a record, never worth a failed run
-        log.debug("recording the run failed", exc_info=True)
+    drafted = sum(1 for members in result.clusters.values() if members[0].draft)
+    quietly("recording the run", lambda: store.record_run(
+        failures=len(result.cases), clusters=len(result.clusters), recalled=result.recalled,
+        drafted=drafted, detail={sig: len(members) for sig, members in result.clusters.items()},
+        duration_s=duration_s, model_s=model_s, git_commit=git_commit), None)
 
 
 def _jira_duplicates(lead: Case, settings: Settings, use_model: bool) -> list[dict]:
     """Issues already in Jira that read like this drafted failure. Fails open."""
-    try:
-        return jira_duplicates(lead, settings, use_model)
-    except Exception:  # noqa: BLE001 - a missed duplicate must never cost the run
-        return []
+    return quietly("duplicate search", lambda: jira_duplicates(lead, settings, use_model), [])
 
 
 def _note_duplicates(draft, issues: list[dict]) -> None:
@@ -201,17 +191,28 @@ class _Triage:
         problems = gather.environment_problems(self.settings) if todo else []
         remaining, gathered = [], []
         for members in todo:
-            try:
-                gather.gather(members[0], self.settings, self.rerun, green, problems)
-                if self._nothing_new(members):
-                    continue
-                if self.memory:
-                    self.memory.recall(members[0], self.settings, self.store)
+            ready = contained(lambda: self._gather_one(members, green, problems),
+                              lambda error: self._failed(members, error))
+            if ready is not None:
+                remaining.append(members)
+            if ready:
                 gathered.append(members)
-            except Exception as exc:  # noqa: BLE001 - one broken cluster must never cost the rest
-                self.verdicts[members[0].signature] = judging.failed(exc)
-            remaining.append(members)
         return remaining, gathered
+
+    def _gather_one(self, members: list[Case], green: str | None, problems: list) -> bool | None:
+        """Gather one cluster's evidence. True: ready for the model. None: an earlier rejection
+        stands and the cluster is done."""
+        gather.gather(members[0], self.settings, self.rerun, green, problems)
+        if self._nothing_new(members):
+            return None
+        if self.memory:
+            self.memory.recall(members[0], self.settings, self.store)
+        return True
+
+    def _failed(self, members: list[Case], error: Exception) -> bool:
+        """A cluster whose investigation raised: it is concluded as unknown, with the reason."""
+        self.verdicts[members[0].signature] = judging.failed(error)
+        return False
 
     def _nothing_new(self, members: list[Case]) -> bool:
         """A rejected failure back with the same evidence: the rejection stands. With new
@@ -243,15 +244,13 @@ class _Triage:
         """The verdict for one cluster, or `failed` with the reason if judging raised. Safe to
         run in parallel."""
         lead = members[0]
-        try:
-            examples = self.memory.examples.get(lead.signature, "") if self.memory else ""
-            ask = self.use_model and self._in_time()
-            verdict = judging.judge(lead, self.settings, ask, examples, self.rerun)
-            if self.use_model and not ask and verdict is None:
-                self.result.out_of_time += 1
-            return lead.signature, verdict
-        except Exception as exc:  # noqa: BLE001 - one broken cluster must never cost the rest
-            return lead.signature, judging.failed(exc)
+        examples = self.memory.examples.get(lead.signature, "") if self.memory else ""
+        ask = self.use_model and self._in_time()
+        verdict = contained(lambda: judging.judge(lead, self.settings, ask, examples, self.rerun),
+                            judging.failed)
+        if self.use_model and not ask and verdict is None:
+            self.result.out_of_time += 1
+        return lead.signature, verdict
 
     def _conclude(self, members: list[Case]) -> None:
         """Give a cluster its verdict, draft the ticket for bugs and flaky tests, and save it."""
@@ -273,11 +272,8 @@ class _Triage:
                     in_jira = self._in_jira(case)  # one search per cluster, of the lead's draft
                 self._finish_draft(case, in_jira, patch)
             self.store.save_case(case)
-        if self.memory:
-            try:
-                self.memory.remember(members[0])
-            except Exception:  # noqa: BLE001 - the index is derived data, never worth a failed run
-                log.debug("memory index update failed", exc_info=True)
+        if self.memory:  # the index is derived data, never worth a failed run
+            quietly("updating the memory index", lambda: self.memory.remember(members[0]), None)
 
     def _reopened(self, members: list[Case], verdict: Verdict | None) -> bool:
         """A rejected failure judged again: back to the queue if it is now a bug, else the

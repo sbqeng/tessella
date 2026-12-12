@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import secrets
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 
 import uvicorn
 from fastapi import FastAPI, Request
@@ -64,6 +65,14 @@ def _require_sign_in(app: FastAPI, settings: Settings) -> None:
         return await call_next(request)
 
 
+def _link_allure(data: dict, dirs) -> None:
+    """Give each failure's drawer a link to its test in the served Allure report."""
+    links = {case.id: allure_link(cluster["lead"], dirs)
+             for cluster in data["clusters"] for case in cluster["members"] if case.id in data["details"]}
+    for case_id, link in links.items():
+        data["details"][case_id]["allure"] = link
+
+
 def dashboard(request: Request, view: str = "full"):
     """The one screen: every failure, and in each failure's panel its ticket and the
     decision. Built from the live store on every load. `?view=management` is the short page."""
@@ -71,13 +80,10 @@ def dashboard(request: Request, view: str = "full"):
     if view == "full":
         state.store.mark_shown([c.id for c in state.store.open_cases()])  # starts the review clock for "time saved"
     data = report.build(state.settings, state.store)
-    for cluster in data["clusters"]:
-        for case in cluster["members"]:
-            if case.id in data["details"]:
-                data["details"][case.id]["allure"] = allure_link(cluster["lead"], state.report_dirs)
-    return HTMLResponse(report.render(data, live=True, view=view, csrf=state.csrf,
-                                      links=[nav_link(i, d) for i, d in enumerate(state.report_dirs)],
-                                      reviewer=getattr(request.state, "reviewer", None)),
+    _link_allure(data, state.report_dirs)
+    live = report.LivePage(csrf=state.csrf, links=[nav_link(i, d) for i, d in enumerate(state.report_dirs)],
+                           reviewer=getattr(request.state, "reviewer", None))
+    return HTMLResponse(report.render(data, view=view, live=live),
                         headers={"Cache-Control": "no-store"})
 
 
@@ -116,13 +122,23 @@ def _refuse_open_listening(settings: Settings, host: str) -> None:
                          f"variable: {', '.join(missing)}")
 
 
-def serve(settings: Settings, port: int = 8484, host: str = "127.0.0.1",
-          tls_cert: str | None = None, tls_key: str | None = None,
-          no_sign_in: bool = False) -> None:
-    """Serve on this machine only, or, for a team, on `host` with every reviewer signed in.
+@dataclass
+class Listen:
+    """Where the dashboard listens: this machine by default, or a team address with HTTPS.
     `no_sign_in` is for a container whose port is published to the host's loopback only
     (compose.yaml), where the host is the boundary."""
-    if host not in LOOPBACK_HOSTS and not no_sign_in:
-        _refuse_open_listening(settings, host)
-    uvicorn.run(create_app(settings), host=host, port=port,
-                ssl_certfile=tls_cert, ssl_keyfile=tls_key)
+
+    host: str = "127.0.0.1"
+    port: int = 8484
+    tls_cert: str | None = None
+    tls_key: str | None = None
+    no_sign_in: bool = False
+
+
+def serve(settings: Settings, listen: Listen | None = None) -> None:
+    """Serve on this machine only, or, for a team, on `listen.host` with every reviewer signed in."""
+    listen = listen or Listen()
+    if listen.host not in LOOPBACK_HOSTS and not listen.no_sign_in:
+        _refuse_open_listening(settings, listen.host)
+    uvicorn.run(create_app(settings), host=listen.host, port=listen.port,
+                ssl_certfile=listen.tls_cert, ssl_keyfile=listen.tls_key)

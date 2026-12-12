@@ -9,10 +9,10 @@ import typer
 from rich.console import Console
 
 from tessella import config, runlog
-from tessella.safety import egress
 from tessella.llm import ollama as ollama_runtime
 from tessella.llm import thinking
 from tessella.llm.local import OLLAMA_PROVIDERS
+from tessella.safety import egress
 
 app = typer.Typer(help="Tessella: your local quality investigator.", no_args_is_help=True)
 console = Console()

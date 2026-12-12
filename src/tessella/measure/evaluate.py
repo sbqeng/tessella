@@ -22,25 +22,23 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
 import re
 import time
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
 
-from tessella import collect
+from tessella import collect, llm
 from tessella.cluster import cluster
 from tessella.config import Settings
-from tessella import llm
 from tessella.investigate import gather
 from tessella.models import Case, Category, Verdict
-from tessella.verdict import judging
-
-logger = logging.getLogger(__name__)
+from tessella.safety.fail_open import contained, quietly
+from tessella.verdict import judging, prompts
 
 TICKET_FIELDS = ("actual_result", "expected_result", "steps_to_reproduce", "suggested_fix")
 HISTORY = ".tessella/eval_history.jsonl"
@@ -80,8 +78,6 @@ def load_golden(path: str | Path) -> list[Golden]:
 
 def prompt_version() -> str:
     """A short hash of every prompt the reader sees, so history shows when prompts changed."""
-    from tessella.verdict import prompts
-
     text = f"{prompts.CLASSIFY_SYSTEM}\n{prompts.TICKET_SYSTEM}\n{prompts.SYSTEM}"
     return hashlib.sha256(text.encode()).hexdigest()[:12]
 
@@ -196,7 +192,57 @@ def _with_reader(settings: Settings, name: str | None) -> Settings:
     return s
 
 
-def run(settings: Settings, golden: list[Golden], models: list[str] | None = None,
+def _targets(base: Settings, golden: list[Golden]) -> tuple[list[tuple[Golden, Case]], list[str]]:
+    """Each golden entry with the lead failure of the cluster it matches, and the entries no
+    failure in the reports matched."""
+    clusters = cluster(collect.collect_cases(base.inputs.reports, base.redact))
+    targets, missing = [], []
+    for entry in golden:
+        lead = next((members[0] for members in clusters.values()
+                     if any(entry.matches(case) for case in members)), None)
+        if lead is None:
+            missing.append(entry.match)
+        else:
+            targets.append((entry, lead))
+    return targets, missing
+
+
+def _gather_evidence(targets: list[tuple[Golden, Case]], base: Settings, rerun: bool) -> None:
+    """Gather each lead's evidence once, so every model is judged on the same input. A lead
+    whose evidence cannot be gathered is judged on what it has."""
+    for lead in {id(lead): lead for _, lead in targets}.values():
+        quietly(f"gathering evidence for {lead.title}", lambda: gather.gather(lead, base, rerun), None)
+
+
+@dataclass
+class _Judging:
+    """One model judging the golden failures: its settings, its label in the results, whether
+    failing tests are re-run, the clock that times each judgement and the log of its calls."""
+
+    settings: Settings
+    label: str
+    rerun: bool
+    clock: Callable[[], float]
+    call_log: CallLog
+
+    def all(self, targets: list[tuple[Golden, Case]], runs: int) -> list[Graded]:
+        """Every target judged `runs` times, graded."""
+        results = []
+        for run_number in range(1, runs + 1):
+            results += [self.one(entry, lead, run_number) for entry, lead in targets]
+        return results
+
+    def one(self, entry: Golden, lead: Case, run_number: int) -> Graded:
+        """One judgement of a copy of the lead, graded against its golden entry."""
+        self.call_log.tag = {"golden": entry.match, "test": lead.title, "run": run_number}
+        case = lead.model_copy(deep=True)
+        started = self.clock()
+        verdict = contained(lambda: judging.judge(case, self.settings, use_model=True, rerun=self.rerun),
+                            judging.failed)
+        return grade(entry, verdict, self.clock() - started, lead, self.label, run_number)
+
+
+def run(settings: Settings, golden: list[Golden], models: list[str] | None = None,  # noqa: PLR0913 - the options of `tessella eval`
         runs: int = 1, rerun: bool = False, use_cache: bool = False,
         clock=time.monotonic) -> list[EvalResult]:
     """Judge every golden failure `runs` times with each model (default: the configured
@@ -204,46 +250,22 @@ def run(settings: Settings, golden: list[Golden], models: list[str] | None = Non
     base = settings.model_copy(deep=True)
     if not use_cache:
         base.cache.enabled = False
-    clusters = cluster(collect.collect_cases(base.inputs.reports, base.redact))
-    targets: list[tuple[Golden, Case]] = []
-    missing = []
-    for g in golden:
-        lead = next((members[0] for members in clusters.values()
-                     if any(g.matches(c) for c in members)), None)
-        if lead is None:
-            missing.append(g.match)
-        else:
-            targets.append((g, lead))
-    for lead in {id(lead): lead for _, lead in targets}.values():
-        try:
-            gather.gather(lead, base, rerun)
-        except Exception:  # noqa: BLE001, S110 - judge on whatever evidence the cluster has
-            logger.debug("gathering evidence for %s failed", lead.title, exc_info=True)
-
+    targets, missing = _targets(base, golden)
+    _gather_evidence(targets, base, rerun)
     out = []
     for name in models or [None]:
-        s = _with_reader(base, name)
-        ms = s.models.reader
-        label = f"{ms.provider}/{ms.name}"
+        model_settings = _with_reader(base, name)
+        reader = model_settings.models.reader
+        label = f"{reader.provider}/{reader.name}"
         if targets:
-            judging.warm_models(s)
-        results = []
-        log = CallLog()
-        token = llm.eval_recorder.set(log.add)
+            judging.warm_models(model_settings)
+        call_log = CallLog()
+        token = llm.eval_recorder.set(call_log.add)
         try:
-            for n in range(1, runs + 1):
-                for g, lead in targets:
-                    case = lead.model_copy(deep=True)
-                    log.tag = {"golden": g.match, "test": lead.title, "run": n}
-                    started = clock()
-                    try:
-                        v = judging.judge(case, s, use_model=True, rerun=rerun)
-                    except Exception as exc:  # noqa: BLE001
-                        v = judging.failed(exc)
-                    results.append(grade(g, v, clock() - started, lead, label, n))
+            results = _Judging(model_settings, label, rerun, clock, call_log).all(targets, runs)
         finally:
             llm.eval_recorder.reset(token)
-        out.append(EvalResult(label, metrics(results, runs), results, missing, log.calls))
+        out.append(EvalResult(label, metrics(results, runs), results, missing, call_log.calls))
     return out
 
 

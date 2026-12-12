@@ -8,15 +8,14 @@ from pathlib import Path
 import typer
 
 from tessella import __version__, config, mcp_server
-from tessella.board import check as board_check
-from tessella.safety import egress
-from tessella.safety import net
 from tessella import bundle as b
+from tessella.board import check as board_check
 from tessella.cli.common import CONFIG, app, console, local_models, print_checks, settings
+from tessella.investigate.visual import save_baseline
+from tessella.llm import describe_roles
 from tessella.llm import health as model_health
 from tessella.llm import ollama as ollama_runtime
-from tessella.llm import describe_roles
-from tessella.investigate.visual import save_baseline
+from tessella.safety import egress, net
 from tessella.setup import wizard
 
 _PROBE_HOSTS = ("example.com", "1.1.1.1")

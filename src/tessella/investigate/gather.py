@@ -8,7 +8,6 @@ import shutil
 from pathlib import Path
 
 from tessella.config import Settings
-from tessella.llm import PolicyViolation
 from tessella.investigate import git_diff, preflight
 from tessella.investigate.logs import log_evidence
 from tessella.investigate.rerun import rerun as rerun_test
@@ -16,6 +15,7 @@ from tessella.investigate.test_source import test_source_evidence
 from tessella.investigate.vision import describe
 from tessella.investigate.visual import visual_evidence
 from tessella.models import Case, Evidence, Origin
+from tessella.safety.fail_open import quietly
 
 log = logging.getLogger(__name__)
 
@@ -63,22 +63,19 @@ def vision_reading(case: Case, settings: Settings) -> None:
     """What the vision role sees on the failure screenshot, as cited evidence."""
     if not case.screenshots or settings.models.vision is None:
         return
-    try:
-        _add(case, describe(case, settings))
-    except PolicyViolation:
-        pass  # screenshots may not leave the network; the visual diff still counts
-    except Exception:  # noqa: BLE001 - vision server down or timed out: the reader still judges the other evidence
-        log.debug("screenshot reading failed", exc_info=True)
+    # A policy refusal (screenshots may not leave the network) or a vision server that is
+    # down costs only this evidence: the visual diff and the rest still count.
+    _add(case, quietly("reading the screenshot", lambda: describe(case, settings), None))
 
 
 def _logs(case: Case, settings: Settings) -> None:
     """Add the backend log lines around the failure, when a log source is set up."""
     if not (settings.logs.path or settings.logs.url):
         return
-    try:
-        _add(case, log_evidence(case, settings.logs, settings.network.allow, settings.redact))
-    except Exception:  # noqa: BLE001 - a log server that is down costs only this evidence
-        log.debug("reading the logs failed", exc_info=True)
+    # A log server that is down costs only this evidence.
+    _add(case, quietly("reading the logs",
+                       lambda: log_evidence(case, settings.logs, settings.network.allow, settings.redact),
+                       None))
 
 
 def gather(lead: Case, settings: Settings, rerun: bool, green: str | None = None,
@@ -104,7 +101,5 @@ def environment_problems(settings: Settings) -> list:
     """Problems with the environment, checked once per run before any cluster."""
     if not settings.preflight.urls:
         return []
-    try:
-        return preflight.check(settings.preflight.urls, settings.network.allow)
-    except Exception:  # noqa: BLE001 - a broken check must not cost the run
-        return []
+    return quietly("the environment check",
+                   lambda: preflight.check(settings.preflight.urls, settings.network.allow), [])

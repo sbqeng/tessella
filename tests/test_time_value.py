@@ -83,7 +83,7 @@ def _scenario():
 
 def test_net_time_saved_matches_the_hand_calculation():
     clusters, timeline, samples = _scenario()
-    t = timevalue.compute(clusters, recalled=4, timeline=timeline, samples=samples, runs=[],
+    t = timevalue.compute(clusters, timeline=timeline, samples=samples, runs=[{"recalled": 4}],
                           duplicates=0)
     # avoided: 2 tickets x 40 + 1 other x 15 (assumed) + 4 repeats x 15 = 80 + 15 + 60
     assert t["avoided"] == {"ticket_min": 80, "other_min": 15, "repeat_min": 60, "total_min": 155}
@@ -102,7 +102,7 @@ def test_net_time_saved_matches_the_hand_calculation():
 def test_nothing_is_assumed_when_everything_is_measured_or_calibrated():
     clusters = [_cluster("approved")]
     samples = [{"seconds": 1800, "filed": True}]
-    t = timevalue.compute(clusters, recalled=0, timeline=[_row(decided=90)], samples=samples,
+    t = timevalue.compute(clusters, timeline=[_row(decided=90)], samples=samples,
                           runs=[], duplicates=0)
     assert t["assumed"] == [] and t["review"]["src"] == "measured"
     assert t["net_min"] == pytest.approx(30 - 1.5)
@@ -110,19 +110,19 @@ def test_nothing_is_assumed_when_everything_is_measured_or_calibrated():
 
 def test_a_net_loss_is_reported_not_hidden():
     # a 5-minute review of a draft whose manual equivalent would have taken 2 minutes
-    t = timevalue.compute([_cluster("approved")], 0, [_row(decided=300)],
+    t = timevalue.compute([_cluster("approved")], [_row(decided=300)],
                           [{"seconds": 120, "filed": True}], [], 0)
     assert t["net_min"] == pytest.approx(2 - 5)
 
 
 def test_with_no_reviews_nothing_is_counted_and_no_review_time_is_invented():
-    t = timevalue.compute([_cluster("open")], 0, [], [], [], 0)
+    t = timevalue.compute([_cluster("open")], [], [], [], 0)
     assert t["has_data"] is False and t["net_min"] == 0
     assert t["review"]["src"] == "none" and t["assumed"] == []
 
 
 def test_review_time_is_assumed_when_no_review_was_timed():
-    t = timevalue.compute([_cluster("approved")], 0, [_row(shown=None, decided=10)], [], [], 0)
+    t = timevalue.compute([_cluster("approved")], [_row(shown=None, decided=10)], [], [], 0)
     assert t["review"]["src"] == "assumed" and t["review"]["each_min"] == 3.0
     assert "review time" in t["assumed"]
 
@@ -130,9 +130,9 @@ def test_review_time_is_assumed_when_no_review_was_timed():
 def test_compute_time_and_duplicates_are_reported_but_not_subtracted():
     runs = [{"duration_s": 120.0, "model_s": 90.0}, {"duration_s": None, "model_s": None},
             {"duration_s": 60.0, "model_s": 30.0}]
-    with_runs = timevalue.compute([_cluster("approved")], 0, [_row(decided=60)],
+    with_runs = timevalue.compute([_cluster("approved")], [_row(decided=60)],
                                   [{"seconds": 600, "filed": True}], runs, duplicates=3)
-    without = timevalue.compute([_cluster("approved")], 0, [_row(decided=60)],
+    without = timevalue.compute([_cluster("approved")], [_row(decided=60)],
                                 [{"seconds": 600, "filed": True}], [], duplicates=0)
     assert with_runs["net_min"] == without["net_min"]
     assert with_runs["compute"] == {"runs": 3, "timed_runs": 2, "seconds": 180.0,

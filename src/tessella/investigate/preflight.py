@@ -7,8 +7,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from tessella.safety import net
 from tessella.models import Evidence, EvidenceKind
+from tessella.safety import net
 
 
 def check(urls: list[str], allow: list[str]) -> list[Evidence]:

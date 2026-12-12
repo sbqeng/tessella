@@ -505,7 +505,7 @@ def test_drafts_page_is_complete_escaped_and_has_no_scripts(tmp_path):
     store.save_case(filed)
     d = {"headline": "h", "rows": [{"case_id": "c1", "open": True}, {"case_id": "c9", "open": True}, {"case_id": "c8", "open": False}]}
     run = "https://github.com/o/r/actions/runs/9"
-    page = drafts.render(d, store, {"repo": "o/r"}, run, [("Allure report", "https://x/a")])
+    page = drafts.render(d, store, drafts.RunPage(run, {"repo": "o/r"}, [("Allure report", "https://x/a")]))
     assert 'id="case-c1"' in page and 'id="case-c9"' in page and 'id="case-c8"' not in page
     for label in ("Description", "Steps to reproduce", "Actual result", "Expected result", "Environment",
                   "Root cause (suspected)", "Suggested fix"):
@@ -527,7 +527,7 @@ def test_drafts_page_embeds_screenshots(tmp_path):
     case.screenshots = [str(tmp_path / "missing.png"), str(shot)]
     case.draft = ticket(case)
     store.save_case(case)
-    page = drafts.render({"headline": "", "rows": [{"case_id": "c1", "open": True}]}, store, {}, None, [])
+    page = drafts.render({"headline": "", "rows": [{"case_id": "c1", "open": True}]}, store, drafts.RunPage())
     assert page.count('src="data:image/jpeg;base64,') == 1 and "tessella review --case c1" in page
 
 
@@ -624,8 +624,8 @@ def test_each_draft_link_shows_that_draft_alone_with_its_decisions(tmp_path):
     case = _case()
     case.draft = ticket(case)
     store.save_case(case)
-    page = drafts.render({"headline": "", "rows": [{"case_id": "c1", "open": True}]}, store, {},
-                         "https://github.com/o/r/actions/runs/9", [], "https://tessella.lan:8484/")
+    page = drafts.render({"headline": "", "rows": [{"case_id": "c1", "open": True}]}, store,
+                         drafts.RunPage("https://github.com/o/r/actions/runs/9", queue_url="https://tessella.lan:8484/"))
     assert "body:has(section:target) section:not(:target)" in page and "<script" not in page
     assert 'href="https://tessella.lan:8484/review?run=https%3A%2F%2Fgithub.com%2Fo%2Fr%2Factions%2Fruns%2F9&amp;case=c1&amp;decide=reject:no_action"' in page
     for label in ("Approve and file", "Flaky test", "Test or setup problem", "No action needed"):
@@ -645,7 +645,7 @@ def test_draft_buttons_go_to_jira_and_github_when_set_up(tmp_path):
     store.save_case(case)
     online = drafts.Online(jira_url="https://acme.atlassian.net", project_id="10000", issue_type_id="10003",
                            github="https://github.com/o/r", branch="main", folder="app/", at="2026-11-15T10:00:00")
-    page = drafts.render({"headline": "", "rows": [{"case_id": "c1", "open": True}]}, store, {}, None, [],
+    page = drafts.render({"headline": "", "rows": [{"case_id": "c1", "open": True}]}, store, drafts.RunPage(),
                          online=online)
     import html as h
     hrefs = [h.unescape(x) for x in __import__("re").findall(r'href="([^"]+)"', page)]
@@ -676,12 +676,12 @@ def test_without_jira_an_approval_is_committed_as_pending_and_nothing_links_here
     store.save_case(case)
     rows = {"headline": "", "rows": [{"case_id": "c1", "open": True}]}
     github = drafts.Online(github="https://github.com/o/r", branch="main", at="2026-11-15T10:00:00")
-    page = drafts.render(rows, store, {}, None, [], online=github)
+    page = drafts.render(rows, store, drafts.RunPage(), online=github)
     hrefs = [h.unescape(x) for x in __import__("re").findall(r'href="([^"]+)"', page)]
     approve = next(x for x in hrefs if "approve.json" in x)
     assert json.loads(parse_qs(urlsplit(approve).query)["value"][0])["pending"] is True
     assert not any("127.0.0.1" in x for x in hrefs)
-    bare = drafts.render(rows, store, {}, None, [])
+    bare = drafts.render(rows, store, drafts.RunPage())
     assert 'class="act"' not in bare and "127.0.0.1" not in bare and "tessella review" in bare
 
 
@@ -746,7 +746,7 @@ def test_five_buttons_show_the_duplicate_ticket_and_file_a_test_fix(tmp_path):
     online = drafts.Online(jira_url="https://acme.atlassian.net", project_id="10000", issue_type_id="10003",
                            github="https://github.com/o/r", branch="main", at="2026-11-15T10:00:00")
     page = drafts.render({"headline": "", "rows": [{"case_id": "c1", "open": True}, {"case_id": "c2", "open": True}]},
-                         store, {}, None, [], online=online)
+                         store, drafts.RunPage(), online=online)
     one = page[page.index('id="case-c1"'):page.index('id="case-c2"')]
     assert "Possibly already on the board" in one and 'href="https://acme.atlassian.net/browse/KAN-7"' in one
     assert ">Duplicate of KAN-7<" in one
@@ -779,7 +779,7 @@ def test_each_draft_links_to_its_test_in_the_allure_report(tmp_path):
     allure = "https://github.com/o/r/actions/runs/9/artifacts/7"
     online = drafts.Online(jira_url="https://acme.atlassian.net", project_id="1", issue_type_id="2",
                            allure_url=allure)
-    page = drafts.render({"headline": "", "rows": [{"case_id": "c1", "open": True}]}, store, {}, None, [],
+    page = drafts.render({"headline": "", "rows": [{"case_id": "c1", "open": True}]}, store, drafts.RunPage(),
                          online=online)
     assert f'href="{allure}#testresult/abc123"' in page and "Open this test in the Allure report" in page
     jira = next(h.unescape(x) for x in __import__("re").findall(r'href="([^"]+)"', page) if "CreateIssueDetails" in x)

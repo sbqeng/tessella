@@ -7,10 +7,10 @@ import mimetypes
 import re
 from pathlib import Path
 
-from tessella.safety import net
+from tessella.board.port import Filed
 from tessella.config import Jira
 from tessella.models import Draft
-from tessella.board.port import Filed
+from tessella.safety import net
 
 
 def _error_detail(r) -> str:
@@ -51,7 +51,7 @@ def auth_header(jira: Jira) -> str:
     return f"Bearer {jira.token}"
 
 
-def _label(signature: str) -> str:
+def label(signature: str) -> str:
     """The label every ticket for this failure carries, so it can be found again."""
     return f"tessella-{signature}"
 
@@ -85,7 +85,7 @@ def create_or_link(jira: Jira, draft: Draft, allow: list[str]) -> tuple[str, str
     existing = find_by_signature(jira, draft.signature, allow)
     if existing:
         return existing[0], existing[1], True
-    labels = ["tessella"] + ([_label(draft.signature)] if draft.signature else [])
+    labels = ["tessella"] + ([label(draft.signature)] if draft.signature else [])
     payload = {"fields": {"project": {"key": jira.project}, "summary": draft.title,
                           "description": wiki(draft.body), "issuetype": {"name": jira.issue_type},
                           "labels": labels}}
@@ -161,7 +161,7 @@ def find_by_signature(jira: Jira, signature: str, allow: list[str]) -> tuple[str
         return None
     base = jira.url.rstrip("/")
     headers = {"Authorization": auth_header(jira), "Accept": "application/json"}
-    jql = f'project = "{jira.project}" AND labels = "{_label(signature)}"'
+    jql = f'project = "{jira.project}" AND labels = "{label(signature)}"'
     try:
         with net.client(allow, timeout=15, headers=headers, follow_redirects=True) as c:
             # /rest/api/3/search/jql is the current endpoint; /rest/api/2/search is deprecated.

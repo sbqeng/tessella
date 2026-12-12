@@ -11,13 +11,15 @@ from pathlib import Path
 import typer
 
 from tessella import config, pipeline
-from tessella.safety import egress
-from tessella.cli.common import CONFIG, app, console, offline_verdict, settings
 from tessella.ci import comment as ci_comment
-from tessella.ci import email as ci_email
-from tessella.memory.store import Store
-from tessella.safety.net import is_allowed
 from tessella.ci import drafts_page as page
+from tessella.ci import email as ci_email
+from tessella.cli.common import CONFIG, app, console, offline_verdict, settings
+from tessella.memory.store import Store
+from tessella.safety import egress
+from tessella.safety.fail_open import contained
+from tessella.safety.net import is_allowed
+from tessella.words import plural
 
 DIGEST = typer.Argument(..., help="The file tessella ci --digest wrote.")
 LINK = typer.Option([], "--link", help="A report to link, as NAME=URL. Repeat it.")
@@ -25,6 +27,12 @@ ALLURE_URL = typer.Option(None, "--allure-url", help="This run's single-file All
 ALLURE_FILE = typer.Option(None, "--allure-file", help="That report's file, to find each test in it.")
 _MODEL_FAILED = ("The model could not be installed on this runner, so failures are "
                  "grouped but not judged. The next run tries again.")
+
+
+def _never_fail_the_build(step) -> None:
+    """Run a CI step; if it raises anything, print why and carry on: Tessella must never fail
+    a build."""
+    contained(step, lambda error: console.print(f"[red]Tessella error:[/] {error}"))
 
 
 def _links(pairs: list[str]) -> list[tuple[str, str]]:
@@ -47,7 +55,9 @@ def ci(reports: list[str] = typer.Argument(None), config_file: Path | None = CON
        digest: Path | None = typer.Option(None, "--digest", help="Also save the findings here, for tessella notify after the reports are uploaded."),
        model_failed: bool = typer.Option(False, "--model-failed", help="With --no-model: say the model could not be installed, rather than that this runner has none.")):
     """Run triage (and later probe) in CI, print one summary and optionally comment it on the PR. Always exits 0."""
-    try:
+
+    def run() -> None:
+        """Triage, print the summary, save the digest and post the comment."""
         s = settings(config_file, reports, models=not no_model)
         result = pipeline.triage(s, rerun=not no_rerun, use_model=not no_model, ask_board=True,
                                  minutes=minutes if minutes is not None else s.ci.max_minutes)
@@ -61,8 +71,8 @@ def ci(reports: list[str] = typer.Argument(None), config_file: Path | None = CON
             digest.write_text(json.dumps(found), encoding="utf-8")
         if comment if comment is not None else s.ci.comment:
             _post_comment(s, body)
-    except Exception as exc:  # noqa: BLE001 - CI must never fail the build because of Tessella
-        console.print(f"[red]Tessella error:[/] {exc}")
+
+    _never_fail_the_build(run)
     offline_verdict(fail=False)
     raise typer.Exit(0)
 
@@ -79,7 +89,9 @@ def drafts(digest: Path = DIGEST,  # noqa: PLR0913 - a Typer command: one parame
            allure_url: str | None = typer.Option(None, "--allure-url", help="This run's single-file Allure report; each draft links to its test there."),
            allure_file: Path | None = ALLURE_FILE):
     """Write one plain page with every ticket draft of a CI run, to publish next to its reports. Always exits 0."""
-    try:
+
+    def run() -> None:
+        """Read the digest and write the drafts page."""
         s = config.load(config_file)
         run = ci_comment.run_url()
         links = _links(link) + ([("CI run", run)] if run else [])
@@ -89,12 +101,12 @@ def drafts(digest: Path = DIGEST,  # noqa: PLR0913 - a Typer command: one parame
             github=ci_comment.repo_url() or "", branch=decisions_branch or "",
             folder=ci_comment.repo_folder(s.inputs.repo), at=datetime.now().isoformat(),
             allure_url=allure_url or "", allure_uids=_allure_uids(allure_file))
+        run_page = page.RunPage(run, ci_comment.context(), links, s.ci.queue_url or "")
         out.write_text(page.render(json.loads(digest.read_text(encoding="utf-8")), Store(s.storage.path),
-                                   ci_comment.context(), run, links,
-                                   s.ci.queue_url or "", online), encoding="utf-8")
+                                   run_page, online), encoding="utf-8")
         console.print(f"Drafts written to [bold]{out}[/]")
-    except Exception as exc:  # noqa: BLE001 - CI must never fail the build because of Tessella
-        console.print(f"[red]Tessella error:[/] {exc}")
+
+    _never_fail_the_build(run)
     raise typer.Exit(0)
 
 
@@ -112,7 +124,9 @@ def notify(digest: Path = DIGEST,  # noqa: PLR0913 - a Typer command: one parame
            allure_url: str | None = ALLURE_URL,
            allure_file: Path | None = ALLURE_FILE):
     """Send a CI run's findings, with links to its reports: PR comment, email, CI summary page. Always exits 0."""
-    try:
+
+    def run() -> None:
+        """Read the digest and send it everywhere asked."""
         s = config.load(config_file)
         d = json.loads(digest.read_text(encoding="utf-8"))
         links = ([("Ticket drafts", drafts_url)] if drafts_url else []) + _links(link)
@@ -127,8 +141,8 @@ def notify(digest: Path = DIGEST,  # noqa: PLR0913 - a Typer command: one parame
             mail.host, mail.sender = smtp_host or mail.host, email_from or mail.sender
             mail.port = smtp_port or mail.port
             _send_email(s, d, links, drafts_url)
-    except Exception as exc:  # noqa: BLE001 - CI must never fail the build because of Tessella
-        console.print(f"[red]Tessella error:[/] {exc}")
+
+    _never_fail_the_build(run)
     raise typer.Exit(0)
 
 
@@ -152,13 +166,14 @@ def _send_email(s: config.Settings, d: dict, links: list, drafts_url: str | None
     ctx, run = ci_comment.context(), ci_comment.run_url()
     links = [*links, *([("CI run", run)] if run else []),
              *([(ctx["change"], ctx["change_url"])] if ctx["change_url"] else [])]
-    try:
+
+    def send() -> None:
+        """Send the email and say to how many people."""
         ci_email.send(s.ci.email, ci_email.subject(d, ctx), ci_email.text_body(d, ctx, links, run, drafts_url),
                       ci_email.html_body(d, ctx, links, run, drafts_url), s.network.allow)
-        people = len(s.ci.email.to)
-        console.print(f"Emailed {people} recipient{'' if people == 1 else 's'}.")
-    except Exception as exc:  # noqa: BLE001 - an email is never worth a failed build
-        console.print(f"[yellow]Could not email:[/] {exc}")
+        console.print(f"Emailed {plural(len(s.ci.email.to), 'recipient')}.")
+
+    contained(send, lambda error: console.print(f"[yellow]Could not email:[/] {error}"))
 
 
 def _post_comment(s: config.Settings, body: str) -> None:
@@ -173,8 +188,10 @@ def _post_comment(s: config.Settings, body: str) -> None:
     if not is_allowed(target.list_url, s.network.allow):
         console.print(f"[yellow]Not commenting:[/] add {ci_comment.host_of(target)} to network.allow in tessella.yaml.")
         return
-    try:
+
+    def post() -> None:
+        """Post or edit the comment and say which."""
         how = ci_comment.post(target, body, s.network.allow)
         console.print(f"Comment {how} on the {target.host} {'merge' if target.host == 'GitLab' else 'pull'} request.")
-    except Exception as exc:  # noqa: BLE001 - a comment is never worth a failed build
-        console.print(f"[yellow]Could not comment on {target.host}:[/] {exc}")
+
+    contained(post, lambda error: console.print(f"[yellow]Could not comment on {target.host}:[/] {error}"))

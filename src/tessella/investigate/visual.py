@@ -44,7 +44,7 @@ def save_baseline(test_title: str, image: str | Path, folder: Path = BASELINE_DI
 def diff(failed: str | Path, baseline: str | Path, out_dir: Path = DIFF_DIR,
          threshold: int = 32) -> Evidence:
     """Pixel difference between two screenshots, as Evidence with an outlined image."""
-    from PIL import Image, ImageChops, ImageDraw
+    from PIL import Image, ImageChops, ImageDraw  # noqa: PLC0415 - the vision extra (pillow)
 
     a = Image.open(failed).convert("RGB")
     b = Image.open(baseline).convert("RGB")

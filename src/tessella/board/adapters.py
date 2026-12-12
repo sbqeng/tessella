@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from tessella.config import Settings
 from tessella.board.github import GitHubBoard
 from tessella.board.jira import JiraBoard
 from tessella.board.port import Board
+from tessella.config import Settings
 
 _ADAPTERS = {"jira": lambda s: JiraBoard(s.jira, s.network.allow),
              "github": lambda s: GitHubBoard(s.github, s.network.allow)}

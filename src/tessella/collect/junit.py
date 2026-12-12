@@ -26,16 +26,29 @@ def _times(root) -> dict[int, tuple[datetime, datetime]]:
     out: dict[int, tuple[datetime, datetime]] = {}
     suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
     for suite in suites:
-        at = _local_time(suite.get("timestamp"))
-        if at is None:
-            continue
-        for tc in suite.findall("testcase"):
-            try:
-                took = timedelta(seconds=float(tc.get("time") or 0))
-            except ValueError:
-                took = timedelta(0)
-            out[id(tc)] = (at, at + took)
-            at += took
+        out.update(_suite_times(suite))
+    return out
+
+
+def _duration(testcase) -> timedelta:
+    """How long a test took, from its `time` attribute (zero when missing or unreadable)."""
+    try:
+        return timedelta(seconds=float(testcase.get("time") or 0))
+    except ValueError:
+        return timedelta(0)
+
+
+def _suite_times(suite) -> dict[int, tuple[datetime, datetime]]:
+    """Each test's start and end in one suite: the suite's timestamp plus the tests before it.
+    Empty when the suite has no timestamp."""
+    at = _local_time(suite.get("timestamp"))
+    if at is None:
+        return {}
+    out = {}
+    for testcase in suite.findall("testcase"):
+        took = _duration(testcase)
+        out[id(testcase)] = (at, at + took)
+        at += took
     return out
 
 

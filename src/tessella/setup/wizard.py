@@ -12,6 +12,7 @@ from rich.console import Console
 from rich.prompt import Confirm, IntPrompt, Prompt
 
 from tessella.config import LOCAL_PROVIDERS, Inputs, OllamaLocal, Rerun
+from tessella.llm import ollama as ollama_runtime
 
 EXTRA_MODULES = {"llm": "litellm", "queue": "fastapi", "vision": "PIL"}
 
@@ -147,8 +148,6 @@ def run(target: Path | None = None) -> None:
     network_allow = ["localhost:11434"]
 
     if needs_project_ollama:
-        from tessella.llm import ollama as ollama_runtime
-
         network_allow = [f"127.0.0.1:{ollama_port}"]  # the same spelling as base_url below
         reader["base_url"] = f"http://127.0.0.1:{ollama_port}"
         if vision:

@@ -18,6 +18,8 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from tessella.llm import local as local_llm
+
 # Ollama library tags and their download sizes in GB (ollama.com/library/qwen3.5).
 QWEN = [("qwen3.5:0.8b", 1.2), ("qwen3.5:2b", 2.7), ("qwen3.5:4b", 3.4), ("qwen3.5:9b", 6.6),
         ("qwen3.5:27b", 17.0), ("qwen3.5:35b", 22.0), ("qwen3.5:122b", 81.0)]
@@ -191,8 +193,6 @@ def bench(ms, allow: list[str], runs: int = 2) -> dict:
     """Load time, prompt and generation speed for one local Ollama model. The first call
     pays the load; later calls show the warm speed triage sees. The prompt is a fixed,
     made-up failure, so no data of yours is sent."""
-    from tessella.llm import local as local_llm
-
     first = local_llm.generate_stats(ms, BENCH_PROMPT, allow)
     warm = [local_llm.generate_stats(ms, BENCH_PROMPT, allow) for _ in range(max(0, runs - 1))]
     speeds = warm or [first]

@@ -14,14 +14,14 @@ from collections.abc import Callable
 
 import httpx
 
-from tessella.safety import egress
-from tessella.board.recall import filed_on_board
-from tessella.board.recall import ticket_gone
+from tessella.board.recall import filed_on_board, ticket_gone
 from tessella.config import Settings
 from tessella.draft.ticket import ticket
 from tessella.memory import decisions_file
 from tessella.memory.store import Store
 from tessella.models import Case, Category
+from tessella.safety import egress
+from tessella.safety.fail_open import contained, quietly
 
 log = logging.getLogger(__name__)
 
@@ -62,10 +62,7 @@ class Housekeeping:
     def _loop(self, stop: threading.Event) -> None:
         """Run rounds until `stop` is set. A failed round is logged and the next one runs."""
         while True:
-            try:
-                self.run_once()
-            except Exception:  # noqa: BLE001 - one bad round must not end the thread
-                log.warning("housekeeping round failed", exc_info=True)
+            quietly("a housekeeping round", self.run_once, None)  # the next round still runs
             if stop.wait(INTERVAL_S):
                 return
 
@@ -92,14 +89,13 @@ class Housekeeping:
         if not self._settings.board or egress.active():
             return
         for case, decision in self._store.pending_filings():
-            try:
-                key, url, linked = self._file_case(case)
-            except UNREACHABLE:
-                return
-            except Exception:  # noqa: BLE001 - the card keeps saying it is not filed yet
-                log.debug("filing a pending approval failed", exc_info=True)
-                continue
-            decision.ticket_key, decision.ticket_url, decision.linked_existing = key, url, linked
+            filed = contained(lambda: self._file_case(case), lambda error: error)
+            if isinstance(filed, UNREACHABLE):
+                return  # still no connection: the rest waits for the next round
+            if isinstance(filed, Exception):
+                log.debug("filing a pending approval failed", exc_info=filed)
+                continue  # the card keeps saying it is not filed yet
+            decision.ticket_key, decision.ticket_url, decision.linked_existing = filed
             decision.board, decision.pending = self._settings.board, False
             self._store.mark_filed(case, decision)
             decisions_file.save(self._settings, case, decision)

@@ -5,19 +5,23 @@ from __future__ import annotations
 
 from datetime import datetime
 
-import httpx
-
-from tessella.safety import egress
-from tessella.config import Settings
 from tessella.board.adapters import board_for
+from tessella.board.port import Filed
+from tessella.config import Settings
 from tessella.memory import decisions_file
 from tessella.memory.store import Store
 from tessella.models import Action, Case, Decision, RejectReason
-from tessella.board.port import Filed
 from tessella.queue.housekeeping import UNREACHABLE
+from tessella.safety import egress
+from tessella.safety.fail_open import contained
 from tessella.safety.redact_image import for_upload
 
 NO_BOARD = "Set up a board in tessella.yaml first (board: jira, and the jira: section)."
+
+
+def _not_filed(error: Exception) -> str:
+    """Why a ticket was not filed, for the reviewer: nothing is recorded."""
+    return f"Not filed: {error}"
 
 
 class Deciding:
@@ -37,18 +41,28 @@ class Deciding:
         decision = Decision(action=Action(action), by=by, at=datetime.now(),
                             reason=RejectReason(reason) if reason else None)
         if decision.action == Action.approve and case.draft and self._settings.board:
-            try:
-                if egress.active():
-                    raise httpx.ConnectError("offline mode")
-                decision.ticket_key, decision.ticket_url, decision.linked_existing = self.file(case)
-            except UNREACHABLE:  # no internet: the decision stands and is filed later
-                decision.pending = True
-            except Exception as exc:  # noqa: BLE001 - say why, and record nothing
-                return f"Not filed: {exc}"
+            problem = contained(lambda: self._file_now_or_later(case, decision), _not_filed)
+            if problem:
+                return problem
             decision.board = self._settings.board
         self._store.record(case, decision)
         decisions_file.save(self._settings, case, decision)
         return None
+
+    def _fill_ticket(self, case: Case, decision: Decision) -> None:
+        """File the case and put the ticket's key and link on the decision."""
+        decision.ticket_key, decision.ticket_url, decision.linked_existing = self.file(case)
+
+    def _file_now_or_later(self, case: Case, decision: Decision) -> None:
+        """File the ticket now, or, with no connection to the board (or offline mode), mark the
+        decision pending so housekeeping files it later."""
+        if egress.active():
+            decision.pending = True
+            return
+        try:
+            self._fill_ticket(case, decision)
+        except UNREACHABLE:
+            decision.pending = True
 
     def unfiled_approval(self, case: Case | None) -> Decision | None:
         """The approval of this case that filed no ticket, if there is one."""
@@ -60,10 +74,9 @@ class Deciding:
     def file_approval(self, case: Case, past: Decision) -> str | None:
         """File an approval that filed nothing because no board was set up then. Returns why
         it was not filed, or None."""
-        try:
-            past.ticket_key, past.ticket_url, past.linked_existing = self.file(case)
-        except Exception as exc:  # noqa: BLE001 - say why; the approval stays as it was
-            return f"Not filed: {exc}"
+        problem = contained(lambda: self._fill_ticket(case, past), _not_filed)
+        if problem:
+            return problem
         past.board, past.pending = self._settings.board, False
         self._store.mark_filed(case, past, unfiled_too=True)
         decisions_file.save(self._settings, case, past)

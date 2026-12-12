@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from tessella.config import Settings
-from tessella.llm import local as local_llm
 from tessella.investigate.gather import vision_reading
+from tessella.llm import local as local_llm
 from tessella.models import Case, Category, Verdict
 from tessella.verdict import agent
 

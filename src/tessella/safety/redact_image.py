@@ -25,8 +25,8 @@ Word = tuple[str, Box, tuple[int, int, int]]  # text, (x0, y0, x1, y1), (block, 
 def ocr_words(path: str) -> list[Word] | None:
     """Words with boxes, or None when OCR is not installed."""
     try:
-        import pytesseract
-        from PIL import Image
+        import pytesseract  # noqa: PLC0415 - the ocr extra
+        from PIL import Image  # noqa: PLC0415 - the vision extra (pillow)
     except ImportError:
         return None
     try:
@@ -69,7 +69,7 @@ def redact_image(path: str, keys: list[str], out_dir: str | Path) -> tuple[str |
     words = ocr_words(path)
     if words is None:
         return None, 0
-    from PIL import Image, ImageDraw
+    from PIL import Image, ImageDraw  # noqa: PLC0415 - the vision extra (pillow)
 
     boxes = secret_boxes(words, keys)
     img = Image.open(path).convert("RGB")

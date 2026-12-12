@@ -16,6 +16,7 @@ from tessella.config import Settings
 from tessella.memory.vectors import cosine
 from tessella.models import Case
 from tessella.safety import egress
+from tessella.safety.fail_open import quietly
 
 _WORD = re.compile(r"[A-Za-z][A-Za-z0-9]{2,}")
 # Words every failure has; searching or scoring on them only adds noise.
@@ -65,9 +66,11 @@ def _embedding_scores(settings: Settings, failure: str, summaries: list[str]) ->
     """Cosine similarity with the embedder role, when one is configured. None: score by text."""
     if settings.models.embedder is None:
         return None
-    try:
-        vectors = llm.embed(settings, [failure, *summaries], [llm.DataClass.evidence_excerpts])
-    except Exception:  # noqa: BLE001 - embedder down or refused by policy: fall back to text
+    # An embedder that is down, or refused by the data policy, means scoring by text instead.
+    vectors = quietly("embedding for duplicate search",
+                      lambda: llm.embed(settings, [failure, *summaries], [llm.DataClass.evidence_excerpts]),
+                      None)
+    if vectors is None:
         return None
     return [cosine(vectors[0], v) for v in vectors[1:]]
 
