@@ -11,7 +11,6 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 
-
 class ConfigError(ValueError):
     """tessella.yaml has a setting Tessella does not know, or a value of the wrong kind."""
 
@@ -23,6 +22,9 @@ class _Section(BaseModel):
 
 
 class Inputs(_Section):
+    """Where the test results come from: report files, Playwright traces, and the repository they
+    test."""
+
     reports: list[str] = Field(default_factory=lambda: ["playwright-report/", "test-results/*.xml"])
     traces: list[str] = Field(default_factory=lambda: ["test-results/**/trace.zip"])
     repo: str = "."
@@ -36,6 +38,8 @@ LOCAL_PROVIDERS = {*OLLAMA_PROVIDERS, "vllm", "hosted_vllm", "lm_studio"}
 
 
 class ModelSettings(_Section):
+    """One model role: which model, on which server, and how it is asked."""
+
     provider: str = "ollama_chat"
     # Small enough for a CPU-only laptop with 16 GB RAM, reads images too (reader + vision).
     name: str = "qwen3.5:4b"
@@ -87,6 +91,7 @@ class ModelSettings(_Section):
 
     @property
     def is_cloud(self) -> bool:
+        """True when calls leave your network (a vendor API), so the data policy applies."""
         if self.location:
             return self.location == "cloud"
         return self.provider not in LOCAL_PROVIDERS
@@ -105,6 +110,8 @@ class Models(_Section):
     embedder: ModelSettings | None = None
 
     def get(self, role: str) -> ModelSettings | None:
+        """The settings of a role by its name (reader, vision, fixer, embedder), or None if it is
+        not set up."""
         return getattr(self, role, None)
 
 
@@ -123,10 +130,13 @@ class DataPolicy(_Section):
     audit_payloads: bool = False  # also store the exact text sent (larger, but fully reviewable)
 
     def allows(self, data_class: str) -> bool:
+        """May this kind of data be sent to a cloud model?"""
         return data_class in self.may_leave and data_class not in self.never_leaves
 
 
 class Rerun(_Section):
+    """How a failed test is run again to see whether it fails every time."""
+
     command: str = "pytest {test_id} -q"
     attempts: int = 2
     # Appended for the investigator's "re-run with more detail" tool and for checking a
@@ -153,21 +163,28 @@ class Logs(_Section):
 
 
 class Identity(_Section):
+    """One user the probe can sign in as; the password comes from an environment variable."""
+
     login_url: str | None = None
     username: str | None = None
     password_env: str | None = None
 
     @property
     def password(self) -> str | None:
+        """The password from the environment variable named in password_env, if it is set."""
         return os.environ.get(self.password_env) if self.password_env else None
 
 
 class Scope(_Section):
+    """The URL paths the probe may touch: include these, minus exclude."""
+
     include: list[str] = Field(default_factory=lambda: ["/*"])
     exclude: list[str] = Field(default_factory=list)
 
 
 class Probe(_Section):
+    """Exploring recorded flows for bugs the tests missed, and which imported findings count."""
+
     base_url: str | None = None
     scope: Scope = Field(default_factory=Scope)
     identities: dict[str, Identity] = Field(default_factory=dict)
@@ -179,6 +196,8 @@ class Probe(_Section):
 
 
 class Jira(_Section):
+    """The Jira site and project tickets are filed to, and how duplicates are searched."""
+
     url: str | None = None  # site base, e.g. https://acme.atlassian.net (not a board URL)
     project: str | None = None  # project key, e.g. KAN
     # Atlassian Cloud authenticates with the account email + an API token (Basic auth).
@@ -201,16 +220,20 @@ class Jira(_Section):
 
     @property
     def token(self) -> str | None:
+        """The API token from the environment variable named in token_env, if it is set."""
         return os.environ.get(self.token_env)
 
 
 class GitHub(_Section):
+    """The GitHub repository issues are filed to."""
+
     repo: str | None = None  # "owner/repo"
     token_env: str = "GITHUB_TOKEN"
     labels: list[str] = Field(default_factory=list)
 
     @property
     def token(self) -> str | None:
+        """The token from the environment variable named in token_env, if it is set."""
         return os.environ.get(self.token_env)
 
 
@@ -248,10 +271,12 @@ class Email(_Section):
 
     @property
     def username(self) -> str | None:
+        """The SMTP login from the environment variable named in username_env."""
         return os.environ.get(self.username_env)
 
     @property
     def password(self) -> str | None:
+        """The SMTP password from the environment variable named in password_env."""
         return os.environ.get(self.password_env)
 
 
@@ -325,6 +350,8 @@ class Screenshots(_Section):
 
 
 class Network(_Section):
+    """The hosts Tessella may connect to. Everything else is refused."""
+
     allow: list[str] = Field(default_factory=lambda: ["localhost:11435"])
     # Offline mode (`tessella --offline`) refuses every connection that is not loopback,
     # whatever `allow` says. Hosts inside your own network that it may still reach, such as
@@ -341,6 +368,7 @@ class Team(_Section):
     reviewers: dict[str, str] = Field(default_factory=dict)
 
     def password(self, name: str) -> str | None:
+        """The password of one reviewer, from the environment variable named for them."""
         env = self.reviewers.get(name)
         return os.environ.get(env) if env else None
 
@@ -353,6 +381,8 @@ class Mcp(_Section):
 
 
 class Storage(_Section):
+    """Where Tessella keeps what it learned: the database and the decisions file."""
+
     path: str = ".tessella/tessella.sqlite"
     # Decisions as a small file you commit, so CI and teammates know them. Failure ids,
     # decisions and ticket keys only, never logs. Relative to inputs.repo; empty turns it off.
@@ -360,6 +390,8 @@ class Storage(_Section):
 
 
 class Settings(_Section):
+    """Everything in tessella.yaml, one section per block."""
+
     inputs: Inputs = Field(default_factory=Inputs)
     models: Models = Field(default_factory=Models)
     data_policy: DataPolicy = Field(default_factory=DataPolicy)

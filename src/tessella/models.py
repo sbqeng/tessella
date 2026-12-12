@@ -16,11 +16,16 @@ from pydantic import BaseModel, Field
 
 
 class Origin(StrEnum):
+    """Where a failure came from: a test report, or a finding imported from a probe tool."""
+
     test_failure = "test_failure"  # from a report (triage)
     probe_finding = "probe_finding"  # from replaying a flow (probe)
 
 
 class Category(StrEnum):
+    """What kind of failure it is. product_bug and test_bug get a ticket draft, flaky too; the rest
+    wait for a person's call."""
+
     product_bug = "product_bug"
     test_bug = "test_bug"
     environment = "environment"
@@ -30,6 +35,8 @@ class Category(StrEnum):
 
 
 class EvidenceKind(StrEnum):
+    """Where a piece of evidence came from."""
+
     report = "report"
     rerun = "rerun"
     git_diff = "git_diff"
@@ -45,6 +52,9 @@ class EvidenceKind(StrEnum):
 
 
 class Evidence(BaseModel):
+    """One fact gathered about a failure before any model runs. A verdict cites evidence by its
+    index."""
+
     kind: EvidenceKind
     summary: str  # one line a human can read
     excerpt: str = ""  # the exact lines (already redacted)
@@ -74,6 +84,9 @@ class Flow(BaseModel):
 
 
 class Verdict(BaseModel):
+    """What the reader model (or a rule) concluded about a failure, and the ticket fields
+    it wrote."""
+
     category: Category
     confidence: float = Field(ge=0.0, le=1.0)
     root_cause: str
@@ -89,12 +102,16 @@ class Verdict(BaseModel):
 
 
 class DraftKind(StrEnum):
+    """What a draft is: a bug ticket, a patch to a test, or a regression test."""
+
     ticket = "ticket"
     test_patch = "test_patch"
     regression_test = "regression_test"
 
 
 class Draft(BaseModel):
+    """A ticket waiting for a person to approve it. Nothing is filed without approval."""
+
     kind: DraftKind
     title: str
     body: str
@@ -106,7 +123,8 @@ class Draft(BaseModel):
     environment: str = ""
     root_cause: str = ""
     suggested_fix: str = ""
-    images: list[str] = Field(default_factory=list)  # local screenshot/diff paths, attached on approval
+    # Local screenshot and diff paths, attached on approval.
+    images: list[str] = Field(default_factory=list)
     signature: str = ""  # case signature, filed as a tessella-<signature> label for dedup
     severity: str | None = None
     possible_duplicates: list[str] = Field(default_factory=list)
@@ -123,6 +141,8 @@ class Draft(BaseModel):
 
 
 class Action(StrEnum):
+    """What a reviewer did with a failure."""
+
     approve = "approve"
     edit = "edit"
     reject = "reject"
@@ -130,6 +150,8 @@ class Action(StrEnum):
 
 
 class RejectReason(StrEnum):
+    """Why a reviewer decided a failure needs no new ticket."""
+
     not_a_bug = "not_a_bug"
     test_bug = "test_bug"
     environment = "environment"
@@ -142,6 +164,8 @@ class RejectReason(StrEnum):
 
 
 class Decision(BaseModel):
+    """A reviewer's decision on a failure, and the ticket it filed or linked, if any."""
+
     action: Action
     reason: RejectReason | None = None
     by: str
@@ -157,6 +181,9 @@ class Decision(BaseModel):
 
 
 class Case(BaseModel):
+    """One failure, everything known about it, and what was decided. Every stage reads and writes
+    Cases."""
+
     id: str
     origin: Origin
     title: str  # test name or finding name
@@ -185,4 +212,5 @@ class Case(BaseModel):
 
     @staticmethod
     def make_id(*parts: str) -> str:
+        """A short, stable id made from the parts that identify a failure (not for security)."""
         return hashlib.sha1("|".join(parts).encode(), usedforsecurity=False).hexdigest()[:12]
