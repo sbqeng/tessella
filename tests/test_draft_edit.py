@@ -7,6 +7,7 @@ import pytest
 from tessella.config import Settings
 from tessella.draft.ticket import edit, keep_edits, render, ticket, undo_edits
 from tessella.memory.store import Store
+from tessella.report import panels
 from tessella.models import Action, Case, Category, Decision, Origin, Verdict
 
 
@@ -339,11 +340,11 @@ def test_comparison_is_plain_numbers_and_never_says_fixed(tmp_path):
     store.record_run(failures=3, clusters=2, recalled=0, drafted=0, detail={"bug": 2, "fl": 1}, at=datetime(2026, 11, 2))
     data = page.build(settings, store)
     assert [(r["failed"], r["bugs"], r["flaky"]) for r in data["trend"]] == [(1, 1, 0), (3, 2, 1)]
-    body, take = page._trend_html(data)
+    body, take = panels.trend(data)
     assert take == "2 failed tests more than the previous run."
     assert '<td class="chg bad">up 2</td>' in body and "fixed" not in body.lower()
-    assert page._trend_html({"trend": []})[1] == ""
-    assert "First run" in page._trend_html({"trend": data["trend"][:1]})[1]
+    assert panels.trend({"trend": []})[1] == ""
+    assert "First run" in panels.trend({"trend": data["trend"][:1]})[1]
 
 
 def test_probe_and_tiles_are_gone_from_the_dashboard(tmp_path):

@@ -911,7 +911,7 @@ tessella/
 │   ├── memory/               store (SQLite), vectors (embedding index for similarity recall)
 │   ├── integrations/         llm (model gateway), jira, github, ollama_runtime, ci_comment
 │   ├── queue/                FastAPI + HTMX review UI and its template
-│   └── report/               `tessella report`: the offline HTML dashboard, its template, and timevalue (net time saved)
+│   └── report/               the dashboard: data (build), panels, cases, saved (time saved), timevalue, the template
 ├── tests/                    unit tests per stage, plus fixtures
 └── examples/demo_shop/       Mosaic Market: a tile shop and its test suite
 ```

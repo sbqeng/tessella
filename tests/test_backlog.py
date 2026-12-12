@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from tessella import outcomes, report
+from tessella.report import data
 from tessella.config import Settings
 from tessella.memory.store import Store
 from tessella.models import (Action, Case, Category, Decision, Draft, DraftKind, Origin,
@@ -99,7 +100,7 @@ def test_the_outcome_summary_counts_closed_tickets_and_says_when_it_is_too_early
     store.save_outcome("KAN-4", "not_a_bug", None, "Done", "Won't Do", made, done)
     store.save_outcome("KAN-5", "open", None, "In Progress")
     store.save_outcome("KAN-99", "fixed")  # not a ticket Tessella filed: ignored
-    o = report._outcome_summary(store)
+    o = data._outcome_summary(store)
     assert (o["filed"], o["checked"], o["closed"]) == (6, 5, 4)
     assert o["counts"] == {"fixed": 3, "not_a_bug": 1, "open": 1}
     assert o["fixed_rate"] == 0.75 and o["enough"] is False
@@ -141,20 +142,20 @@ def _run(at_day, detail):
 def test_new_returned_recurring_and_gone_are_told_apart():
     runs = [_run(1, {"a": 1, "b": 2}), _run(2, {"a": 1}), _run(3, {"a": 1, "b": 2, "c": 1})]
     titles = {"a": "A", "b": "B", "c": "C"}
-    c = report._compare(runs, titles, {})
+    c = data._compare(runs, titles, {})
     assert c["has"] and (c["prev_failures"], c["failures"]) == (1, 4)
     assert [r["signature"] for r in c["new"]] == ["c"]
     assert [r["signature"] for r in c["returned"]] == ["b"]  # seen in run 1, missing in 2, back in 3
     assert [r["signature"] for r in c["recurring"]] == ["a"]
     assert c["gone"] == []
-    c = report._compare(runs + [_run(4, {"c": 1})], titles, {})
+    c = data._compare(runs + [_run(4, {"c": 1})], titles, {})
     assert sorted(r["signature"] for r in c["gone"]) == ["a", "b"]
     assert [r["signature"] for r in c["recurring"]] == ["c"]
 
 
 def test_a_single_run_has_nothing_to_compare():
-    assert report._compare([_run(1, {"a": 1})], {}, {}) == {"has": False, "runs": 1}
-    assert report._compare([], {}, {})["has"] is False
+    assert data._compare([_run(1, {"a": 1})], {}, {}) == {"has": False, "runs": 1}
+    assert data._compare([], {}, {})["has"] is False
 
 
 
@@ -300,7 +301,7 @@ def test_hostile_text_cannot_break_out_of_the_data_block(tmp_path):
 
 
 def test_the_drawer_data_is_capped_for_large_suites(tmp_path, monkeypatch):
-    monkeypatch.setattr(report, "MAX_CASE_ROWS", 2)
+    monkeypatch.setattr(data, "MAX_CASE_ROWS", 2)
     s = _settings(tmp_path)
     store = Store(s.storage.path)
     for i in range(3):
