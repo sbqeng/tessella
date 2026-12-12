@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
+import tempfile
 import threading
 from contextlib import AbstractContextManager, nullcontext
 from datetime import datetime
 from pathlib import Path
 
+from tessella.memory.merge import merge_tables
 from tessella.models import Action, Case, Decision, RejectReason
 
 _SCHEMA = """
@@ -89,12 +92,6 @@ CREATE TABLE IF NOT EXISTS probe_plans (
     kinds TEXT NOT NULL             -- JSON {mutator: count}
 );
 """
-
-
-def _edited(payload: str) -> bool:
-    """Has a reviewer changed this case's draft? Their words are not replaced by a merge."""
-    draft = json.loads(payload).get("draft") or {}
-    return bool(draft.get("original"))
 
 
 
@@ -551,114 +548,23 @@ class Store:
     # -- merge: bring another database (a CI run, a teammate) into this one ----------------------
 
     def merge_from(self, other_path: str | Path) -> dict[str, int]:
-        """Add what `other_path` knows and this store does not. Returns rows added per table.
-
-        Nothing here is overwritten except: a case with no verdict here takes the other copy's
-        verdict, a newer run's copy replaces a case that fails a new way or that nobody decided or
-        edited here, an earlier
-        first-shown time wins, and the newer ticket check wins. Decisions
-        are matched on case, action and time, so merging the same file twice adds nothing.
-        The other file is read through a temporary copy and is never modified."""
-        import shutil
-        import tempfile
-
+        """Add what `other_path` knows and this store does not (see memory/merge.py). Returns
+        rows added per table. Decisions are matched on case, action and time, so merging the
+        same file twice adds nothing. The other file is read through a temporary copy and is
+        never modified."""
         src_path = Path(other_path)
         if not src_path.is_file():
             raise FileNotFoundError(f"no such database: {src_path}")
         if self._path is not None and src_path.resolve() == self._path.resolve():
             raise ValueError("that is this database")
-        added = {"cases": 0, "decisions": 0, "runs": 0, "samples": 0, "outcomes": 0,
-                 "probes": 0, "events": 0}
         with tempfile.TemporaryDirectory() as tmp:
             copy = Path(tmp) / "other.sqlite"
             shutil.copy2(src_path, copy)
             other = Store(copy)  # upgrades the copy's schema the same way ours was
             try:
                 with self._lock, other._lock:
-                    mine, theirs = self.db, other.db
-                    have_cases = dict(mine.execute("SELECT id, payload FROM cases"))
-                    created_here = dict(mine.execute("SELECT id, created_at FROM cases"))
-                    signature_here = dict(mine.execute("SELECT id, signature FROM cases"))
-                    decided_here = {r[0] for r in mine.execute(
-                        "SELECT case_id FROM decisions WHERE action != 'delete'")}
-                    for cid, sig, origin, title, payload, created in theirs.execute(
-                            "SELECT id, signature, origin, title, payload, created_at FROM cases"):
-                        if cid not in have_cases:
-                            mine.execute("INSERT INTO cases (id, signature, origin, title, payload, "
-                                         "created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                                         (cid, sig, origin, title, payload, created))
-                            added["cases"] += 1
-                        elif '"verdict":null' in have_cases[cid].replace(" ", "") \
-                                and '"verdict":null' not in payload.replace(" ", ""):
-                            mine.execute("UPDATE cases SET payload = ? WHERE id = ?", (payload, cid))
-                        elif (created > created_here[cid]
-                                and '"verdict":null' not in payload.replace(" ", "")
-                                and (sig != signature_here[cid]  # the same test, failing a new way
-                                     or (cid not in decided_here and not _edited(have_cases[cid])))):
-                            mine.execute("UPDATE cases SET signature = ?, title = ?, payload = ?, created_at = ? "
-                                         "WHERE id = ?", (sig, title, payload, created, cid))
-                    seen = {(c, a, t) for c, a, t in mine.execute(
-                        "SELECT case_id, action, at FROM decisions")}
-                    for row in theirs.execute(
-                            "SELECT case_id, signature, action, reason, by, at, board, ticket_key, "
-                            "ticket_url, linked_existing, pending FROM decisions ORDER BY id"):
-                        if (row[0], row[2], row[5]) in seen:
-                            continue
-                        mine.execute("INSERT INTO decisions (case_id, signature, action, reason, by, "
-                                     "at, board, ticket_key, ticket_url, linked_existing, pending) "
-                                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", row)
-                        added["decisions"] += 1
-                    # A rejection the other side re-checked and undid is undone here too.
-                    for sig, rejected_at, at in theirs.execute(
-                            "SELECT signature, rejected_at, at FROM reopened"):
-                        mine.execute("INSERT OR IGNORE INTO reopened (signature, rejected_at, at) "
-                                     "VALUES (?, ?, ?)", (sig, rejected_at, at))
-                        mine.execute("DELETE FROM decisions WHERE signature = ? AND at = ? AND action = 'reject'",
-                                     (sig, rejected_at))
-                    seen_runs = {r[0] for r in mine.execute("SELECT at FROM runs")}
-                    for row in theirs.execute(
-                            "SELECT at, failures, clusters, recalled, drafted, detail, duration_s, "
-                            "model_s FROM runs ORDER BY id"):
-                        if row[0] not in seen_runs:
-                            mine.execute("INSERT INTO runs (at, failures, clusters, recalled, drafted, "
-                                         "detail, duration_s, model_s) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                                         row)
-                            added["runs"] += 1
-                    mine_events = dict(((c, k), a) for c, k, a in mine.execute(
-                        "SELECT case_id, kind, at FROM case_events"))
-                    for cid, kind, at in theirs.execute("SELECT case_id, kind, at FROM case_events"):
-                        if (cid, kind) not in mine_events:
-                            mine.execute("INSERT INTO case_events (case_id, kind, at) VALUES (?, ?, ?)",
-                                         (cid, kind, at))
-                            added["events"] += 1
-                        elif at < mine_events[(cid, kind)]:
-                            mine.execute("UPDATE case_events SET at = ? WHERE case_id = ? AND kind = ?",
-                                         (at, cid, kind))
-                    seen_s = {(a, s_, b) for a, s_, b in mine.execute(
-                        "SELECT at, seconds, by FROM manual_samples")}
-                    for row in theirs.execute("SELECT at, seconds, filed, signature, note, by, source "
-                                              "FROM manual_samples ORDER BY id"):
-                        if (row[0], row[1], row[5]) not in seen_s:
-                            mine.execute("INSERT INTO manual_samples (at, seconds, filed, signature, "
-                                         "note, by, source) VALUES (?, ?, ?, ?, ?, ?, ?)", row)
-                            added["samples"] += 1
-                    mine_out = dict(mine.execute("SELECT ticket_key, checked_at FROM ticket_outcomes"))
-                    for row in theirs.execute(
-                            "SELECT ticket_key, signature, status, resolution, outcome, created, "
-                            "resolved, checked_at FROM ticket_outcomes"):
-                        if row[0] not in mine_out or row[7] > mine_out[row[0]]:
-                            mine.execute("INSERT OR REPLACE INTO ticket_outcomes (ticket_key, signature, "
-                                         "status, resolution, outcome, created, resolved, checked_at) "
-                                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", row)
-                            added["outcomes"] += 1
-                    seen_p = {(a, f) for a, f in mine.execute("SELECT at, flow FROM probe_plans")}
-                    for row in theirs.execute("SELECT at, flow, steps, linked, mutations, kinds "
-                                              "FROM probe_plans ORDER BY id"):
-                        if (row[0], row[1]) not in seen_p:
-                            mine.execute("INSERT INTO probe_plans (at, flow, steps, linked, mutations, "
-                                         "kinds) VALUES (?, ?, ?, ?, ?, ?)", row)
-                            added["probes"] += 1
-                    mine.commit()
+                    added = merge_tables(self.db, other.db)
+                    self.db.commit()
             finally:
                 other.db.close()
         self._dedupe_decisions()
