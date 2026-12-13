@@ -5,7 +5,6 @@ only the findings the change added. Standard library only; needs ruff (the dev e
 """
 
 from __future__ import annotations
-
 import argparse
 import json
 import re
