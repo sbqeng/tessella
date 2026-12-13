@@ -27,6 +27,9 @@ from pathlib import Path
 
 RUFF_RULES = ("PLC0415,C901,PLR0911,PLR0912,PLR0913,PLR0915,PLR1702,SIM,ARG,ERA001,"
               "TRY300,TRY301,PERF401")
+# In tests a stand-in must accept the arguments the real function is called with, and a
+# fixture may be requested only for what it sets up, so unused arguments are allowed there.
+TEST_EXCEPTIONS = ("ARG",)
 RUFF_LIMITS = ["--config", "lint.mccabe.max-complexity=8",
                "--config", "lint.pylint.max-nested-blocks=3",
                "--config", "lint.pylint.max-statements=30"]
@@ -61,8 +64,13 @@ def ruff_findings(files: list[str]) -> list[str]:
                "--output-format", "json", "--no-cache", *files]
     rows = json.loads(subprocess.run(command, capture_output=True, text=True).stdout or "[]")
     cwd = Path.cwd()
-    return [f"{Path(r['filename']).relative_to(cwd)}:{r['location']['row']}  {r['code']}  {r['message']}"
-            for r in rows]
+    found = []
+    for r in rows:
+        path = Path(r["filename"]).relative_to(cwd)
+        if path.parts[0] == "tests" and r["code"].startswith(TEST_EXCEPTIONS):
+            continue
+        found.append(f"{path}:{r['location']['row']}  {r['code']}  {r['message']}")
+    return found
 
 
 def _is_catch_all(handler: ast.ExceptHandler) -> bool:
@@ -91,10 +99,9 @@ def _function_findings(path: str, function: ast.FunctionDef | ast.AsyncFunctionD
     lines = function.end_lineno - function.lineno + 1
     if lines > MAX_LINES:
         out.append(f"{path}:{function.lineno}  LONG  `{function.name}` is {lines} lines (max {MAX_LINES})")
-    for loop in _loops_inside(function):
-        if _loops_inside(loop):
-            out.append(f"{path}:{loop.lineno}  LOOP  a loop inside a loop in `{function.name}`; "
-                       "move the inner loop into a named function")
+    out += [f"{path}:{loop.lineno}  LOOP  a loop inside a loop in `{function.name}`; "
+            "move the inner loop into a named function"
+            for loop in _loops_inside(function) if _loops_inside(loop)]
     tries = [n for n in ast.walk(function) if isinstance(n, ast.Try)]
     if len(tries) > 1:
         out.append(f"{path}:{function.lineno}  TRY  `{function.name}` has {len(tries)} try blocks (max 1)")
@@ -107,7 +114,8 @@ def shape_findings(path: str) -> list[str]:
     out = [] if ast.get_docstring(tree) else [f"{path}:1  DOC  module has no docstring"]
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            if not ast.get_docstring(node) and node.name != "__init__":
+            dunder = node.name.startswith("__") and node.name.endswith("__")  # Python's own protocol
+            if not ast.get_docstring(node) and not dunder:
                 out.append(f"{path}:{node.lineno}  DOC  `{node.name}` has no docstring")
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             out += _function_findings(path, node)

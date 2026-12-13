@@ -12,6 +12,7 @@ from tessella.collect.allure import READER as ALLURE
 from tessella.config import ModelSettings, Settings
 from tessella.investigate import rerun
 from tessella.llm import health as model_health
+from tessella.memory.store import Store
 from tessella.models import Case, Category, Evidence, EvidenceKind, Origin
 from tessella.pipeline import triage
 from tessella.safety import net
@@ -19,6 +20,7 @@ from tessella.verdict import agent
 
 
 def _case(title="tests/test_pay.py::test_pay", test_id=""):
+    """A failure with report evidence, titled like a pytest node id."""
     return Case(id="c1", origin=Origin.test_failure, title=title, test_id=test_id,
                 message="boom", evidence=[Evidence(kind=EvidenceKind.report, summary="failed")])
 
@@ -26,6 +28,7 @@ def _case(title="tests/test_pay.py::test_pay", test_id=""):
 # --- loopback allowlist ---------------------------------------------------------------
 
 def test_loopback_spellings_are_one_host():
+    """Loopback spellings are one host."""
     assert net.is_allowed("http://127.0.0.1:11435", ["localhost:11435"])
     assert net.is_allowed("http://localhost:11435", ["127.0.0.1:11435"])
     assert net.is_allowed("http://[::1]:11435", ["localhost:11435"])
@@ -34,6 +37,7 @@ def test_loopback_spellings_are_one_host():
 
 
 def test_init_style_config_lets_the_reader_through(tmp_path):
+    """Init style config lets the reader through."""
     s = Settings.model_validate({
         "models": {"reader": {"provider": "ollama_chat", "name": "m",
                               "base_url": "http://127.0.0.1:11435"}},
@@ -46,12 +50,14 @@ def test_init_style_config_lets_the_reader_through(tmp_path):
 # --- re-run ids -----------------------------------------------------------------------
 
 def test_reader_id_wins_and_path_titles_are_used_as_is(tmp_path):
+    """Reader id wins and path titles are used as is."""
     assert rerun.test_id_for(_case(test_id="tests/a.py::t[chromium]")) == "tests/a.py::t[chromium]"
     assert rerun.test_id_for(_case("tests/a.py::t")) == "tests/a.py::t"
     assert rerun.test_id_for(_case("e2e/cart.spec.ts:12")) == "e2e/cart.spec.ts:12"
 
 
 def test_junit_dotted_title_maps_to_the_file_and_class(tmp_path):
+    """JUnit dotted title maps to the file and class."""
     (tmp_path / "tests" / "api").mkdir(parents=True)
     (tmp_path / "tests" / "api" / "test_orders.py").write_text("")
     case = _case("tests.api.test_orders.TestCancel::test_refund")
@@ -59,11 +65,13 @@ def test_junit_dotted_title_maps_to_the_file_and_class(tmp_path):
 
 
 def test_title_with_no_runnable_id_is_not_rerun():
+    """Title with no runnable id is not rerun."""
     ev = rerun.rerun(_case("Checkout > pays with a card"), "pytest {test_id} -q")
     assert ev.summary.startswith("Not re-run") and "consistent" not in ev.summary
 
 
 def test_command_that_never_ran_the_test_is_not_a_consistent_failure(tmp_path):
+    """Command that never ran the test is not a consistent failure."""
     missing = rerun.rerun(_case(), "no-such-binary-xyz {test_id}", attempts=1)
     assert missing.summary.startswith("Could not re-run") and "could not start" in missing.summary
     fake = tmp_path / "pytest"  # exit code 4 = usage error, e.g. a node id that doesn't exist
@@ -77,12 +85,14 @@ def test_command_that_never_ran_the_test_is_not_a_consistent_failure(tmp_path):
 
 
 def test_real_failures_and_passes_still_count():
+    """Real failures and passes still count."""
     fail = rerun.rerun(_case(), f"{sys.executable} -c 'raise SystemExit(1)'", attempts=2)
     ok = rerun.rerun(_case(), f"{sys.executable} -c 'pass'", attempts=2)
     assert fail.summary.startswith("Failed on all 2") and ok.summary.startswith("Passed on all 2")
 
 
 def test_allure_pytest_result_carries_a_node_id(tmp_path):
+    """Allure pytest result carries a node id."""
     folder = tmp_path / "data" / "test-cases"
     folder.mkdir(parents=True)
     (folder / "x.json").write_text(json.dumps({
@@ -97,11 +107,11 @@ def test_allure_pytest_result_carries_a_node_id(tmp_path):
 # --- queue form token -----------------------------------------------------------------
 
 def test_queue_refuses_a_decision_without_its_form_token(tmp_path):
+    """Queue refuses a decision without its form token."""
     pytest.importorskip("fastapi")
-    from starlette.testclient import TestClient
+    from starlette.testclient import TestClient  # noqa: PLC0415 - the queue extra
 
-    from tessella.memory.store import Store
-    from tessella.queue.app import create_app
+    from tessella.queue.app import create_app  # noqa: PLC0415 - the queue extra
 
     s = Settings()
     s.storage.path = str(tmp_path / "t.sqlite")
@@ -121,10 +131,12 @@ def test_queue_refuses_a_decision_without_its_form_token(tmp_path):
 # --- model failures -------------------------------------------------------------------
 
 def _boom(ms, messages, **_):
+    """Stand in for a model server that refuses the connection."""
     raise httpx.ConnectError("connection refused")
 
 
 def test_model_server_down_gives_unknown_not_a_crash(tmp_path, monkeypatch):
+    """Model server down gives unknown not a crash."""
     s = Settings()
     s.data_policy.audit_log = str(tmp_path / "calls.jsonl")
     monkeypatch.setattr(llm, "_ask_model", _boom)
@@ -133,6 +145,7 @@ def test_model_server_down_gives_unknown_not_a_crash(tmp_path, monkeypatch):
 
 
 def test_one_failing_cluster_does_not_stop_the_run(tmp_path, monkeypatch):
+    """One failing cluster does not stop the run."""
     report = tmp_path / "junit.xml"
     report.write_text(
         '<testsuite><testcase classname="a" name="t1"><failure message="one"/></testcase>'
@@ -144,6 +157,7 @@ def test_one_failing_cluster_does_not_stop_the_run(tmp_path, monkeypatch):
     calls = []
 
     def flaky_heuristic(case):
+        """Raise on the first cluster, judge the rest as flaky."""
         calls.append(case.title)
         if len(calls) == 1:
             raise RuntimeError("investigation blew up")
@@ -156,12 +170,14 @@ def test_one_failing_cluster_does_not_stop_the_run(tmp_path, monkeypatch):
 
 
 def test_timeout_is_passed_to_the_model_call():
+    """Timeout is passed to the model call."""
     assert llm.litellm_options(ModelSettings(timeout_s=42))["timeout"] == 42
 
 
 # --- doctor --models ------------------------------------------------------------------
 
 def _ollama_settings(**kw):
+    """Settings for the project's Ollama, with these reader options."""
     return Settings.model_validate({
         "models": {"reader": {"provider": "ollama_chat", "name": "qwen3.5:4b",
                               "base_url": "http://127.0.0.1:11435", "num_ctx": 8192, **kw},
@@ -172,6 +188,7 @@ def _ollama_settings(**kw):
 
 
 def test_doctor_models_reports_pulled_missing_and_capabilities(monkeypatch):
+    """Doctor models reports pulled missing and capabilities."""
     respx = pytest.importorskip("respx")
     monkeypatch.setattr(model_health, "_free_memory_bytes", lambda: 64 * 2**30)
     with respx.mock:
@@ -190,6 +207,7 @@ def test_doctor_models_reports_pulled_missing_and_capabilities(monkeypatch):
 
 
 def test_doctor_models_says_when_the_server_is_down():
+    """Doctor models says when the server is down."""
     respx = pytest.importorskip("respx")
     with respx.mock:
         respx.get("http://127.0.0.1:11435/api/tags").mock(side_effect=httpx.ConnectError("down"))
@@ -198,6 +216,7 @@ def test_doctor_models_says_when_the_server_is_down():
 
 
 def test_doctor_models_flags_a_host_missing_from_the_allowlist():
+    """Doctor models flags a host missing from the allowlist."""
     s = _ollama_settings(base_url="http://10.0.0.5:11434")
     [check, *_] = model_health.check(s)
     assert check.ok is False and "not in network.allow" in check.message

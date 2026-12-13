@@ -1,3 +1,5 @@
+"""The report readers: JUnit, Allure, Playwright, pytest-html, traces and HAR."""
+
 import json
 from pathlib import Path
 
@@ -9,6 +11,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def test_junit_reads_only_failures():
+    """JUnit reads only failures."""
     cases = JUNIT.read(FIXTURES / "junit_sample.xml", [])
     assert len(cases) == 3
     assert cases[0].title == "tests.test_orders::test_cancel_order_1"
@@ -16,11 +19,13 @@ def test_junit_reads_only_failures():
 
 
 def test_dispatch_picks_junit_reader():
+    """Dispatch picks JUnit reader."""
     cases = collect_cases([str(FIXTURES / "junit_sample.xml")], [])
     assert len(cases) == 3
 
 
 def test_allure_generated_report(tmp_path):
+    """Allure generated report."""
     tc = tmp_path / "data" / "test-cases"
     tc.mkdir(parents=True)
     (tc / "a.json").write_text(json.dumps({
@@ -34,6 +39,7 @@ def test_allure_generated_report(tmp_path):
 
 
 def test_har_becomes_flow_and_skips_assets(tmp_path):
+    """HAR becomes flow and skips assets."""
     har = {"log": {"entries": [
         {"request": {"method": "POST", "url": "https://shop.local/api/orders", "headers": [
             {"name": "Authorization", "value": "Bearer abc"}], "postData": {"text": "{\"qty\": 1}"}},

@@ -1,20 +1,34 @@
+"""Jira: filing, linking by label, deleted tickets, duplicate search and the board check."""
+
+import json
+import json as _json
+from datetime import datetime
+
 import httpx
 import respx
 
+from tessella import llm
+from tessella.board import check as board_check
 from tessella.board import jira
-from tessella.config import Jira
-from tessella.models import Draft, DraftKind
+from tessella.board.duplicates import jira_duplicates
+from tessella.config import Jira, Settings, Storage
+from tessella.draft.ticket import ticket
+from tessella.memory.store import Store
+from tessella.models import Action, Case, Category, Decision, Draft, DraftKind, Origin, Verdict
+from tessella.pipeline import _note_duplicates
 
 ALLOW = ["x.atlassian.net"]
 CFG = Jira(url="https://x.atlassian.net", project="KAN", email="a@b.com")
 
 
 def _draft(signature="sig123"):
+    """A ticket draft for the failure with this signature."""
     return Draft(kind=DraftKind.ticket, title="t", body="b", signature=signature)
 
 
 @respx.mock
 def test_issue_exists_false_only_on_404():
+    """Issue exists false only on 404."""
     respx.get("https://x.atlassian.net/rest/api/2/issue/KAN-9").mock(return_value=httpx.Response(404))
     respx.get("https://x.atlassian.net/rest/api/2/issue/KAN-1").mock(
         return_value=httpx.Response(200, json={"key": "KAN-1"}))
@@ -26,6 +40,7 @@ def test_issue_exists_false_only_on_404():
 
 @respx.mock
 def test_find_by_signature_hit_and_miss():
+    """Find by signature hit and miss."""
     route = respx.get("https://x.atlassian.net/rest/api/3/search/jql")
     route.mock(return_value=httpx.Response(200, json={"issues": [{"key": "KAN-7"}]}))
     assert jira.find_by_signature(CFG, "sig123", ALLOW) == ("KAN-7", "https://x.atlassian.net/browse/KAN-7")
@@ -36,6 +51,7 @@ def test_find_by_signature_hit_and_miss():
 
 @respx.mock
 def test_create_issue_links_to_existing_duplicate_instead_of_creating(monkeypatch):
+    """Create issue links to existing duplicate instead of creating."""
     monkeypatch.setenv("JIRA_TOKEN", "faketoken")
     respx.get("https://x.atlassian.net/rest/api/3/search/jql").mock(
         return_value=httpx.Response(200, json={"issues": [{"key": "KAN-7"}]}))
@@ -48,13 +64,10 @@ def test_create_issue_links_to_existing_duplicate_instead_of_creating(monkeypatc
 
 @respx.mock
 def test_queue_reconciles_deleted_ticket(tmp_path, monkeypatch):
+    """Queue reconciles deleted ticket."""
     monkeypatch.setenv("JIRA_TOKEN", "faketoken")
-    from datetime import datetime
 
-    from tessella.config import Settings, Storage
-    from tessella.memory.store import Store
-    from tessella.models import Action, Case, Decision, Origin
-    from tessella.queue.app import create_app
+    from tessella.queue.app import create_app  # noqa: PLC0415 - the queue extra
 
     db = str(tmp_path / "t.sqlite")
     settings = Settings(board="jira", jira=CFG, storage=Storage(path=db),
@@ -76,6 +89,7 @@ def test_queue_reconciles_deleted_ticket(tmp_path, monkeypatch):
 
 @respx.mock
 def test_create_issue_adds_signature_label_when_creating(monkeypatch):
+    """Create issue adds signature label when creating."""
     monkeypatch.setenv("JIRA_TOKEN", "faketoken")
     respx.get("https://x.atlassian.net/rest/api/3/search/jql").mock(
         return_value=httpx.Response(200, json={"issues": []}))
@@ -84,13 +98,13 @@ def test_create_issue_adds_signature_label_when_creating(monkeypatch):
     key, url = jira.create_issue(CFG, _draft("abc"), ALLOW)
     assert key == "KAN-10"
     sent = post.calls.last.request
-    import json as _json
     labels = _json.loads(sent.content)["fields"]["labels"]
     assert "tessella-abc" in labels and "tessella" in labels
 
 
 @respx.mock
 def test_create_or_link_says_whether_a_duplicate_was_avoided(monkeypatch):
+    """Create or link says whether a duplicate was avoided."""
     monkeypatch.setenv("JIRA_TOKEN", "faketoken")
     search = respx.get("https://x.atlassian.net/rest/api/3/search/jql")
     post = respx.post("https://x.atlassian.net/rest/api/2/issue").mock(
@@ -105,6 +119,7 @@ def test_create_or_link_says_whether_a_duplicate_was_avoided(monkeypatch):
 
 @respx.mock
 def test_ticket_status_reads_status_and_resolution_and_fails_open(monkeypatch):
+    """Ticket status reads status and resolution and fails open."""
     monkeypatch.setenv("JIRA_TOKEN", "faketoken")
     route = respx.get("https://x.atlassian.net/rest/api/2/issue/KAN-7")
     route.mock(return_value=httpx.Response(200, json={"fields": {
@@ -125,9 +140,8 @@ def test_ticket_status_reads_status_and_resolution_and_fails_open(monkeypatch):
 
 def _case_with_draft(title="test_checkout_total[chromium]",
                      message="AssertionError: checkout total ignores discount code"):
-    from tessella.draft.ticket import ticket
-    from tessella.models import Case, Category, Origin, Verdict
 
+    """A judged product bug with its ticket draft."""
     case = Case(id="c9", origin=Origin.test_failure, title=title, message=message, signature="s9")
     case.verdict = Verdict(category=Category.product_bug, confidence=0.9,
                            root_cause="discount is not applied to the checkout total")
@@ -136,12 +150,14 @@ def _case_with_draft(title="test_checkout_total[chromium]",
 
 
 def _search_reply(*issues):
+    """Jira's search answer listing these (key, summary) issues."""
     return httpx.Response(200, json={"issues": [
         {"key": k, "fields": {"summary": s, "status": {"name": "To Do"}}} for k, s in issues]})
 
 
 @respx.mock
 def test_search_text_queries_plain_words_and_fails_open(monkeypatch):
+    """Search text queries plain words and fails open."""
     monkeypatch.setenv("JIRA_TOKEN", "faketoken")
     route = respx.get("https://x.atlassian.net/rest/api/3/search/jql")
     route.mock(return_value=_search_reply(("KAN-3", "Discount code ignored at checkout")))
@@ -159,9 +175,7 @@ def test_search_text_queries_plain_words_and_fails_open(monkeypatch):
 
 @respx.mock
 def test_jira_duplicates_lists_near_matches_only(monkeypatch):
-    from tessella.board.duplicates import jira_duplicates
-    from tessella.config import Settings
-
+    """Jira duplicates lists near matches only."""
     monkeypatch.setenv("JIRA_TOKEN", "faketoken")
     respx.get("https://x.atlassian.net/rest/api/3/search/jql").mock(return_value=_search_reply(
         ("KAN-3", "Discount code ignored at checkout"),
@@ -179,10 +193,7 @@ def test_jira_duplicates_lists_near_matches_only(monkeypatch):
 
 @respx.mock
 def test_jira_duplicates_scores_with_the_embedder_when_configured(monkeypatch):
-    from tessella import llm
-    from tessella.board.duplicates import jira_duplicates
-    from tessella.config import Settings
-
+    """Jira duplicates scores with the embedder when configured."""
     monkeypatch.setenv("JIRA_TOKEN", "faketoken")
     respx.get("https://x.atlassian.net/rest/api/3/search/jql").mock(return_value=_search_reply(
         ("KAN-3", "Promo codes do nothing"), ("KAN-5", "Login button misaligned")))
@@ -195,8 +206,7 @@ def test_jira_duplicates_scores_with_the_embedder_when_configured(monkeypatch):
 
 
 def test_note_duplicates_adds_keys_and_body_lines():
-    from tessella.pipeline import _note_duplicates
-
+    """Note duplicates adds keys and body lines."""
     draft = _case_with_draft().draft
     _note_duplicates(draft, [{"key": "KAN-3", "summary": "Discount ignored", "status": "To Do"}])
     assert draft.possible_duplicates == ["KAN-3"]
@@ -205,9 +215,7 @@ def test_note_duplicates_adds_keys_and_body_lines():
 
 @respx.mock
 def test_board_check_reads_only_and_names_the_problem(monkeypatch, tmp_path):
-    from tessella.board import check as board_check
-    from tessella.config import Settings
-
+    """Board check reads only and names the problem."""
     settings = Settings(board="jira", jira=CFG, network={"allow": ALLOW},
                         storage={"path": str(tmp_path / "t.sqlite")})
     assert board_check.check(settings)[0].message == "the env var JIRA_TOKEN is not set"
@@ -226,13 +234,7 @@ def test_board_check_reads_only_and_names_the_problem(monkeypatch, tmp_path):
 
 @respx.mock
 def test_board_check_verifies_link_back_and_duplicate_search_per_filed_ticket(monkeypatch, tmp_path):
-    from datetime import datetime
-
-    from tessella.board import check as board_check
-    from tessella.config import Settings
-    from tessella.memory.store import Store
-    from tessella.models import Action, Decision
-
+    """Board check verifies link back and duplicate search per filed ticket."""
     monkeypatch.setenv("JIRA_TOKEN", "faketoken")
     db = str(tmp_path / "t.sqlite")
     store = Store(db)
@@ -243,6 +245,8 @@ def test_board_check_verifies_link_back_and_duplicate_search_per_filed_ticket(mo
     filed = {"key": "KAN-9", "fields": {"summary": case.draft.title, "status": {"name": "To Do"}}}
 
     def reply(request):
+        """Stand in for Jira's search: the label search finds the filed ticket, text search finds
+        nothing."""
         jql = request.url.params["jql"]
         if f"tessella-{case.signature}" in jql or 'labels = "tessella"' in jql:
             return httpx.Response(200, json={"issues": [filed]})
@@ -256,6 +260,7 @@ def test_board_check_verifies_link_back_and_duplicate_search_per_filed_ticket(mo
 
 
 def test_a_filed_body_is_jira_wiki_markup_not_markdown():
+    """A filed body is Jira wiki markup not markdown."""
     body = ("**Description:** it broke at `cancel`\n\n**Steps to reproduce:**\n1. Pay\n2. Cancel\n\n"
             "- a note\n```diff\n**not bold** in code\n1. not a list\n```\n_Drafted by Tessella._")
     assert jira.wiki(body).splitlines() == [
@@ -265,8 +270,7 @@ def test_a_filed_body_is_jira_wiki_markup_not_markdown():
 
 @respx.mock
 def test_create_issue_sends_wiki_markup(monkeypatch):
-    import json
-
+    """Create issue sends wiki markup."""
     monkeypatch.setenv("JIRA_TOKEN", "faketoken")
     respx.get("https://x.atlassian.net/rest/api/3/search/jql").mock(return_value=httpx.Response(200, json={"issues": []}))
     post = respx.post("https://x.atlassian.net/rest/api/2/issue").mock(

@@ -1,3 +1,5 @@
+"""Clustering: failures that fail the same way share a signature."""
+
 from pathlib import Path
 
 from tessella.cluster.signature import cluster, normalize
@@ -7,12 +9,14 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def test_normalize_removes_ids_and_numbers():
+    """Normalize removes ids and numbers."""
     a = normalize("expected status 200, got 500 for order 8812")
     b = normalize("expected status 200, got 500 for order 9931")
     assert a == b
 
 
 def test_same_problem_different_data_is_one_cluster():
+    """Same problem different data is one cluster."""
     cases = JUNIT.read(FIXTURES / "junit_sample.xml", [])
     groups = cluster(cases)
     assert len(groups) == 2  # two cancel-order failures + one login timeout

@@ -1,12 +1,31 @@
+"""The board summary: which failures are already filed, probably filed, new or a person's call."""
+
 from datetime import datetime
 from pathlib import Path
 
 from tessella import board
-from tessella.models import Action, Case, Category, Decision, Draft, DraftKind, Origin, Verdict
+from tessella.board.recall import filed_nothing
+from tessella.cluster.signature import normalize
+from tessella.config import Settings
+from tessella.investigate.gather import keep_screenshots
+from tessella.memory.store import Store
+from tessella.models import (
+    Action,
+    Case,
+    Category,
+    Decision,
+    Draft,
+    DraftKind,
+    Evidence,
+    EvidenceKind,
+    Origin,
+    Verdict,
+)
 from tessella.pipeline import RunResult
 
 
 def _case(sig, category=Category.product_bug, draft=True):
+    """A judged failure of `category`, with a draft unless draft is False."""
     c = Case(id=sig, origin=Origin.test_failure, title=f"test_{sig}", message="boom", signature=sig)
     c.verdict = Verdict(category=category, confidence=0.9, root_cause="x")
     if draft:
@@ -15,11 +34,13 @@ def _case(sig, category=Category.product_bug, draft=True):
 
 
 def _filed(key):
+    """An approval filed to Jira as `key`."""
     return Decision(action=Action.approve, by="sdet", at=datetime(2026, 10, 18), board="jira",
                     ticket_key=key)
 
 
 def test_five_bugs_three_known_two_new():
+    """Five bugs three known two new."""
     result = RunResult(clusters={s: [_case(s)] for s in ("a", "b", "c", "d", "e")},
                        decisions={"a": _filed("KAN-7"), "b": _filed("KAN-8"), "c": _filed("KAN-9")})
     rows = {r.signature: r for r in board.classify(result)}
@@ -31,6 +52,7 @@ def test_five_bugs_three_known_two_new():
 
 
 def test_near_duplicate_and_not_filed_and_no_ticket():
+    """Near duplicate and not filed and no ticket."""
     result = RunResult(
         clusters={"n": [_case("n")], "f": [_case("f", Category.flaky, draft=False)],
                   "r": [_case("r", draft=False)], "p": [Case(id="p", origin=Origin.test_failure,
@@ -49,9 +71,7 @@ def test_near_duplicate_and_not_filed_and_no_ticket():
 
 
 def test_an_approval_that_filed_nothing_is_judged_again_once_a_board_exists():
-    from tessella.board.recall import filed_nothing
-    from tessella.config import Settings
-
+    """An approval that filed nothing is judged again once a board exists."""
     nothing = Decision(action=Action.approve, by="sdet", at=datetime(2026, 10, 18))
     filed = _filed("KAN-7")
     rejected = Decision(action=Action.reject, by="sdet", at=datetime(2026, 10, 18))
@@ -70,7 +90,6 @@ def test_an_approval_that_filed_nothing_is_judged_again_once_a_board_exists():
 def test_a_test_that_fails_differently_is_a_new_question(tmp_path):
     """The case id is the test; a decision belongs to one failure (signature). When the same
     test later fails another way, the old decision must not hide or block the new failure."""
-    from tessella.memory.store import Store
 
     store = Store(str(tmp_path / "t.sqlite"))
     old = _case("c1")
@@ -90,8 +109,7 @@ def test_a_test_that_fails_differently_is_a_new_question(tmp_path):
 
 
 def test_a_recalled_failure_from_a_moved_test_keeps_its_verdict(tmp_path):
-    from tessella.memory.store import Store
-
+    """A recalled failure from a moved test keeps its verdict."""
     store = Store(str(tmp_path / "t.sqlite"))
     old = _case("oldid")
     old.signature = "sig"
@@ -102,8 +120,7 @@ def test_a_recalled_failure_from_a_moved_test_keeps_its_verdict(tmp_path):
 
 
 def test_a_measured_time_does_not_change_the_failures_identity():
-    from tessella.cluster.signature import normalize
-
+    """A measured time does not change the failures identity."""
     a = normalize("AssertionError: recommendations took 1.15s, budget is 0.80s")
     assert a == normalize("AssertionError: recommendations took 0.91s, budget is 0.80s")
     assert normalize("took 812ms") == normalize("took 95ms")
@@ -112,10 +129,7 @@ def test_a_measured_time_does_not_change_the_failures_identity():
 
 
 def test_screenshots_survive_the_report_being_rebuilt(tmp_path):
-    from tessella.config import Settings
-    from tessella.investigate.gather import keep_screenshots
-    from tessella.models import Evidence, EvidenceKind
-
+    """Screenshots survive the report being rebuilt."""
     shot = tmp_path / "report" / "a.png"
     shot.parent.mkdir()
     shot.write_bytes(b"png")

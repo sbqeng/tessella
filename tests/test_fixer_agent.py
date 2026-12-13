@@ -5,9 +5,13 @@ import json
 import subprocess
 import sys
 
-from tessella import llm
+import httpx
+from typer.testing import CliRunner
+
+from tessella import cli, llm
 from tessella.config import Settings
 from tessella.draft import fixer_agent
+from tessella.memory.store import Store
 from tessella.models import (
     Case,
     Category,
@@ -40,6 +44,7 @@ WRONG = {"old": "return RULES[code]", "new": "return RULES.get(code, 0.0)"}  # l
 
 
 def _setup(tmp_path, suite=True):
+    """A small app with a failing test in the test's folder, and settings for the fixer agent."""
     (tmp_path / "app.py").write_text(APP)
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_app.py").write_text(TEST)
@@ -65,9 +70,11 @@ def _setup(tmp_path, suite=True):
 
 
 def _replies(monkeypatch, *steps):
+    """Make the fixer answer with these steps in order; returns what it was sent."""
     sent, it = [], iter(steps)
 
     def call(ms, messages, **kw):
+        """Stand in for the model: record the last message and give the next step."""
         sent.append(messages[-1]["content"])
         return json.dumps(next(it)), 1
 
@@ -76,12 +83,14 @@ def _replies(monkeypatch, *steps):
 
 
 def test_the_brief_shows_the_code_the_traceback_points_to(tmp_path):
+    """The brief shows the code the traceback points to."""
     s, case = _setup(tmp_path)
     assert fixer_agent.code_pointers(case, tmp_path) == [("app.py", 5)]
     assert "RULES[code]" in fixer_agent._brief(case, tmp_path)
 
 
 def test_a_failed_patch_is_reported_back_and_the_next_one_is_kept(tmp_path, monkeypatch):
+    """A failed patch is reported back and the next one is kept."""
     s, case = _setup(tmp_path)
     sent = _replies(monkeypatch,
                     {"thought": "look", "tool": "search", "query": "RULES"},
@@ -96,6 +105,7 @@ def test_a_failed_patch_is_reported_back_and_the_next_one_is_kept(tmp_path, monk
 
 
 def test_a_patch_that_breaks_another_test_is_not_kept(tmp_path, monkeypatch):
+    """A patch that breaks another test is not kept."""
     s, case = _setup(tmp_path)
     breaks = {"old": "return RULES[code]", "new": "return 1.0 if code.isupper() else RULES['x']"}
     _replies(monkeypatch, *[{"thought": "t", "tool": "edit", "path": "app.py", **breaks}] * 2)
@@ -105,6 +115,7 @@ def test_a_patch_that_breaks_another_test_is_not_kept(tmp_path, monkeypatch):
 
 
 def test_it_never_patches_tests_or_files_outside_the_repository(tmp_path, monkeypatch):
+    """It never patches tests or files outside the repository."""
     s, case = _setup(tmp_path)
     sent = _replies(monkeypatch,
                     {"thought": "t", "tool": "edit", "path": "tests/test_app.py", **GOOD},
@@ -116,6 +127,7 @@ def test_it_never_patches_tests_or_files_outside_the_repository(tmp_path, monkey
 
 
 def test_without_a_suite_the_status_says_so(tmp_path, monkeypatch):
+    """Without a suite the status says so."""
     s, case = _setup(tmp_path, suite=False)
     _replies(monkeypatch, {"thought": "t", "tool": "edit", "path": "app.py", **GOOD})
     diff, status = fixer_agent.run(case, s)
@@ -123,11 +135,7 @@ def test_without_a_suite_the_status_says_so(tmp_path, monkeypatch):
 
 
 def test_fix_apply_puts_the_fix_on_a_branch(tmp_path, monkeypatch):
-    from typer.testing import CliRunner
-
-    from tessella import cli
-    from tessella.memory.store import Store
-
+    """Fix apply puts the fix on a branch."""
     s, case = _setup(tmp_path)
     for args in (["init", "-q"], ["add", "-A"],
                  ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base"]):
@@ -151,6 +159,7 @@ def test_fix_apply_puts_the_fix_on_a_branch(tmp_path, monkeypatch):
 
 
 def test_edits_match_loose_indentation_and_refuse_ambiguity():
+    """Edits match loose indentation and refuse ambiguity."""
     text = "def f():\n    x = 1\n    return x\n"
     assert fixer_agent.replace_once(text, "x = 1", "x = 2") == text.replace("x = 1", "x = 2")
     loose = fixer_agent.replace_once(text, "x = 1\nreturn x", "x = 2\nreturn x")
@@ -160,15 +169,16 @@ def test_edits_match_loose_indentation_and_refuse_ambiguity():
 
 
 def test_an_edit_that_breaks_the_app_is_reported_back_not_fatal(tmp_path, monkeypatch):
+    """An edit that breaks the app is reported back not fatal."""
     s, case = _setup(tmp_path)
     (tmp_path / "server.py").write_text("import app\nimport time\ntime.sleep(30)\n")
     s.fix.app_command = f"{sys.executable} server.py # {{port}}"
     s.fix.suite_command = None
     bad = {"old": "    return RULES[code]", "new": "    return RULES[code"}  # a syntax error
 
-    import httpx
 
     def get(url, timeout=None):  # stands in for the server: up only if app.py still imports
+        """Stand in for the app: it never answers."""
         raise httpx.ConnectError("not up")
 
     monkeypatch.setattr(httpx, "get", get)

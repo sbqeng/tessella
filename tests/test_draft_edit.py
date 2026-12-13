@@ -4,15 +4,20 @@ from datetime import datetime
 
 import pytest
 
+from tessella import board, pipeline
+from tessella import report as page
+from tessella.board import jira
 from tessella.config import Settings
 from tessella.draft.ticket import edit, keep_edits, render, ticket, undo_edits
 from tessella.memory.store import RunRecord, Store
 from tessella.models import Action, Case, Category, Decision, Origin, Verdict
+from tessella.pipeline import triage
 from tessella.report import panels
 from tessella.verdict import agent, judging
 
 
 def _case(cid="c1", signature="sig"):
+    """A judged product bug with its ticket draft."""
     case = Case(id=cid, origin=Origin.test_failure, title="test_total", message="1 != 2", signature=signature)
     case.verdict = Verdict(category=Category.product_bug, confidence=0.9, root_cause="rounding",
                            expected_result="the total matches", suggested_fix="round half up")
@@ -21,6 +26,7 @@ def _case(cid="c1", signature="sig"):
 
 
 def test_edit_changes_the_field_and_the_body_that_gets_filed():
+    """Edit changes the field and the body that gets filed."""
     case = _case()
     edit(case, {"root_cause": "promo applied twice\r\nin cart.py"}, "anna")
     assert case.draft.root_cause == "promo applied twice\nin cart.py"
@@ -32,6 +38,7 @@ def test_edit_changes_the_field_and_the_body_that_gets_filed():
 
 
 def test_an_emptied_field_says_so_and_an_empty_title_is_refused():
+    """An emptied field says so and an empty title is refused."""
     case = _case()
     title = case.draft.title
     edit(case, {"suggested_fix": "   ", "title": "  "}, "anna")
@@ -40,12 +47,14 @@ def test_an_emptied_field_says_so_and_an_empty_title_is_refused():
 
 
 def test_title_is_one_line_and_fits_jira():
+    """Title is one line and fits Jira."""
     case = _case()
     edit(case, {"title": "a\nb " + "x" * 400}, "anna")
     assert "\n" not in case.draft.title and len(case.draft.title) == 255
 
 
 def test_typing_the_original_back_is_no_edit_and_undo_restores():
+    """Typing the original back is no edit and undo restores."""
     case = _case()
     before = case.draft.body
     edit(case, {"root_cause": "other"}, "anna")
@@ -57,6 +66,7 @@ def test_typing_the_original_back_is_no_edit_and_undo_restores():
 
 
 def test_body_keeps_duplicates_and_the_checked_fix_after_an_edit():
+    """Body keeps duplicates and the checked fix after an edit."""
     case = _case()
     case.draft.jira_matches = [{"key": "KAN-3", "summary": "Discount", "status": "To Do"}]
     case.draft.patch, case.draft.patch_status = "--- a\n+++ b\n", "verified"
@@ -66,6 +76,7 @@ def test_body_keeps_duplicates_and_the_checked_fix_after_an_edit():
 
 
 def test_a_fresh_draft_keeps_the_reviewers_fields_only():
+    """A fresh draft keeps the reviewers fields only."""
     earlier = _case()
     edit(earlier, {"root_cause": "my words"}, "anna")
     fresh = _case()
@@ -78,9 +89,10 @@ def test_a_fresh_draft_keeps_the_reviewers_fields_only():
 
 @pytest.fixture
 def queue(tmp_path):
-    from starlette.testclient import TestClient
+    """A dashboard app on a fresh store, with a client and its form token."""
+    from starlette.testclient import TestClient  # noqa: PLC0415 - the queue extra
 
-    from tessella.queue.app import create_app
+    from tessella.queue.app import create_app  # noqa: PLC0415 - the queue extra
 
     settings = Settings()
     settings.storage.path = str(tmp_path / "s.sqlite")
@@ -91,6 +103,7 @@ def queue(tmp_path):
 
 
 def test_queue_saves_an_edit_without_filing(queue):
+    """Queue saves an edit without filing."""
     client, app, store = queue
     r = client.post("/cases/c1/edit", data={"csrf": app.state.csrf, "root_cause": "my words"}, follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/#case-c1"
@@ -102,6 +115,7 @@ def test_queue_saves_an_edit_without_filing(queue):
 
 
 def test_queue_edit_needs_the_form_token(queue):
+    """Queue edit needs the form token."""
     client, _app, store = queue
     assert client.post("/cases/c1/edit", data={"root_cause": "forged"}).status_code == 403
     assert client.post("/cases/c1/undo-edits", data={}).status_code == 403
@@ -109,6 +123,7 @@ def test_queue_edit_needs_the_form_token(queue):
 
 
 def test_a_decided_draft_cannot_be_edited(queue):
+    """A decided draft cannot be edited."""
     client, app, store = queue
     store.record(store.get_case("c1"), Decision(action=Action.approve, by="a", at=datetime(2026, 11, 8), ticket_key="KAN-1"))
     client.post("/cases/c1/edit", data={"csrf": app.state.csrf, "root_cause": "late"})
@@ -116,14 +131,15 @@ def test_a_decided_draft_cannot_be_edited(queue):
 
 
 def test_approving_files_the_edited_text(tmp_path, monkeypatch):
-    from starlette.testclient import TestClient
+    """Approving files the edited text."""
+    from starlette.testclient import TestClient  # noqa: PLC0415 - the queue extra
 
-    from tessella.board import jira
-    from tessella.queue.app import create_app
+    from tessella.queue.app import create_app  # noqa: PLC0415 - the queue extra
 
     filed = {}
 
     def create(cfg, draft, allow):
+        """Stand in for Jira: remember the draft and say it was filed as KAN-5."""
         filed["draft"] = draft
         return "KAN-5", "https://j/KAN-5", False
 
@@ -142,6 +158,7 @@ def test_approving_files_the_edited_text(tmp_path, monkeypatch):
 
 
 def _triage_settings(tmp_path, report):
+    """Settings for a triage of `report`, with the store in the test's folder."""
     settings = Settings()
     settings.storage.path = str(tmp_path / "s.sqlite")
     settings.inputs.reports = [str(report)]
@@ -154,19 +171,20 @@ JUNIT = """<testsuite tests="1" failures="1"><testcase classname="t" name="test_
 
 @pytest.fixture
 def report(tmp_path):
+    """A JUnit report with the test failures these tests triage."""
     path = tmp_path / "junit.xml"
     path.write_text(JUNIT)
     return path
 
 
 def _bug(monkeypatch):
+    """Make every judgement a product bug, without a model."""
     monkeypatch.setattr(judging, "judge", lambda lead, *a, **k: Verdict(
         category=Category.product_bug, confidence=0.9, root_cause="model words"))
 
 
 def test_a_new_triage_keeps_a_reviewers_edits(tmp_path, report, monkeypatch):
-    from tessella.pipeline import triage
-
+    """A new triage keeps a reviewers edits."""
     _bug(monkeypatch)
     settings = _triage_settings(tmp_path, report)
     case = triage(settings, rerun=False).cases[0]
@@ -180,10 +198,7 @@ def test_a_new_triage_keeps_a_reviewers_edits(tmp_path, report, monkeypatch):
 
 
 def test_ci_asks_the_board_and_skips_what_it_already_has(tmp_path, report, monkeypatch):
-    from tessella import board
-    from tessella.board import jira
-    from tessella.pipeline import triage
-
+    """CI asks the board and skips what it already has."""
     monkeypatch.setenv("JIRA_TOKEN", "t")
     settings = _triage_settings(tmp_path, report)
     settings.board = "jira"
@@ -192,6 +207,7 @@ def test_ci_asks_the_board_and_skips_what_it_already_has(tmp_path, report, monke
     asked = []
 
     def found(cfg, signature, allow):
+        """Stand in for Jira's label search: every failure is already KAN-7."""
         asked.append(signature)
         return "KAN-7", "https://j/browse/KAN-7"
 
@@ -207,10 +223,7 @@ def test_ci_asks_the_board_and_skips_what_it_already_has(tmp_path, report, monke
 
 
 def test_ci_board_check_fails_open(tmp_path, report, monkeypatch):
-    from tessella import board
-    from tessella.board import jira
-    from tessella.pipeline import triage
-
+    """CI board check fails open."""
     monkeypatch.setenv("JIRA_TOKEN", "t")
     settings = _triage_settings(tmp_path, report)
     settings.board = "jira"
@@ -218,6 +231,7 @@ def test_ci_board_check_fails_open(tmp_path, report, monkeypatch):
     settings.jira.token_env = "JIRA_TOKEN"
 
     def broken(*a):
+        """Stand in for a board that cannot be reached."""
         raise RuntimeError("down")
 
     monkeypatch.setattr(jira, "find_by_signature", broken)
@@ -226,8 +240,7 @@ def test_ci_board_check_fails_open(tmp_path, report, monkeypatch):
 
 
 def test_time_limit_leaves_failures_not_judged(tmp_path, report, monkeypatch):
-    from tessella import pipeline
-
+    """Time limit leaves failures not judged."""
     called = []
     monkeypatch.setattr(agent, "decide", lambda *a, **k: called.append(1))
     monkeypatch.setattr(judging, "warm_models", lambda s: None)
@@ -236,8 +249,7 @@ def test_time_limit_leaves_failures_not_judged(tmp_path, report, monkeypatch):
 
 
 def test_history_counts_earlier_runs_only(tmp_path, report, monkeypatch):
-    from tessella.pipeline import triage
-
+    """History counts earlier runs only."""
     settings = _triage_settings(tmp_path, report)
     first = triage(settings, rerun=False, use_model=False)
     second = triage(settings, rerun=False, use_model=False)
@@ -246,6 +258,7 @@ def test_history_counts_earlier_runs_only(tmp_path, report, monkeypatch):
 
 
 def test_a_failure_with_no_draft_can_still_become_a_ticket(queue):
+    """A failure with no draft can still become a ticket."""
     client, app, store = queue
     bare = Case(id="c2", origin=Origin.test_failure, title="test_b", message="boom", signature="s2")
     store.save_case(bare)
@@ -260,6 +273,7 @@ def test_a_failure_with_no_draft_can_still_become_a_ticket(queue):
 
 
 def test_a_person_can_overrule_a_flaky_verdict(queue):
+    """A person can overrule a flaky verdict."""
     client, app, store = queue
     flaky = Case(id="c3", origin=Origin.test_failure, title="t", signature="s3",
                  verdict=Verdict(category=Category.flaky, confidence=0.9, root_cause="timing"))
@@ -270,11 +284,13 @@ def test_a_person_can_overrule_a_flaky_verdict(queue):
 
 
 def test_the_page_says_when_no_triage_ran_in_this_folder(queue):
+    """The page says when no triage ran in this folder."""
     client, _app, _store = queue
     assert "No triage has run in this folder" in client.get("/").text
 
 
 def test_dashboard_starts_the_review_clock(queue):
+    """Dashboard starts the review clock."""
     client, _app, store = queue
     client.get("/")
     assert "c1" in store.shown_ids()
@@ -286,8 +302,7 @@ JUNIT_TWO = """<testsuite tests="2" failures="2">
 
 
 def test_flaky_tests_always_get_a_draft_to_review(tmp_path, report, monkeypatch):
-    from tessella import board, pipeline
-
+    """Flaky tests always get a draft to review."""
     monkeypatch.setattr(judging, "judge", lambda lead, *a, **k: Verdict(
         category=Category.flaky, confidence=0.9, root_cause="Passed 1 of 3 re-runs: flaky"))
     result = pipeline.triage(_triage_settings(tmp_path, report), rerun=False)
@@ -301,6 +316,7 @@ def test_flaky_tests_always_get_a_draft_to_review(tmp_path, report, monkeypatch)
 
 
 def test_housekeeping_drafts_flaky_failures_stored_before(queue):
+    """Housekeeping drafts flaky failures stored before."""
     _client, app, store = queue
     store.save_case(Case(id="old", origin=Origin.test_failure, title="t", signature="f",
                          verdict=Verdict(category=Category.flaky, confidence=0.9, root_cause="timing")))
@@ -309,8 +325,7 @@ def test_housekeeping_drafts_flaky_failures_stored_before(queue):
 
 
 def test_every_row_of_a_filed_failure_shows_its_status_and_ticket(tmp_path):
-    from tessella import report as page
-
+    """Every row of a filed failure shows its status and ticket."""
     settings = _triage_settings(tmp_path, tmp_path / "none")
     store = Store(settings.storage.path)
     for cid in ("a", "b"):
@@ -326,8 +341,7 @@ def test_every_row_of_a_filed_failure_shows_its_status_and_ticket(tmp_path):
 
 
 def test_comparison_is_plain_numbers_and_never_says_fixed(tmp_path):
-    from tessella import report as page
-
+    """Comparison is plain numbers and never says fixed."""
     settings = _triage_settings(tmp_path, tmp_path / "none")
     store = Store(settings.storage.path)
     store.save_case(Case(id="a", origin=Origin.test_failure, title="a", signature="bug",
@@ -346,8 +360,7 @@ def test_comparison_is_plain_numbers_and_never_says_fixed(tmp_path):
 
 
 def test_probe_and_tiles_are_gone_from_the_dashboard(tmp_path):
-    from tessella import report as page
-
+    """Probe and tiles are gone from the dashboard."""
     settings = _triage_settings(tmp_path, tmp_path / "none")
     html = page.render(page.build(settings, Store(settings.storage.path)))
     assert 'data-panel="probe"' not in html and 'data-panel="mosaic"' not in html

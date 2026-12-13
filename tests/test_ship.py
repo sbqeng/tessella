@@ -15,7 +15,9 @@ import httpx
 import pytest
 
 from tessella import bundle
+from tessella.cli import app
 from tessella.config import ModelSettings, Settings
+from tessella.llm import local as local_llm
 from tessella.memory.store import Store
 from tessella.models import (
     Case,
@@ -34,6 +36,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 @pytest.fixture
 def offline():
+    """Offline mode on for one test, then off again with no attempts left over."""
     egress.attempts.clear()
     egress.enable()
     yield
@@ -44,6 +47,7 @@ def offline():
 # --- offline mode ---------------------------------------------------------------------------
 
 def test_offline_mode_refuses_any_outside_connection(offline):
+    """Offline mode refuses any outside connection."""
     with socket.socket() as raw, pytest.raises(net.EgressBlocked):
         raw.connect(("203.0.113.9", 443))  # a raw socket, not net.client
     with pytest.raises(net.EgressBlocked):
@@ -54,6 +58,7 @@ def test_offline_mode_refuses_any_outside_connection(offline):
 
 
 def test_offline_mode_lets_loopback_through(offline):
+    """Offline mode lets loopback through."""
     server = socket.socket()
     server.bind(("127.0.0.1", 0))
     server.listen()
@@ -65,6 +70,7 @@ def test_offline_mode_lets_loopback_through(offline):
 
 
 def test_offline_allow_names_a_server_inside_your_network(offline):
+    """Offline allow names a server inside your network."""
     egress.enable(["198.51.100.7:8000"])
     sock = socket.socket()
     sock.setblocking(False)
@@ -82,7 +88,6 @@ def test_offline_triage_fails_when_something_reaches_out(tmp_path):
     """A log source outside the machine is allowed by network.allow, so net.client lets the
     call through; offline mode still refuses it, and the run exits 3 instead of passing."""
     typer_testing = pytest.importorskip("typer.testing")
-    from tessella.cli import app
 
     report = tmp_path / "junit.xml"
     report.write_text('<testsuite timestamp="2026-10-30T10:00:00"><testcase classname="a" '
@@ -140,6 +145,7 @@ def _models(root: Path) -> Path:
 
 
 def _build(tmp_path: Path) -> Path:
+    """A bundle of a tiny project and model, built without the network."""
     project = tmp_path / "project"
     project.mkdir()
     (project / "pyproject.toml").write_text("[project]\nname = 'tessella'\n")
@@ -156,6 +162,7 @@ def _build(tmp_path: Path) -> Path:
 
 
 def test_model_paths_follow_ollama_layout(tmp_path):
+    """Model paths follow Ollama layout."""
     assert bundle.manifest_path(tmp_path, "qwen3.5:4b") == \
         tmp_path / "manifests/registry.ollama.ai/library/qwen3.5/4b"
     assert bundle.manifest_path(tmp_path, "team/coder") == \
@@ -167,6 +174,7 @@ def test_model_paths_follow_ollama_layout(tmp_path):
 
 
 def test_bundle_installs_offline_into_a_new_venv(tmp_path):
+    """Bundle installs offline into a new venv."""
     out = _build(tmp_path)
     with tarfile.open(out) as tar:
         names = tar.getnames()
@@ -184,6 +192,7 @@ def test_bundle_installs_offline_into_a_new_venv(tmp_path):
 
 
 def test_a_changed_bundle_installs_nothing(tmp_path):
+    """A changed bundle installs nothing."""
     out = _build(tmp_path)
     tampered = tmp_path / "tampered.tar"
     with tarfile.open(out) as src, tarfile.open(tampered, "w") as dst:
@@ -213,6 +222,7 @@ def test_install_py_runs_with_the_standard_library_only(tmp_path):
 # --- MCP server -----------------------------------------------------------------------------
 
 def _store(tmp_path) -> Store:
+    """A store with one judged failure whose log evidence holds a secret."""
     store = Store(tmp_path / "t.sqlite")
     case = Case(id="c1", origin=Origin.test_failure, title="test_checkout",
                 test_id="tests/test_checkout.py::test_checkout", message="KeyError: 'TILE25'",
@@ -229,7 +239,8 @@ def _store(tmp_path) -> Store:
 
 
 def test_mcp_tools_serve_cases_and_evidence(tmp_path):
-    from tessella.mcp_server import Tools
+    """MCP tools serve cases and evidence."""
+    from tessella.mcp_server import Tools  # noqa: PLC0415 - the mcp extra
 
     tools = Tools(Settings(), _store(tmp_path))
     rows = tools.list_cases(category="product_bug")
@@ -244,7 +255,8 @@ def test_mcp_tools_serve_cases_and_evidence(tmp_path):
 
 
 def test_mcp_can_serve_summaries_only(tmp_path):
-    from tessella.mcp_server import Tools
+    """MCP can serve summaries only."""
+    from tessella.mcp_server import Tools  # noqa: PLC0415 - the mcp extra
 
     s = Settings()
     s.mcp.excerpts = False
@@ -253,8 +265,9 @@ def test_mcp_can_serve_summaries_only(tmp_path):
 
 
 def test_mcp_server_lists_read_only_tools(tmp_path):
+    """MCP server lists read only tools."""
     pytest.importorskip("mcp")
-    from tessella.mcp_server import build
+    from tessella.mcp_server import build  # noqa: PLC0415 - the mcp extra
 
     server = build(Settings(), _store(tmp_path))
     names = {t.name for t in asyncio.run(server.list_tools())}
@@ -264,8 +277,8 @@ def test_mcp_server_lists_read_only_tools(tmp_path):
 # --- team setup -----------------------------------------------------------------------------
 
 def test_model_server_key_comes_from_the_environment(monkeypatch):
+    """Model server key comes from the environment."""
     respx = pytest.importorskip("respx")
-    from tessella.llm import local as local_llm
 
     ms = ModelSettings(provider="hosted_vllm", name="m", base_url="http://gpu.lan:8000/v1",
                        api_key_env="TEAM_MODEL_KEY")
@@ -281,6 +294,7 @@ def test_model_server_key_comes_from_the_environment(monkeypatch):
 
 
 def _team_settings(tmp_path, monkeypatch) -> Settings:
+    """Settings for a team dashboard with two reviewers whose passwords are set."""
     s = Settings()
     s.storage.path = str(tmp_path / "t.sqlite")
     s.team.reviewers = {"anna": "PW_ANNA", "bob": "PW_BOB"}
@@ -290,10 +304,11 @@ def _team_settings(tmp_path, monkeypatch) -> Settings:
 
 
 def test_team_queue_needs_a_signed_in_reviewer(tmp_path, monkeypatch):
+    """Team queue needs a signed in reviewer."""
     pytest.importorskip("fastapi")
-    from starlette.testclient import TestClient
+    from starlette.testclient import TestClient  # noqa: PLC0415 - the queue extra
 
-    from tessella.queue.app import create_app
+    from tessella.queue.app import create_app  # noqa: PLC0415 - the queue extra
 
     s = _team_settings(tmp_path, monkeypatch)
     _store(tmp_path)
@@ -312,8 +327,9 @@ def test_team_queue_needs_a_signed_in_reviewer(tmp_path, monkeypatch):
 
 
 def test_queue_will_not_listen_beyond_this_machine_without_reviewers(tmp_path, monkeypatch):
+    """Queue will not listen beyond this machine without reviewers."""
     pytest.importorskip("fastapi")
-    from tessella.queue.app import Listen, serve
+    from tessella.queue.app import Listen, serve  # noqa: PLC0415 - the queue extra
 
     s = Settings()
     s.storage.path = str(tmp_path / "t.sqlite")

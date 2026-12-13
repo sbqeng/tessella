@@ -6,8 +6,10 @@ from pathlib import Path
 
 import httpx
 import pytest
+from typer.testing import CliRunner
 
-from tessella import llm, pipeline
+from tessella import collect, llm, pipeline
+from tessella.cli import app, evaluation
 from tessella.config import ModelSettings, Settings
 from tessella.llm import local as local_llm
 from tessella.measure import dataset, evaluate
@@ -33,6 +35,8 @@ OLLAMA = "http://127.0.0.1:11435"
 
 
 def _settings(tmp_path, embedder=True):
+    """Settings for a local reader (and an embedder unless embedder is False), with the vector
+    index in the test's folder."""
     data = {"models": {"reader": {"provider": "ollama_chat", "name": "qwen3.5:4b",
                                   "base_url": OLLAMA}},
             "network": {"allow": ["localhost:11435"]},
@@ -46,6 +50,7 @@ def _settings(tmp_path, embedder=True):
 
 
 def _case(cid, sig, title="test_cancel", message="KeyError: 'discounted_total'", verdict=None):
+    """A failure with report evidence, optionally judged."""
     return Case(id=cid, origin=Origin.test_failure, title=title, message=message, signature=sig,
                 evidence=[Evidence(kind=EvidenceKind.report, summary="failed in report",
                                    excerpt=message)], verdict=verdict)
@@ -58,6 +63,7 @@ PRODUCT = Verdict(category=Category.product_bug, confidence=0.9,
 
 
 def _decide(store, case, action=Action.approve, reason=None, key="KAN-12"):
+    """Save the case and record a decision on it."""
     store.save_case(case)
     store.record(case, Decision(action=action, reason=reason, by="anna",
                                 at=datetime(2026, 10, 20), ticket_key=key))
@@ -66,6 +72,7 @@ def _decide(store, case, action=Action.approve, reason=None, key="KAN-12"):
 # --- embeddings ------------------------------------------------------------------------
 
 def test_ollama_embed_request():
+    """Ollama embed request."""
     respx = pytest.importorskip("respx")
     ms = ModelSettings(provider="ollama_chat", name="nomic-embed-text", base_url=OLLAMA)
     with respx.mock:
@@ -77,6 +84,7 @@ def test_ollama_embed_request():
 
 
 def test_embed_is_policy_checked_and_audited(tmp_path, monkeypatch):
+    """Embed is policy checked and audited."""
     s = _settings(tmp_path)
     monkeypatch.setattr(llm, "_embed_texts", lambda ms, texts, allow: [[1.0]] * len(texts))
     assert llm.embed(s, ["x"], [llm.DataClass.evidence_excerpts]) == [[1.0]]
@@ -85,6 +93,7 @@ def test_embed_is_policy_checked_and_audited(tmp_path, monkeypatch):
 
 
 def test_cloud_embedder_is_refused_by_the_default_policy(tmp_path):
+    """Cloud embedder is refused by the default policy."""
     s = _settings(tmp_path)
     s.models.embedder = ModelSettings(provider="openai", name="text-embedding-3-small")
     with pytest.raises(llm.PolicyViolation):
@@ -92,6 +101,7 @@ def test_cloud_embedder_is_refused_by_the_default_policy(tmp_path):
 
 
 def test_vector_index_keeps_models_apart(tmp_path):
+    """Vector index keeps models apart."""
     index = vectors.VectorIndex(tmp_path / "v.sqlite")
     index.add("s1", "c1", [1.0, 0.0], "m1")
     index.add("s2", "c2", [0.0, 1.0], "m1")
@@ -103,6 +113,7 @@ def test_vector_index_keeps_models_apart(tmp_path):
 
 
 def test_text_for_ignores_volatile_numbers():
+    """Text for ignores volatile numbers."""
     a = _case("a", "s", message="Order 1042 failed after 3 tries")
     b = _case("b", "s", message="Order 77 failed after 5 tries")
     assert vectors.text_for(a) == vectors.text_for(b)
@@ -111,6 +122,8 @@ def test_text_for_ignores_volatile_numbers():
 # --- similarity recall and few-shot examples -------------------------------------------
 
 def _memory_with_one_decision(tmp_path, monkeypatch, similar=True):
+    """Similar-failure recall over a store with one decided failure, and the embedder replaced so
+    the new failure is (or is not) close to it."""
     s = _settings(tmp_path)
     store = Store(":memory:")
     old = _case("old", "sig-old", verdict=PRODUCT)
@@ -123,6 +136,7 @@ def _memory_with_one_decision(tmp_path, monkeypatch, similar=True):
 
 
 def test_near_duplicate_becomes_cited_evidence_and_a_possible_duplicate(tmp_path, monkeypatch):
+    """Near duplicate becomes cited evidence and a possible duplicate."""
     s, store, mem = _memory_with_one_decision(tmp_path, monkeypatch)
     lead = _case("new", "sig-new")
     mem.recall(lead, s, store)
@@ -136,6 +150,7 @@ def test_near_duplicate_becomes_cited_evidence_and_a_possible_duplicate(tmp_path
 
 
 def test_unrelated_failure_gets_no_memory(tmp_path, monkeypatch):
+    """Unrelated failure gets no memory."""
     s, store, mem = _memory_with_one_decision(tmp_path, monkeypatch, similar=False)
     lead = _case("new", "sig-new")
     mem.recall(lead, s, store)
@@ -144,9 +159,11 @@ def test_unrelated_failure_gets_no_memory(tmp_path, monkeypatch):
 
 
 def test_embedder_down_changes_nothing(tmp_path, monkeypatch):
+    """Embedder down changes nothing."""
     s, store, mem = _memory_with_one_decision(tmp_path, monkeypatch)
 
     def down(*a, **k):
+        """Stand in for an embedder that refuses the connection."""
         raise httpx.ConnectError("refused")
     monkeypatch.setattr(llm, "_embed_texts", down)
     lead = _case("new", "sig-new")
@@ -156,14 +173,17 @@ def test_embedder_down_changes_nothing(tmp_path, monkeypatch):
 
 
 def test_no_embedder_means_no_memory(tmp_path):
+    """No embedder means no memory."""
     assert SimilarRecall.open(_settings(tmp_path, embedder=False)) is None
 
 
 def test_examples_follow_the_pack_and_fit_the_budget(tmp_path, monkeypatch):
+    """Examples follow the pack and fit the budget."""
     s = _settings(tmp_path)
     sent = []
 
     def call(ms, messages, schema=None, temperature=0, allow=None):
+        """Stand in for the reader: remember the pack and call it flaky."""
         sent.append(messages[1]["content"])
         return json.dumps({"category": "flaky", "confidence": 0.95, "root_cause": "r",
                            "evidence_used": [0]}), 1
@@ -174,6 +194,7 @@ def test_examples_follow_the_pack_and_fit_the_budget(tmp_path, monkeypatch):
 
 
 def test_reindex_embeds_only_what_is_missing(tmp_path, monkeypatch):
+    """Reindex embeds only what is missing."""
     s = _settings(tmp_path)
     store = Store(":memory:")
     _decide(store, _case("a", "sig-a", verdict=PRODUCT))
@@ -181,6 +202,7 @@ def test_reindex_embeds_only_what_is_missing(tmp_path, monkeypatch):
     calls = []
 
     def fake(ms, texts, allow):
+        """Stand in for the embedder: count the texts and give each the same vector."""
         calls.append(len(texts))
         return [[1.0, 0.0]] * len(texts)
     monkeypatch.setattr(llm, "_embed_texts", fake)
@@ -190,6 +212,7 @@ def test_reindex_embeds_only_what_is_missing(tmp_path, monkeypatch):
 
 
 def test_duplicate_evidence_needs_the_threshold():
+    """Duplicate evidence needs the threshold."""
     d = Decision(action=Action.approve, by="a", at=datetime(2026, 10, 1), ticket_key="KAN-1")
     m = recall_mod.Similar(_case("o", "s", verdict=PRODUCT), d, 0.85)
     assert recall_mod.duplicate_evidence([m], 0.9) is None
@@ -199,6 +222,8 @@ def test_duplicate_evidence_needs_the_threshold():
 # --- eval -------------------------------------------------------------------------------
 
 def _golden(tmp_path):
+    """A golden file with three expected verdicts, one of them for a test that is not in the
+    reports."""
     p = tmp_path / "golden.yaml"
     p.write_text("cases:\n"
                  "  - {match: test_cancel, category: product_bug, facts: [refund, crash]}\n"
@@ -209,8 +234,6 @@ def _golden(tmp_path):
 
 def _eval_setup(tmp_path, monkeypatch, replies):
     """Two failures from fake reports; the reader answers by test name."""
-    from tessella import collect
-
     cases = [_case("c1", "", title="tests/test_api.py::test_cancel"),
              _case("c2", "", title="tests/test_ui.py::test_login",
                    message="TimeoutError: waiting for locator('#login')")]
@@ -218,6 +241,7 @@ def _eval_setup(tmp_path, monkeypatch, replies):
     calls = []
 
     def call(ms, messages, schema=None, temperature=0, allow=None):
+        """Stand in for the reader: ticket fields for the second call, else what `replies` says."""
         calls.append(ms.name)
         user = messages[1]["content"]
         if "category" not in (schema or {}).get("properties", {}):
@@ -230,12 +254,15 @@ def _eval_setup(tmp_path, monkeypatch, replies):
 
 
 def _reply(category, confidence=0.95, root="Refund lookup crashes"):
+    """A reader reply with this category, confidence and root cause."""
     return json.dumps({"category": category, "confidence": confidence, "root_cause": root,
                        "evidence_used": [0]})
 
 
 def test_eval_grades_each_model_without_touching_the_store(tmp_path, monkeypatch):
+    """Eval grades each model without touching the store."""
     def replies(model, user):
+        """The small model calls everything a product bug; the big one gets the login test right."""
         if model == "small":
             return _reply("product_bug")  # wrong for the login test
         return _reply("test_bug" if "login" in user else "product_bug")
@@ -253,6 +280,7 @@ def test_eval_grades_each_model_without_touching_the_store(tmp_path, monkeypatch
 
 
 def test_eval_skips_the_reply_cache_unless_asked(tmp_path, monkeypatch):
+    """Eval skips the reply cache unless asked."""
     s, calls = _eval_setup(tmp_path, monkeypatch, lambda m, u: _reply("product_bug"))
     evaluate.run(s, _golden(tmp_path), runs=2)
     first = len(calls)
@@ -264,6 +292,7 @@ def test_eval_skips_the_reply_cache_unless_asked(tmp_path, monkeypatch):
 
 
 def test_unknown_counts_as_wrong_and_brier_rewards_honest_doubt():
+    """Unknown counts as wrong and brier rewards honest doubt."""
     g = evaluate.Golden("t", Category.product_bug)
     sure_wrong = evaluate.grade(g, Verdict(category=Category.test_bug, confidence=0.95,
                                            root_cause="x"), 1.0)
@@ -275,6 +304,7 @@ def test_unknown_counts_as_wrong_and_brier_rewards_honest_doubt():
 
 
 def test_history_records_the_prompt_version(tmp_path):
+    """History records the prompt version."""
     r = evaluate.EvalResult("ollama_chat/m", {"accuracy": 1.0}, [], [])
     path = tmp_path / "h.jsonl"
     evaluate.append_history([r], "g.yaml", 3, path)
@@ -283,6 +313,7 @@ def test_history_records_the_prompt_version(tmp_path):
 
 
 def test_eval_keeps_each_failure_and_every_exact_call(tmp_path, monkeypatch):
+    """Eval keeps each failure and every exact call."""
     s, _calls = _eval_setup(tmp_path, monkeypatch, lambda m, u: _reply("product_bug"))
     (big,) = evaluate.run(s, _golden(tmp_path))
     cancel, login = big.results
@@ -311,6 +342,7 @@ def test_eval_keeps_each_failure_and_every_exact_call(tmp_path, monkeypatch):
 
 
 def test_eval_records_cache_hits_and_images_as_placeholders(tmp_path, monkeypatch):
+    """Eval records cache hits and images as placeholders."""
     s, _calls = _eval_setup(tmp_path, monkeypatch, lambda m, u: _reply("product_bug"))
     shot = tmp_path / "shot.png"
     shot.write_bytes(b"x" * 1234)
@@ -331,9 +363,11 @@ def test_eval_records_cache_hits_and_images_as_placeholders(tmp_path, monkeypatc
 
 
 def test_triage_records_no_calls(tmp_path, monkeypatch):
+    """Triage records no calls."""
     recorders = []
 
     def replies(model, user):
+        """Remember whether an eval recorder was set, and answer product bug."""
         recorders.append(llm.eval_recorder.get())
         return _reply("product_bug")
     s, _calls = _eval_setup(tmp_path, monkeypatch, replies)
@@ -347,10 +381,8 @@ def test_triage_records_no_calls(tmp_path, monkeypatch):
 
 
 def _cli_eval(tmp_path, monkeypatch, *args):
-    from typer.testing import CliRunner
 
-    from tessella.cli import app, evaluation
-
+    """Run `tessella eval` on the fake reports and replies; returns the command's result."""
     s, _calls = _eval_setup(tmp_path, monkeypatch,
                             lambda m, u: _reply("test_bug" if "login" in u else "product_bug"))
     monkeypatch.setattr(evaluation, "settings", lambda *a, **kw: s)
@@ -362,6 +394,7 @@ def _cli_eval(tmp_path, monkeypatch, *args):
 
 
 def test_cli_eval_prints_each_failure_and_where_the_calls_are(tmp_path, monkeypatch):
+    """Cli eval prints each failure and where the calls are."""
     result = _cli_eval(tmp_path, monkeypatch)
     out = result.output
     assert result.exit_code == 0, out
@@ -376,6 +409,7 @@ def test_cli_eval_prints_each_failure_and_where_the_calls_are(tmp_path, monkeypa
 
 
 def test_cli_eval_show_prompts_prints_each_call(tmp_path, monkeypatch):
+    """Cli eval show prompts prints each call."""
     out = _cli_eval(tmp_path, monkeypatch, "--show-prompts").output
     assert "call 1: reader ollama_chat/qwen3.5:4b" in out
     assert "[system]" in out and "[user]" in out and "[reply]" in out
@@ -384,6 +418,7 @@ def test_cli_eval_show_prompts_prints_each_call(tmp_path, monkeypatch):
 
 
 def test_cli_eval_json_has_the_new_fields(tmp_path, monkeypatch):
+    """Cli eval JSON has the new fields."""
     out = json.loads(_cli_eval(tmp_path, monkeypatch, "--json").output)
     r = out[0]["results"][0]
     assert r["title"] == "tests/test_api.py::test_cancel" and r["error"].startswith("KeyError")
@@ -391,6 +426,7 @@ def test_cli_eval_json_has_the_new_fields(tmp_path, monkeypatch):
 
 
 def test_golden_needs_match_and_category(tmp_path):
+    """Golden needs match and category."""
     p = tmp_path / "g.yaml"
     p.write_text("cases:\n  - {match: x}\n")
     with pytest.raises(ValueError):
@@ -410,15 +446,18 @@ def test_golden_needs_match_and_category(tmp_path):
     (rec.Hardware(ram_gb=4, cpus=2), "qwen3.5:0.8b"),
 ])
 def test_recommend_by_memory(hw, reader):
+    """Recommend by memory."""
     assert rec.recommend(hw).reader == reader
 
 
 def test_recommend_when_nothing_fits_and_when_memory_is_unknown():
+    """Recommend when nothing fits and when memory is unknown."""
     assert rec.recommend(rec.Hardware(ram_gb=1.5, cpus=2)).reader is None
     assert rec.recommend(rec.Hardware(ram_gb=None, cpus=2)).reader == "qwen3.5:4b"
 
 
 def test_recommend_mentions_pulled_models_and_the_embedder():
+    """Recommend mentions pulled models and the embedder."""
     r = rec.recommend(rec.Hardware(ram_gb=64, cpus=16), pulled=["qwen3.5:4b"])
     assert any("already have" in n and "qwen3.5:4b" in n for n in r.notes)
     assert any("nomic-embed-text" in n for n in r.notes)
@@ -426,6 +465,7 @@ def test_recommend_mentions_pulled_models_and_the_embedder():
 
 
 def test_bench_reports_warm_speed(monkeypatch):
+    """Bench reports warm speed."""
     stats = iter([{"load_s": 3.0, "prompt_tps": 50.0, "gen_tps": 5.0},
                   {"load_s": 0.0, "prompt_tps": 200.0, "gen_tps": 20.0}])
     monkeypatch.setattr(local_llm, "generate_stats", lambda ms, p, allow: next(stats))
@@ -435,6 +475,7 @@ def test_bench_reports_warm_speed(monkeypatch):
 
 
 def test_generate_stats_converts_nanoseconds():
+    """Generate stats converts nanoseconds."""
     respx = pytest.importorskip("respx")
     ms = ModelSettings(provider="ollama_chat", name="m", base_url=OLLAMA)
     with respx.mock:
@@ -449,6 +490,7 @@ def test_generate_stats_converts_nanoseconds():
 # --- dataset ---------------------------------------------------------------------------
 
 def test_dataset_labels_come_from_the_team(tmp_path):
+    """Dataset labels come from the team."""
     s = _settings(tmp_path, embedder=False)
     store = Store(":memory:")
     _decide(store, _case("a", "sig-a", verdict=PRODUCT))
@@ -470,6 +512,7 @@ def test_dataset_labels_come_from_the_team(tmp_path):
 
 
 def test_dataset_drops_memory_evidence(tmp_path):
+    """Dataset drops memory evidence."""
     case = _case("a", "sig-a", verdict=PRODUCT)
     case.evidence.append(Evidence(kind=EvidenceKind.memory, summary="Reads like KAN-1"))
     d = Decision(action=Action.approve, by="a", at=datetime(2026, 10, 1))

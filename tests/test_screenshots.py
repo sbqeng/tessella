@@ -1,3 +1,5 @@
+"""Screenshots: kept with the case, redacted before they leave the machine."""
+
 import base64
 import io
 import json
@@ -9,6 +11,7 @@ from tessella.collect.allure import READER as ALLURE
 from tessella.collect.playwright_html import READER as PLAYWRIGHT
 from tessella.collect.pytest_html import READER as PYTEST_HTML
 from tessella.draft.ticket import ticket
+from tessella.investigate.visual import diff
 from tessella.models import Case, Category, Evidence, EvidenceKind, Origin, Verdict
 
 PNG_1PX = base64.b64decode(
@@ -17,6 +20,7 @@ PNG_1PX = base64.b64decode(
 
 
 def test_allure_finds_screenshots_in_nested_steps(tmp_path):
+    """Allure finds screenshots in nested steps."""
     (tmp_path / "data" / "attachments").mkdir(parents=True)
     (tmp_path / "data" / "attachments" / "shot.png").write_bytes(PNG_1PX)
     tc = tmp_path / "data" / "test-cases"
@@ -33,6 +37,7 @@ def test_allure_finds_screenshots_in_nested_steps(tmp_path):
 
 
 def test_playwright_html_report_screenshots(tmp_path):
+    """Playwright HTML report screenshots."""
     (tmp_path / "data").mkdir()
     (tmp_path / "data" / "abc.png").write_bytes(PNG_1PX)
     buf = io.BytesIO()
@@ -52,6 +57,7 @@ def test_playwright_html_report_screenshots(tmp_path):
 
 
 def test_pytest_html_embedded_screenshot_is_written_out(tmp_path, monkeypatch):
+    """Pytest HTML embedded screenshot is written out."""
     monkeypatch.chdir(tmp_path)
     blob = {"tests": {"tests/test_ui.py::test_pay": [{
         "result": "Failed", "log": "E   AssertionError: not paid",
@@ -66,8 +72,8 @@ def test_pytest_html_embedded_screenshot_is_written_out(tmp_path, monkeypatch):
 
 
 def test_visual_diff_finds_the_changed_region(tmp_path):
+    """Visual diff finds the changed region."""
     Image = pytest.importorskip("PIL.Image")
-    from tessella.investigate.visual import diff
 
     green = tmp_path / "green.png"
     red = tmp_path / "red.png"
@@ -86,6 +92,7 @@ def test_visual_diff_finds_the_changed_region(tmp_path):
 
 
 def test_ticket_lists_screenshots():
+    """Ticket lists screenshots."""
     case = Case(id="c", origin=Origin.test_failure, title="t", message="boom",
                 screenshots=["shots/fail.png"],
                 evidence=[Evidence(kind=EvidenceKind.visual_diff, summary="3% changed",

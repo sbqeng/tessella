@@ -7,10 +7,11 @@ import json
 
 import httpx
 import pytest
+from rich.console import Console
 
 from tessella import config, llm
 from tessella.config import ModelSettings, Settings
-from tessella.llm import thinking
+from tessella.llm import reply_cache, thinking
 
 respx = pytest.importorskip("respx")
 
@@ -21,8 +22,6 @@ ALLOW = ["localhost:11435"]
 @pytest.fixture
 def shown(tmp_path, monkeypatch):
     """Turn --show-thinking on for one test and capture what it prints."""
-    from rich.console import Console
-
     monkeypatch.setattr(config, "loaded_path", None)
     out = Console(record=True, width=200, highlight=False, file=io.StringIO())
     monkeypatch.setattr(thinking, "console", out)
@@ -33,10 +32,12 @@ def shown(tmp_path, monkeypatch):
 
 
 def _ms(**kw):
+    """An Ollama reader role with these options."""
     return ModelSettings(provider="ollama_chat", name="qwen3.5:4b", base_url=OLLAMA, **kw)
 
 
 def _ndjson(*chunks):
+    """An Ollama streaming reply made of these chunks."""
     return httpx.Response(200, content="\n".join(json.dumps(c) for c in chunks).encode())
 
 
@@ -52,6 +53,7 @@ STREAM = [
 
 
 def test_flag_off_sends_no_stream_and_prints_nothing(tmp_path, capsys):
+    """Flag off sends no stream and prints nothing."""
     assert not thinking.enabled
     with respx.mock:
         route = respx.post(f"{OLLAMA}/api/chat").mock(return_value=httpx.Response(
@@ -64,6 +66,7 @@ def test_flag_off_sends_no_stream_and_prints_nothing(tmp_path, capsys):
 
 
 def test_flag_on_streams_thinking_in_order_and_assembles_the_answer(shown, tmp_path):
+    """Flag on streams thinking in order and assembles the answer."""
     with respx.mock:
         route = respx.post(f"{OLLAMA}/api/chat").mock(return_value=_ndjson(*STREAM))
         text, tokens = llm._ask_model(_ms(), [{"role": "user", "content": "why?"}], allow=ALLOW)
@@ -84,6 +87,7 @@ def test_flag_on_streams_thinking_in_order_and_assembles_the_answer(shown, tmp_p
 
 
 def test_think_block_in_content_is_shown_and_stripped(shown, tmp_path):
+    """Think block in content is shown and stripped."""
     reply = [{"message": {"content": "<think>Check the logs first.</think>\n{}"}},
              {"message": {"content": ""}, "done": True, "prompt_eval_count": 1,
               "eval_count": 1}]
@@ -96,6 +100,7 @@ def test_think_block_in_content_is_shown_and_stripped(shown, tmp_path):
 
 
 def test_empty_thinking_hints_once_per_run(shown):
+    """Empty thinking hints once per run."""
     reply = [{"message": {"content": "{}"}},
              {"message": {"content": ""}, "done": True}]
     with respx.mock:
@@ -120,6 +125,7 @@ def _reader_settings(tmp_path, think):
 
 
 def test_flag_on_forces_think_true_over_config_false_and_says_so_once(shown, tmp_path):
+    """Flag on forces think true over config false and says so once."""
     s, cfg = _reader_settings(tmp_path, "false")
     assert s.models.reader.think is False
     with respx.mock:
@@ -136,8 +142,8 @@ def test_flag_on_forces_think_true_over_config_false_and_says_so_once(shown, tmp
 
 
 def test_forced_think_has_its_own_cache_key(shown, tmp_path):
+    """Forced think has its own cache key."""
     s, _ = _reader_settings(tmp_path, "false")
-    from tessella.llm import reply_cache
 
     messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "u"}]
     off = reply_cache.key(s.models.reader, messages, None)
@@ -151,6 +157,7 @@ def test_forced_think_has_its_own_cache_key(shown, tmp_path):
 
 
 def test_no_thinking_hint_names_role_and_config(shown, tmp_path):
+    """No thinking hint names role and config."""
     s, cfg = _reader_settings(tmp_path, "false")
     reply = [{"message": {"content": "{}"}}, {"message": {"content": ""}, "done": True}]
     with respx.mock:
@@ -161,6 +168,7 @@ def test_no_thinking_hint_names_role_and_config(shown, tmp_path):
 
 
 def test_flag_off_keeps_config_think_and_does_not_stream(tmp_path, capsys, monkeypatch):
+    """Flag off keeps config think and does not stream."""
     assert not thinking.enabled
     monkeypatch.setattr(config, "loaded_path", None)
     s, _ = _reader_settings(tmp_path, "false")
@@ -175,6 +183,7 @@ def test_flag_off_keeps_config_think_and_does_not_stream(tmp_path, capsys, monke
 
 
 def test_cached_reply_says_there_is_no_thinking(shown, tmp_path, monkeypatch):
+    """Cached reply says there is no thinking."""
     s = Settings.model_validate({"models": {"reader": {"provider": "ollama_chat",
                                                        "name": "qwen3.5:4b",
                                                        "base_url": OLLAMA}},
@@ -187,6 +196,7 @@ def test_cached_reply_says_there_is_no_thinking(shown, tmp_path, monkeypatch):
 
 
 def test_parallel_calls_prefix_lines_with_their_tag(shown):
+    """Parallel calls prefix lines with their tag."""
     a, b = thinking.watch(_ms()), thinking.watch(_ms())
     a.think("first line\n")
     b.think("other line\n")

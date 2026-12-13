@@ -24,6 +24,7 @@ def _imported_packages(source: str) -> set[str]:
 
 
 def _dependencies() -> dict[str, set[str]]:
+    """Each package of Tessella and the other packages it imports."""
     graph: dict[str, set[str]] = {}
     for path in ROOT.rglob("*.py"):
         package = path.relative_to(ROOT).with_suffix("").parts[0]
@@ -32,6 +33,7 @@ def _dependencies() -> dict[str, set[str]]:
 
 
 def test_no_package_depends_on_itself_through_others():
+    """No package depends on itself through others."""
     try:
         TopologicalSorter(_dependencies()).prepare()
     except CycleError as exc:

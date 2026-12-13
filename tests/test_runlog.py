@@ -12,6 +12,7 @@ from tessella import runlog
 
 @pytest.fixture(autouse=True)
 def _clean_handlers():
+    """Remove the log handlers a test added, after it."""
     root = logging.getLogger("tessella")
     before = list(root.handlers)
     yield
@@ -21,6 +22,7 @@ def _clean_handlers():
 
 
 def test_a_run_writes_its_records_as_redacted_json_lines(tmp_path):
+    """A run writes its records as redacted JSON lines."""
     path = runlog.start("triage", tmp_path)
     logging.getLogger("tessella.test").warning("Authorization: Bearer abc.def.ghi failed")
     entry = json.loads(path.read_text().splitlines()[-1])
@@ -29,10 +31,16 @@ def test_a_run_writes_its_records_as_redacted_json_lines(tmp_path):
     assert "abc.def.ghi" not in entry["message"]
 
 
+def _fail():
+    """Raise an error, so there is a traceback to log."""
+    raise ValueError("boom")
+
+
 def test_a_traceback_is_kept_with_its_record(tmp_path):
+    """A traceback is kept with its record."""
     path = runlog.start("report", tmp_path)
     try:
-        raise ValueError("boom")
+        _fail()
     except ValueError:
         logging.getLogger("tessella.test").debug("step failed", exc_info=True)
     entry = json.loads(path.read_text().splitlines()[-1])
@@ -40,6 +48,7 @@ def test_a_traceback_is_kept_with_its_record(tmp_path):
 
 
 def test_only_the_newest_logs_are_kept(tmp_path):
+    """Only the newest logs are kept."""
     for n in range(runlog.KEEP + 5):
         (tmp_path / f"20260101-0000{n:02d}-old.jsonl").write_text("")
     runlog.start("triage", tmp_path)
@@ -47,6 +56,7 @@ def test_only_the_newest_logs_are_kept(tmp_path):
 
 
 def test_the_console_shows_debug_only_when_verbose(capsys):
+    """The console shows debug only when verbose."""
     runlog.console(verbose=False)
     logging.getLogger("tessella.test").debug("quiet detail")
     runlog.console(verbose=True)

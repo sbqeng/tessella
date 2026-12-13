@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 
 from tessella import report
+from tessella.board import jira
+from tessella.cli import app
 from tessella.config import Settings
 from tessella.memory.store import RunRecord, Store
 from tessella.models import (
@@ -24,6 +26,7 @@ from tessella.models import (
     RejectReason,
     Verdict,
 )
+from tessella.pipeline import triage
 from tessella.report import panels
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -31,20 +34,23 @@ NOW = datetime(2026, 10, 24, 12, 0)
 
 
 def _settings(tmp_path) -> Settings:
+    """Settings whose store and audit log live in the test's folder."""
     s = Settings()
     s.storage.path = str(tmp_path / "t.sqlite")
     s.data_policy.audit_log = str(tmp_path / "calls.jsonl")
     return s
 
 
-def _case(sig, n, category=Category.product_bug, title=None, draft=True, evidence_used=(0,)):
+def _case(sig, n, category=Category.product_bug, title=None, draft=True):
+    """Failure `n` of cluster `sig`, judged as `category`, with a re-run as evidence and a draft
+    unless draft is False."""
     cid = Case.make_id(sig, str(n))
     return Case(
         id=cid, origin=Origin.test_failure, title=title or f"{sig}#t{n}", message="boom",
         signature=sig,
         evidence=[Evidence(kind=EvidenceKind.rerun, summary="rerun")],
         verdict=Verdict(category=category, confidence=0.9, root_cause="rc",
-                        evidence_used=list(evidence_used)),
+                        evidence_used=[0]),
         draft=Draft(kind=DraftKind.ticket, title="t", body="b") if draft else None,
     )
 
@@ -65,6 +71,7 @@ def _seed(store):
 
 
 def test_build_counts_match_the_store(tmp_path):
+    """Build counts match the store."""
     s = _settings(tmp_path)
     store = Store(s.storage.path)
     _seed(store)
@@ -82,6 +89,7 @@ def test_build_counts_match_the_store(tmp_path):
 
 
 def test_empty_store_renders_with_empty_states(tmp_path):
+    """Empty store renders with empty states."""
     s = _settings(tmp_path)
     page = report.render(report.build(s, Store(s.storage.path), now=NOW, project="shop"))
     assert "No failures are stored yet" in page
@@ -91,6 +99,7 @@ def test_empty_store_renders_with_empty_states(tmp_path):
 
 
 def test_run_history_round_trip_and_recurring(tmp_path):
+    """Run history round trip and recurring."""
     s = _settings(tmp_path)
     store = Store(s.storage.path)
     _seed(store)
@@ -104,6 +113,7 @@ def test_run_history_round_trip_and_recurring(tmp_path):
 
 
 def test_damaged_run_detail_does_not_break_the_report(tmp_path):
+    """Damaged run detail does not break the report."""
     s = _settings(tmp_path)
     store = Store(s.storage.path)
     store.db.execute("INSERT INTO runs (at, failures, clusters, recalled, drafted, detail) "
@@ -114,8 +124,7 @@ def test_damaged_run_detail_does_not_break_the_report(tmp_path):
 
 
 def test_triage_records_a_run(tmp_path):
-    from tessella.pipeline import triage
-
+    """Triage records a run."""
     s = _settings(tmp_path)
     s.inputs.reports = [str(FIXTURES / "junit_sample.xml")]
     result = triage(s, rerun=False, use_model=False)
@@ -127,6 +136,7 @@ def test_triage_records_a_run(tmp_path):
 
 
 def test_page_escapes_untrusted_titles_and_never_expands_placeholders(tmp_path):
+    """Page escapes untrusted titles and never expands placeholders."""
     s = _settings(tmp_path)
     store = Store(s.storage.path)
     store.save_case(_case("x", 0, title='<img src=x onerror=alert(1)> {{cases}} "quoted"'))
@@ -136,6 +146,7 @@ def test_page_escapes_untrusted_titles_and_never_expands_placeholders(tmp_path):
 
 
 def test_ticket_link_must_be_http(tmp_path):
+    """Ticket link must be HTTP."""
     s = _settings(tmp_path)
     store = Store(s.storage.path)
     store.save_case(_case("x", 0))
@@ -147,6 +158,7 @@ def test_ticket_link_must_be_http(tmp_path):
 
 
 def test_page_is_self_contained(tmp_path):
+    """Page is self contained."""
     s = _settings(tmp_path)
     store = Store(s.storage.path)
     _seed(store)
@@ -158,6 +170,7 @@ def test_page_is_self_contained(tmp_path):
 
 
 def test_models_panel_reads_the_audit_log(tmp_path):
+    """Models panel reads the audit log."""
     s = _settings(tmp_path)
     rec = {"at": "2026-10-20T10:00:00+00:00", "role": "reader", "location": "local",
            "provider": "ollama", "model": "qwen3.5:4b", "host": "localhost:11434",
@@ -180,8 +193,8 @@ def test_models_panel_reads_the_audit_log(tmp_path):
 
 
 def test_report_command_writes_the_page(tmp_path):
+    """Report command writes the page."""
     typer_testing = pytest.importorskip("typer.testing")
-    from tessella.cli import app
 
     cfg = tmp_path / "t.yaml"
     cfg.write_text(f"storage:\n  path: {tmp_path}/db.sqlite\n"
@@ -193,6 +206,7 @@ def test_report_command_writes_the_page(tmp_path):
 
 
 def _page(tmp_path, live=False):
+    """The report page of the seeded store, as the live dashboard or as a saved file."""
     s = _settings(tmp_path)
     store = Store(s.storage.path)
     _seed(store)
@@ -201,12 +215,14 @@ def _page(tmp_path, live=False):
 
 
 def test_live_flag_links_back_to_the_queue(tmp_path):
+    """Live flag links back to the queue."""
     assert 'data-live="false"' in _page(tmp_path) and 'href="/"' not in _page(tmp_path)
     live = _page(tmp_path, live=True)
     assert 'data-live="true"' in live and "Review queue" not in live
 
 
 def test_every_panel_can_be_hidden_and_reordered(tmp_path):
+    """Every panel can be hidden and reordered."""
     page = _page(tmp_path)
     for pid, title in report.PANELS:
         assert f'data-panel="{pid}"' in page, pid  # the panel itself
@@ -215,6 +231,7 @@ def test_every_panel_can_be_hidden_and_reordered(tmp_path):
 
 
 def test_funnel_tiles_stand_for_several_when_there_are_many():
+    """Funnel tiles stand for several when there are many."""
     t = {"failures": 200, "clusters": 10, "drafted": 5, "drafted_approved": 3,
          "drafted_filed": 2, "decided": 0, "drafted_reviewed": 0}
     body, take = panels.funnel(t)
@@ -224,6 +241,7 @@ def test_funnel_tiles_stand_for_several_when_there_are_many():
 
 
 def test_funnel_says_so_when_grouping_saved_nothing():
+    """Funnel says so when grouping saved nothing."""
     t = {"failures": 3, "clusters": 3, "drafted": 1, "drafted_approved": 1,
          "drafted_filed": 1, "decided": 1, "drafted_reviewed": 1}
     body, take = panels.funnel(t)
@@ -232,11 +250,12 @@ def test_funnel_says_so_when_grouping_saved_nothing():
 
 
 def test_queue_serves_the_live_report(tmp_path):
+    """Queue serves the live report."""
     pytest.importorskip("fastapi")
     pytest.importorskip("jinja2")
-    from starlette.testclient import TestClient
+    from starlette.testclient import TestClient  # noqa: PLC0415 - the queue extra
 
-    from tessella.queue.app import create_app
+    from tessella.queue.app import create_app  # noqa: PLC0415 - the queue extra
 
     s = _settings(tmp_path)
     store = Store(s.storage.path)
@@ -253,6 +272,7 @@ def test_queue_serves_the_live_report(tmp_path):
 
 
 def test_failures_table_says_what_is_already_filed_and_what_is_new(tmp_path):
+    """Failures table says what is already filed and what is new."""
     s = _settings(tmp_path)
     store = Store(s.storage.path)
     _seed(store)
@@ -284,6 +304,7 @@ def test_failures_table_says_what_is_already_filed_and_what_is_new(tmp_path):
 
 
 def test_every_panel_sits_in_one_tab_and_has_a_menu(tmp_path):
+    """Every panel sits in one tab and has a menu."""
     assert sorted(p for _, _, pids in report.TABS for p in pids) == sorted(p for p, _ in report.PANELS)
     s = _settings(tmp_path)
     page = report.render(report.build(s, Store(s.storage.path), now=NOW))
@@ -292,10 +313,11 @@ def test_every_panel_sits_in_one_tab_and_has_a_menu(tmp_path):
 
 
 def test_board_view_is_read_only_in_a_saved_file_and_decides_on_the_live_page(tmp_path):
+    """Board view is read only in a saved file and decides on the live page."""
     pytest.importorskip("fastapi")
-    from starlette.testclient import TestClient
+    from starlette.testclient import TestClient  # noqa: PLC0415 - the queue extra
 
-    from tessella.queue.app import create_app
+    from tessella.queue.app import create_app  # noqa: PLC0415 - the queue extra
 
     s = _settings(tmp_path)
     store = Store(s.storage.path)
@@ -322,6 +344,7 @@ def test_board_view_is_read_only_in_a_saved_file_and_decides_on_the_live_page(tm
 
 
 def test_the_drawer_carries_the_draft_a_card_would_file(tmp_path):
+    """The drawer carries the draft a card would file."""
     s = _settings(tmp_path)
     store = Store(s.storage.path)
     case = _case("n", 0)
@@ -332,11 +355,11 @@ def test_the_drawer_carries_the_draft_a_card_would_file(tmp_path):
 
 
 def test_a_board_that_refuses_the_ticket_says_why_and_records_nothing(tmp_path, monkeypatch):
+    """A board that refuses the ticket says why and records nothing."""
     pytest.importorskip("fastapi")
-    from starlette.testclient import TestClient
+    from starlette.testclient import TestClient  # noqa: PLC0415 - the queue extra
 
-    from tessella.board import jira
-    from tessella.queue.app import create_app
+    from tessella.queue.app import create_app  # noqa: PLC0415 - the queue extra
 
     s = _settings(tmp_path)
     s.board = "jira"
@@ -345,6 +368,7 @@ def test_a_board_that_refuses_the_ticket_says_why_and_records_nothing(tmp_path, 
     store.save_case(case)
 
     def refuse(*a, **kw):
+        """Stand in for Jira refusing the issue type."""
         raise RuntimeError("Jira rejected the issue (400): issuetype: invalid")
 
     monkeypatch.setattr(jira, "create_or_link", refuse)

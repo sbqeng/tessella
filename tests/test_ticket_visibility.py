@@ -6,8 +6,23 @@ from datetime import datetime
 
 import pytest
 
+from tessella.cli import app
+from tessella.cli.triage import ticket_cell
+from tessella.config import Settings
 from tessella.memory.store import RunRecord, Store
-from tessella.models import Action, Case, Category, Decision, Origin, RejectReason, Verdict
+from tessella.models import (
+    Action,
+    Case,
+    Category,
+    Decision,
+    Draft,
+    DraftKind,
+    Evidence,
+    EvidenceKind,
+    Origin,
+    RejectReason,
+    Verdict,
+)
 
 JUNIT = ('<testsuite timestamp="2026-10-30T10:00:00">'
          '<testcase classname="tests.test_orders" name="test_cancel" time="1">'
@@ -18,8 +33,8 @@ JUNIT = ('<testsuite timestamp="2026-10-30T10:00:00">'
 
 
 def _triage(tmp_path, monkeypatch, *args):
+    """Run `tessella triage` on a JUnit report; returns the command's result."""
     typer_testing = pytest.importorskip("typer.testing")
-    from tessella.cli import app
 
     monkeypatch.setenv("COLUMNS", "220")
     report = tmp_path / "junit.xml"
@@ -43,6 +58,7 @@ def _decide_one(tmp_path) -> Case:
 
 
 def test_triage_table_shows_the_recalled_ticket_and_lists_keys_in_the_header(tmp_path, monkeypatch):
+    """Triage table shows the recalled ticket and lists keys in the header."""
     first = _triage(tmp_path, monkeypatch)
     assert "0 already decided)" in first and "→ queue" in first
     _decide_one(tmp_path)
@@ -53,6 +69,7 @@ def test_triage_table_shows_the_recalled_ticket_and_lists_keys_in_the_header(tmp
 
 
 def test_triage_json_carries_each_decision_and_ticket(tmp_path, monkeypatch):
+    """Triage JSON carries each decision and ticket."""
     _triage(tmp_path, monkeypatch)
     case = _decide_one(tmp_path)
     data = json.loads(_triage(tmp_path, monkeypatch, "--json"))
@@ -67,9 +84,8 @@ def test_triage_json_carries_each_decision_and_ticket(tmp_path, monkeypatch):
     assert data["recalled"] == 1
 
 
-def testticket_cell_links_the_key_and_explains_rejections():
-    from tessella.cli.triage import ticket_cell
-
+def test_ticket_cell_links_the_key_and_explains_rejections():
+    """Ticket cell links the key and explains rejections."""
     lead = Case(id="c", origin=Origin.test_failure, title="t", signature="s")
     approved = ticket_cell(lead, Decision(action=Action.approve, by="a", at=datetime(2026, 10, 18),
                                            ticket_key="KAN-7", ticket_url="https://j/KAN-7"))
@@ -82,11 +98,11 @@ def testticket_cell_links_the_key_and_explains_rejections():
 
 
 def _queue(tmp_path):
+    """A dashboard app on the test's store, with a client."""
     pytest.importorskip("fastapi")
-    from starlette.testclient import TestClient
+    from starlette.testclient import TestClient  # noqa: PLC0415 - the queue extra
 
-    from tessella.config import Settings
-    from tessella.queue.app import create_app
+    from tessella.queue.app import create_app  # noqa: PLC0415 - the queue extra
 
     s = Settings()
     s.storage.path = str(tmp_path / "t.sqlite")
@@ -94,6 +110,7 @@ def _queue(tmp_path):
 
 
 def test_queue_recently_decided_shows_test_ticket_and_who(tmp_path):
+    """Queue recently decided shows test ticket and who."""
     store = Store(tmp_path / "t.sqlite")
     case = Case(id="c1", origin=Origin.test_failure, title="test_cancel",
                 test_id="tests/test_orders.py::test_cancel", message="AssertionError: status 500",
@@ -119,6 +136,7 @@ def test_queue_recently_decided_shows_test_ticket_and_who(tmp_path):
 
 
 def test_queue_says_nothing_about_matches_while_cases_are_open(tmp_path):
+    """Queue says nothing about matches while cases are open."""
     store = Store(tmp_path / "t.sqlite")
     store.save_case(Case(id="c1", origin=Origin.test_failure, title="t", signature="s1"))
     store.record_run(RunRecord(failures=1, clusters=1, recalled=0, drafted=0, detail={"s1": 1}))
@@ -126,11 +144,10 @@ def test_queue_says_nothing_about_matches_while_cases_are_open(tmp_path):
 
 
 def test_queue_serves_the_allure_report_and_links_each_failure_to_it(tmp_path, monkeypatch):
-    from starlette.testclient import TestClient
+    """Queue serves the Allure report and links each failure to it."""
+    from starlette.testclient import TestClient  # noqa: PLC0415 - the queue extra
 
-    from tessella.config import Settings
-    from tessella.models import Evidence, EvidenceKind
-    from tessella.queue.app import create_app
+    from tessella.queue.app import create_app  # noqa: PLC0415 - the queue extra
 
     monkeypatch.chdir(tmp_path)
     report = tmp_path / "reports" / "allure-report"
@@ -152,6 +169,7 @@ def test_queue_serves_the_allure_report_and_links_each_failure_to_it(tmp_path, m
 
 
 def test_a_test_that_failed_another_way_is_listed_once(tmp_path):
+    """A test that failed another way is listed once."""
     store = Store(tmp_path / "t.sqlite")
     old = Case(id="c1", origin=Origin.test_failure, title="test_slow", signature="old")
     store.save_case(old)
@@ -162,11 +180,10 @@ def test_a_test_that_failed_another_way_is_listed_once(tmp_path):
 
 
 def test_decided_failures_link_to_allure_too(tmp_path, monkeypatch):
-    from starlette.testclient import TestClient
+    """Decided failures link to Allure too."""
+    from starlette.testclient import TestClient  # noqa: PLC0415 - the queue extra
 
-    from tessella.config import Settings
-    from tessella.models import Evidence, EvidenceKind
-    from tessella.queue.app import create_app
+    from tessella.queue.app import create_app  # noqa: PLC0415 - the queue extra
 
     monkeypatch.chdir(tmp_path)
     report = tmp_path / "reports" / "allure-report"
@@ -186,10 +203,10 @@ def test_decided_failures_link_to_allure_too(tmp_path, monkeypatch):
 
 
 def test_queue_lists_bug_drafts_first(tmp_path):
-    from tessella.models import Draft, DraftKind
-
+    """Queue lists bug drafts first."""
     store = Store(tmp_path / "t.sqlite")
     def case(i, category, draft):
+        """A judged failure of this category, with or without a draft."""
         return Case(id=i, origin=Origin.test_failure, title=f"test_{i}", signature=f"s{i}",
                     verdict=Verdict(category=category, confidence=0.9, root_cause="x"),
                     draft=Draft(kind=DraftKind.ticket, title=f"title_{i}", body="b") if draft else None)

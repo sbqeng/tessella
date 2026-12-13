@@ -8,11 +8,14 @@ from pathlib import Path
 import pytest
 
 from tessella import bundle
+from tessella.cli import app
+from tessella.cli.common import uses_project_ollama
 from tessella.config import OllamaLocal, Settings
 from tessella.llm import ollama as ollama_runtime
 
 
 def _ollama_store(root: Path, model: str = "qwen3.5:4b") -> Path:
+    """An Ollama models folder holding one model: its blobs and its manifest."""
     blobs = root / "blobs"
     blobs.mkdir(parents=True)
     digests = []
@@ -28,6 +31,7 @@ def _ollama_store(root: Path, model: str = "qwen3.5:4b") -> Path:
 
 
 def test_defaults_point_at_the_projects_own_server():
+    """Defaults point at the projects own server."""
     s = Settings()
     assert s.ollama.enabled and s.ollama.port == 11435
     assert s.models.reader.name == "qwen3.5:4b"
@@ -36,6 +40,7 @@ def test_defaults_point_at_the_projects_own_server():
 
 
 def test_subfolders_share_the_repository_models(tmp_path):
+    """Subfolders share the repository models."""
     repo = tmp_path / "tessella"
     (repo / ".tessella/models").mkdir(parents=True)
     demo = repo / "examples/demo_shop"
@@ -49,6 +54,7 @@ def test_subfolders_share_the_repository_models(tmp_path):
 
 
 def test_the_projects_own_ollama_program_comes_first(tmp_path, monkeypatch):
+    """The projects own Ollama program comes first."""
     monkeypatch.setattr(ollama_runtime.shutil, "which", lambda _: "/usr/bin/ollama")
     assert ollama_runtime.binary(tmp_path) == "/usr/bin/ollama"
     local = tmp_path / ".tessella/bin/ollama"
@@ -60,6 +66,7 @@ def test_the_projects_own_ollama_program_comes_first(tmp_path, monkeypatch):
 
 
 def test_import_copies_a_model_from_the_system_ollama(tmp_path):
+    """Import copies a model from the system Ollama."""
     system = _ollama_store(tmp_path / "usr-share-ollama")
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -73,8 +80,8 @@ def test_import_copies_a_model_from_the_system_ollama(tmp_path):
 
 
 def test_models_import_command(tmp_path, monkeypatch):
+    """Models import command."""
     typer_testing = pytest.importorskip("typer.testing")
-    from tessella.cli import app
 
     system = _ollama_store(tmp_path / "system")
     monkeypatch.chdir(tmp_path)
@@ -90,8 +97,7 @@ def test_models_import_command(tmp_path, monkeypatch):
 
 
 def test_a_config_on_another_server_does_not_start_the_project_one():
-    from tessella.cli.common import uses_project_ollama
-
+    """A config on another server does not start the project one."""
     s = Settings()
     assert uses_project_ollama(s)
     s.models.reader.base_url = "http://localhost:11434"

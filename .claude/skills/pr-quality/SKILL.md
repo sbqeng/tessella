@@ -43,7 +43,9 @@ What it reports (the limits are CLAUDE.md's "Code quality" section):
 | TRY300/301, SIM, PERF401 | try/except and loop shapes with a simpler form |
 | ARG, ERA001 | unused arguments, commented-out code |
 
-Any finding in a touched file fails the change. A finding that is a documented exception (an
+Any finding in a touched file fails the change. Two kinds are never findings: Python's own
+protocol methods (`__enter__`, `__exit__`) need no docstring, and in tests a stand-in may keep
+arguments it does not use, because it must accept what the real function is called with. A finding that is a documented exception (an
 optional extra's import, a Typer or FastAPI command's one-parameter-per-option signature) carries
 a `noqa` with the reason; anything else is fixed, never silenced.
 

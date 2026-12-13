@@ -1,3 +1,5 @@
+"""The data policy and the model gateway: what may leave the network, approvals, audit and replies."""
+
 import json
 
 import pytest
@@ -13,6 +15,7 @@ SECRET_LOG = "ERROR order 8812 failed for anna@bank.example"
 
 
 def _settings(tmp_path, **models):
+    """Settings with these model roles and the audit log in the test's folder."""
     s = Settings()
     s.data_policy.audit_log = str(tmp_path / "calls.jsonl")
     for role, ms in models.items():
@@ -21,10 +24,12 @@ def _settings(tmp_path, **models):
 
 
 def _cloud(**kw):
+    """A cloud model role with these options."""
     return ModelSettings(provider="anthropic", name="some-model", base_url=None, **kw)
 
 
 def _case():
+    """A test bug whose log evidence holds secrets the policy must keep in."""
     return Case(id="c1", origin=Origin.test_failure, title="tests/test_pay.py::test_pay",
                 message="locator not found",
                 evidence=[Evidence(kind=EvidenceKind.log, summary="1 log line near 10:00",
@@ -35,18 +40,22 @@ def _case():
 
 
 def _fake_call(sent):
+    """A stand-in model that records what it is sent; returns the stand-in."""
     def call(ms, messages, **_):
+        """Record the messages and answer with a small diff."""
         sent.append(messages)
         return "--- a/x\n+++ b/x\n@@\n-#pay\n+#pay-now\n", 10
     return call
 
 
 def test_old_single_model_config_becomes_reader():
+    """Old single model config becomes reader."""
     s = Settings.model_validate({"model": {"provider": "ollama", "name": "m1"}})
     assert s.models.reader.name == "m1" and s.model.name == "m1"
 
 
 def test_cloud_reader_cannot_receive_log_excerpts(tmp_path, monkeypatch):
+    """Cloud reader cannot receive log excerpts."""
     s = _settings(tmp_path, reader=_cloud())
     s.network.allow.append("api.anthropic.com")
     sent = []
@@ -57,12 +66,14 @@ def test_cloud_reader_cannot_receive_log_excerpts(tmp_path, monkeypatch):
 
 
 def test_cloud_host_must_be_on_the_allowlist(tmp_path):
+    """Cloud host must be on the allowlist."""
     s = _settings(tmp_path, fixer=_cloud())
     with pytest.raises(PolicyViolation):
         llm.authorize_call("fixer", s, [DataClass.redacted_summary])
 
 
 def test_approval_is_required_when_configured(tmp_path):
+    """Approval is required when configured."""
     s = _settings(tmp_path, fixer=_cloud(approve_each_call=True))
     s.network.allow.append("api.anthropic.com")
     with pytest.raises(PolicyViolation):
@@ -94,6 +105,7 @@ def test_local_reads_cloud_writes(tmp_path, monkeypatch):
 
 
 def test_screenshots_never_go_to_a_cloud_model(tmp_path):
+    """Screenshots never go to a cloud model."""
     s = _settings(tmp_path, vision=_cloud())
     s.network.allow.append("api.anthropic.com")
     with pytest.raises(PolicyViolation):
@@ -101,6 +113,7 @@ def test_screenshots_never_go_to_a_cloud_model(tmp_path):
 
 
 def test_local_vision_model_receives_the_image(tmp_path, monkeypatch):
+    """Local vision model receives the image."""
     shot = tmp_path / "shot.png"
     shot.write_bytes(b"\x89PNG fake")
     s = _settings(tmp_path, vision=ModelSettings(provider="ollama", name="vis"))
@@ -113,6 +126,7 @@ def test_local_vision_model_receives_the_image(tmp_path, monkeypatch):
 
 
 def test_ollama_options_are_passed_only_to_ollama():
+    """Ollama options are passed only to Ollama."""
     local = ModelSettings(provider="ollama_chat", name="qwen3.5:4b", think=False, num_ctx=8192)
     opts = llm.litellm_options(local)
     assert opts["model"] == "ollama_chat/qwen3.5:4b"
@@ -122,12 +136,14 @@ def test_ollama_options_are_passed_only_to_ollama():
 
 
 def test_defaults_fit_a_cpu_laptop():
+    """Defaults fit a CPU laptop."""
     ms = ModelSettings()
     assert ms.name == "qwen3.5:4b" and not ms.is_cloud and ms.max_steps_per_cluster == 4
     assert "think" not in llm.litellm_options(ms)  # unset means the model's own default
 
 
 def test_thinking_block_is_removed_from_replies():
+    """Thinking block is removed from replies."""
     assert thinking.strip_thinking("<think>long reasoning\nmore</think>\n{\"category\": \"test_bug\"}") \
         == '{"category": "test_bug"}'
     assert thinking.strip_thinking("plain answer") == "plain answer"
