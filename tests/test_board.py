@@ -50,7 +50,7 @@ def test_near_duplicate_and_not_filed_and_no_ticket():
 
 def test_an_approval_that_filed_nothing_is_judged_again_once_a_board_exists():
     from tessella.config import Settings
-    from tessella.pipeline import _filed_nothing
+    from tessella.pipeline import _filed_nothing  # TODO => MOVE TO top import
 
     nothing = Decision(action=Action.approve, by="sdet", at=datetime(2026, 10, 18))
     filed = _filed("KAN-7")
@@ -70,7 +70,7 @@ def test_an_approval_that_filed_nothing_is_judged_again_once_a_board_exists():
 def test_a_test_that_fails_differently_is_a_new_question(tmp_path):
     """The case id is the test; a decision belongs to one failure (signature). When the same
     test later fails another way, the old decision must not hide or block the new failure."""
-    from tessella.memory.store import Store
+    from tessella.memory.store import Store  # TODO => MOVE TO top import
 
     store = Store(str(tmp_path / "t.sqlite"))
     old = _case("c1")
@@ -90,7 +90,7 @@ def test_a_test_that_fails_differently_is_a_new_question(tmp_path):
 
 
 def test_a_recalled_failure_from_a_moved_test_keeps_its_verdict(tmp_path):
-    from tessella.memory.store import Store
+    from tessella.memory.store import Store  # TODO => MOVE TO top import
 
     store = Store(str(tmp_path / "t.sqlite"))
     old = _case("oldid")
@@ -102,7 +102,7 @@ def test_a_recalled_failure_from_a_moved_test_keeps_its_verdict(tmp_path):
 
 
 def test_a_measured_time_does_not_change_the_failures_identity():
-    from tessella.cluster.signature import normalize
+    from tessella.cluster.signature import normalize  # TODO => MOVE TO top import
 
     a = normalize("AssertionError: recommendations took 1.15s, budget is 0.80s")
     assert a == normalize("AssertionError: recommendations took 0.91s, budget is 0.80s")
@@ -113,7 +113,7 @@ def test_a_measured_time_does_not_change_the_failures_identity():
 
 def test_screenshots_survive_the_report_being_rebuilt(tmp_path):
     from tessella.config import Settings
-    from tessella.models import Evidence, EvidenceKind
+    from tessella.models import Evidence, EvidenceKind  # TODO => MOVE TO top import
     from tessella.pipeline import _keep_screenshots
 
     shot = tmp_path / "report" / "a.png"
