@@ -74,7 +74,7 @@ def test_post_creates_then_edits_its_own_comment():
 def test_ci_command_comments_only_when_asked(monkeypatch, tmp_path):
     from typer.testing import CliRunner
 
-    from tessella import cli
+    from tessella import cli   # TODO => MOVE TO top import
     from tessella import pipeline
 
     monkeypatch.chdir(tmp_path)
