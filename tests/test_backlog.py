@@ -6,9 +6,7 @@ import json
 import re
 import sqlite3
 from datetime import datetime, timedelta
-
 import pytest
-
 from tessella import outcomes, report
 from tessella.config import Settings
 from tessella.memory.store import Store
@@ -345,7 +343,7 @@ def test_every_panel_has_a_row_in_the_customize_drawer_and_a_summary_preset(tmp_
 
 def test_sync_and_merge_commands(tmp_path):
     typer_testing = pytest.importorskip("typer.testing")
-    from tessella.cli import app
+    from tessella.cli import app  # TODO => MOVE TO top import
 
     cfg = tmp_path / "t.yaml"
     cfg.write_text(f"storage:\n  path: {tmp_path}/db.sqlite\n"
@@ -366,7 +364,7 @@ def test_sync_and_merge_commands(tmp_path):
 
 def test_report_command_writes_the_short_page_and_rejects_an_unknown_view(tmp_path):
     typer_testing = pytest.importorskip("typer.testing")
-    from tessella.cli import app
+    from tessella.cli import app  # TODO => MOVE TO top import
 
     cfg = tmp_path / "t.yaml"
     cfg.write_text(f"storage:\n  path: {tmp_path}/db.sqlite\n"
@@ -381,9 +379,9 @@ def test_report_command_writes_the_short_page_and_rejects_an_unknown_view(tmp_pa
 def test_the_live_report_serves_the_short_page_too(tmp_path):
     pytest.importorskip("fastapi")
     pytest.importorskip("jinja2")
-    from starlette.testclient import TestClient
+    from starlette.testclient import TestClient  # TODO => MOVE TO top import
 
-    from tessella.queue.app import create_app
+    from tessella.queue.app import create_app  # TODO => MOVE TO top import
 
     s = _settings(tmp_path)
     Store(s.storage.path).save_case(_case("c1", "s1"))
