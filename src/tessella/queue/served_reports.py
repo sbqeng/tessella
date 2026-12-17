@@ -1,5 +1,10 @@
 """The HTML test reports Tessella reads (Allure, Playwright, pytest-html), served from their
-own folders so a reviewer can open the original report next to the draft."""
+own folders so a reviewer can open the original report next to the draft.
+
+They are served on their own port (the dashboard's plus one), not by the dashboard itself. A
+report holds whatever the tests attached, HTML pages included; on a different port it is a
+different origin to the browser, so nothing in a report can read the dashboard or its form
+token and decide or file tickets."""
 
 from __future__ import annotations
 
@@ -29,21 +34,31 @@ def _name(folder: Path) -> str:
     return f"Test report ({folder.name})"
 
 
-def nav_link(i: int, folder: Path) -> dict:
-    """The navbar link: Allure opens on Categories, which lists every failed and broken
-    test of the run, decided or not; other reports open on their front page."""
+def reports_address(dashboard_url, reports_port: int) -> str:
+    """Where the report server answers, as the browser reached the dashboard: the same scheme
+    and host name, on the reports' port."""
+    host = dashboard_url.hostname or "127.0.0.1"
+    host = f"[{host}]" if ":" in host else host  # an IPv6 address needs brackets in a URL
+    return f"{dashboard_url.scheme}://{host}:{reports_port}"
+
+
+def nav_link(i: int, folder: Path, base: str) -> dict:
+    """The navbar link, on the report server at `base`: Allure opens on Categories, which lists
+    every failed and broken test of the run, decided or not; other reports open on their front
+    page."""
     name = _name(folder)
     if name == "Allure report":
-        return {"url": f"/reports/{i}/#categories", "name": "Allure: all failures"}
-    return {"url": f"/reports/{i}/", "name": name}
+        return {"url": f"{base}/reports/{i}/#categories", "name": "Allure: all failures"}
+    return {"url": f"{base}/reports/{i}/", "name": name}
 
 
-def allure_link(case: Case, dirs: list[Path]) -> str | None:
-    """This failure in the Allure report, from the report evidence's test-case file."""
+def allure_link(case: Case, dirs: list[Path], base: str) -> str | None:
+    """This failure in the Allure report on the report server at `base`, from the report
+    evidence's test-case file."""
     for ev in case.evidence:
         ref = Path(ev.ref or "")
         if ev.kind == "report" and ref.parent.name == "test-cases" and ref.suffix == ".json":
             folder = ref.parent.parent.parent.resolve()  # <report>/data/test-cases/<uid>.json
             if folder in dirs:
-                return f"/reports/{dirs.index(folder)}/#testresult/{ref.stem}"
+                return f"{base}/reports/{dirs.index(folder)}/#testresult/{ref.stem}"
     return None

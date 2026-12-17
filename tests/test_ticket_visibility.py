@@ -4,6 +4,7 @@ queue's "Recently decided" list."""
 import json
 from datetime import datetime
 
+from starlette.datastructures import URL
 from starlette.testclient import TestClient
 from typer import testing as typer_testing
 
@@ -24,7 +25,8 @@ from tessella.models import (
     RejectReason,
     Verdict,
 )
-from tessella.queue.app import create_app
+from tessella.queue.app import create_app, create_reports_app
+from tessella.queue.served_reports import reports_address
 
 JUNIT = ('<testsuite timestamp="2026-10-30T10:00:00">'
          '<testcase classname="tests.test_orders" name="test_cancel" time="1">'
@@ -142,8 +144,9 @@ def test_queue_says_nothing_about_matches_while_cases_are_open(tmp_path):
 
 
 def test_queue_serves_the_allure_report_and_links_each_failure_to_it(tmp_path, monkeypatch):
-    """The dashboard serves the Allure report folder from inputs.reports and links each failure to
-    its test there, and serves nothing outside that folder."""
+    """The Allure report folder from inputs.reports is served by the report server on its own
+    port, never by the dashboard, which links each failure to its test there; nothing outside
+    that folder is served."""
     monkeypatch.chdir(tmp_path)
     report = tmp_path / "reports" / "allure-report"
     (report / "data" / "test-cases").mkdir(parents=True)
@@ -155,12 +158,14 @@ def test_queue_serves_the_allure_report_and_links_each_failure_to_it(tmp_path, m
                            ref="reports/allure-report/data/test-cases/abc123.json")]))
     s = Settings(storage={"path": str(tmp_path / "t.sqlite")},
                  inputs={"reports": ["reports/allure-report", "missing/"]})
-    client = TestClient(create_app(s))
-    page = client.get("/").text
-    assert 'href="/reports/0/#categories" target="_blank" rel="noopener">Allure: all failures' in page
-    assert '"allure":"/reports/0/#testresult/abc123"' in page
-    assert client.get("/reports/0/").text == "<html>allure</html>"
-    assert client.get("/reports/0/../../t.sqlite").status_code == 404  # only the report folder
+    page = TestClient(create_app(s, reports_port=8485)).get("/").text
+    reports = "http://testserver:8485/reports/0/"
+    assert f'href="{reports}#categories" target="_blank" rel="noopener">Allure: all failures' in page
+    assert f'"allure":"{reports}#testresult/abc123"' in page
+    served = TestClient(create_reports_app(s))
+    assert served.get("/reports/0/").text == "<html>allure</html>"
+    assert served.get("/reports/0/../../t.sqlite").status_code == 404  # only the report folder
+    assert TestClient(create_app(s)).get("/reports/0/").status_code == 404  # never on the dashboard
 
 
 def test_a_test_that_failed_another_way_is_listed_once(tmp_path):
@@ -191,7 +196,7 @@ def test_decided_failures_link_to_allure_too(tmp_path, monkeypatch):
     s = Settings(storage={"path": str(tmp_path / "t.sqlite")},
                  inputs={"reports": ["reports/allure-report"]})
     page = TestClient(create_app(s)).get("/").text
-    assert '"allure":"/reports/0/#testresult/def456"' in page
+    assert '"allure":"http://testserver:8485/reports/0/#testresult/def456"' in page
 
 
 def test_queue_lists_bug_drafts_first(tmp_path):
@@ -209,3 +214,10 @@ def test_queue_lists_bug_drafts_first(tmp_path):
     page = _queue(tmp_path).get("/").text
     table = page[page.index('<table class="cases">'):]
     assert table.index("test_pbug1") < table.index("test_tbug1") < table.index("test_flaky1")
+
+
+def test_report_links_use_the_address_the_dashboard_was_opened_at():
+    """Report links keep the scheme and host name the browser used for the dashboard, on the
+    reports' port, with brackets for an IPv6 address."""
+    assert reports_address(URL("https://tessella.lan:8484/"), 8485) == "https://tessella.lan:8485"
+    assert reports_address(URL("http://[::1]:8484/report"), 8485) == "http://[::1]:8485"

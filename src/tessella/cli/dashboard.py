@@ -19,6 +19,7 @@ from tessella.memory.store import Store
 from tessella.safety.fail_open import contained
 
 PORT = 8484
+PORT_OPTION = typer.Option(PORT, "--port", help="The dashboard's port; the test reports are served on the next one.")
 
 
 def _serve(s: config.Settings, port: int, **options) -> None:
@@ -28,7 +29,7 @@ def _serve(s: config.Settings, port: int, **options) -> None:
 
 
 @app.command()
-def queue(config_file: Path | None = CONFIG, port: int = PORT,  # noqa: PLR0913 - a Typer command: one parameter per option
+def queue(config_file: Path | None = CONFIG, port: int = PORT_OPTION,  # noqa: PLR0913 - a Typer command: one parameter per option
           host: str = typer.Option("127.0.0.1", "--host", help="Listen address. Anything but "
                                    "this machine (e.g. 0.0.0.0 for a team) needs team.reviewers and HTTPS."),
           tls_cert: Path | None = typer.Option(None, "--tls-cert", help="Serve HTTPS with this certificate."),
@@ -76,7 +77,7 @@ def _running(port: int) -> bool:
 def review(source: str | None = typer.Argument(None, help="Link to a CI run (GitHub, GitLab, Azure DevOps, Jenkins, CircleCI), or the downloaded tessella-db artifact. Omit to review what is already here."),
            case: str | None = typer.Option(None, "--case", help="Open this failure's card."),
            config_file: Path | None = CONFIG,
-           port: int = PORT,
+           port: int = PORT_OPTION,
            no_open: bool = typer.Option(False, "--no-open", help="Do not open the browser.")):
     """Bring a CI run's results here and open the review queue. After the download, everything works offline."""
     s = settings(config_file, models=False)
