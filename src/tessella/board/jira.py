@@ -1,4 +1,9 @@
-"""Jira: duplicate search before drafting, issue creation only on SDET approval."""
+"""Jira as the board: the calls Tessella makes to Jira's REST API.
+
+Filing an approved draft (linking the ticket already labelled for its failure instead of
+filing it twice), checking whether a ticket still exists, reading a ticket's status, and
+searching the project for possible duplicates. Read calls fail open: when Jira cannot be
+reached they answer "nothing known" and the run goes on."""
 
 from __future__ import annotations
 

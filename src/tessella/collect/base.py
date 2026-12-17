@@ -1,4 +1,8 @@
-"""Reader interface and dispatch. A new framework = one new reader module."""
+"""Reading reports: the interface every report reader follows, and the choice of reader.
+
+Each test framework's report format has its own reader module; `collect_cases` asks each
+reader whether it can read a path and lets the first one that can turn it into Cases. Support
+for a new framework is one new reader module added to the list here."""
 
 from __future__ import annotations
 

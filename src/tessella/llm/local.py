@@ -29,7 +29,8 @@ if TYPE_CHECKING:
 
 
 def _ok(r, model: ModelSettings) -> None:
-    """raise_for_status, except that a model the server does not have says so in plain words."""
+    """Raise on an error answer from the model server; a 404 for a model it does not have says so in
+    plain words."""
     if r.status_code == 404:
         raise RuntimeError(f"the model {model.name} is not on the model server at {base_url(model)}: "
                            "run tessella models pull")
@@ -57,7 +58,8 @@ def base_url(model: ModelSettings) -> str:
 
 
 def _ollama_messages(messages: list[dict]) -> list[dict]:
-    """OpenAI-style parts (text + data-URL images) to Ollama's {content, images: [base64]}."""
+    """Chat messages in the shape Ollama's own API wants: the text of each message as its content,
+    and its images as a separate list of base64 strings."""
     out = []
     for m in messages:
         content = m["content"]

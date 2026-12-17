@@ -1,4 +1,7 @@
-"""Environment pre-flight: one 'environment down' Case instead of 200 drafts."""
+"""Health checks before investigating: is the app under test up at all?
+
+When a health URL fails or its host has no address, every failure gets that as evidence and
+is judged an environment problem, instead of becoming one bug draft per failed test."""
 
 from __future__ import annotations
 

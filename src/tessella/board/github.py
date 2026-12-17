@@ -1,4 +1,4 @@
-"""GitHub Issues: issue creation only on SDET approval."""
+"""GitHub Issues as the board: a draft becomes an issue only when a reviewer approves it."""
 
 from __future__ import annotations
 

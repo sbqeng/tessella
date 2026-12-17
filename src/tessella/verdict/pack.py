@@ -181,7 +181,8 @@ def trim(text: str, limit: int) -> str:
 
 
 def _shares(case: Case, excerpts: list[str], room: int) -> list[int]:
-    """Water-filling by weight: short excerpts take what they need, the rest is split."""
+    """How many characters each excerpt may keep. Room is shared by weight; an excerpt shorter
+    than its share keeps all of it, and what it leaves over is shared again among the longer ones."""
     sizes = [len(x) for x in excerpts]
     weights = [WEIGHT.get(ev.kind, 1) for ev in case.evidence]
     shares = [0] * len(sizes)

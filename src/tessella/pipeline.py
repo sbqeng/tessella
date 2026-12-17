@@ -1,6 +1,10 @@
-"""The loop: collect -> cluster/recall -> investigate -> probe -> verdict -> draft.
+"""One triage, from the reports to ticket drafts.
 
-Each stage reads Cases and returns Cases. Evidence first, model last.
+The steps, in order: read the reports into Cases, group the cases that are the same failure,
+recall what the team already decided about each group, gather evidence for the rest (re-runs,
+logs, the test's source, the code diff), ask the model for a verdict that cites that evidence,
+and write a ticket draft where the verdict calls for one. Evidence is gathered before any model
+runs, so every verdict can be checked against it.
 """
 
 from __future__ import annotations

@@ -21,7 +21,9 @@ def _smaller(chunks: list[list[T]], still_fails: Callable[[list[T]], bool]) -> l
 
 
 def ddmin(items: Sequence[T], still_fails: Callable[[list[T]], bool]) -> list[T]:
-    """Zeller's ddmin: returns a 1-minimal subsequence for which still_fails is True."""
+    """The smallest part of `items` that still makes `still_fails` true, found by delta debugging:
+    try dropping chunks of items, keep any smaller set that still fails, and split into finer
+    chunks until no single item can be dropped."""
     current = list(items)
     parts = 2
     while len(current) >= 2:

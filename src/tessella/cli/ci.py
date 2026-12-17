@@ -54,7 +54,7 @@ def ci(reports: list[str] = typer.Argument(None), config_file: Path | None = CON
        minutes: float | None = typer.Option(None, "--minutes", help="Stop asking the model after this long (default: ci.max_minutes); the rest are reported as not judged."),
        digest: Path | None = typer.Option(None, "--digest", help="Also save the findings here, for tessella notify after the reports are uploaded."),
        model_failed: bool = typer.Option(False, "--model-failed", help="With --no-model: say the model could not be installed, rather than that this runner has none.")):
-    """Run triage (and later probe) in CI, print one summary and optionally comment it on the PR. Always exits 0."""
+    """Run triage in CI, print one summary and optionally comment it on the PR. Always exits 0."""
 
     def run() -> None:
         """Triage, print the summary, save the digest and post the comment."""

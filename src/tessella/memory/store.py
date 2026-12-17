@@ -1,4 +1,7 @@
-"""SQLite store for Cases and decisions. One local file; Postgres later for the team edition."""
+"""The store: one local SQLite file with everything Tessella keeps between runs.
+
+The cases with their evidence, verdicts and drafts, every reviewer decision, each run's
+counts, review timings, manual-investigation samples and ticket outcomes."""
 
 from __future__ import annotations
 

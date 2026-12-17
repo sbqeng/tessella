@@ -157,8 +157,9 @@ def allure_uid(case: Case) -> str | None:
 
 
 def allure_uids(single_file: str | None) -> dict[str, str]:
-    """Test name -> its id inside a single-file Allure report. Allure gives every test a new id
-    each time it generates a report, so the id has to come from the very file being linked."""
+    """Each test's name with its id inside a single-file Allure report. Allure gives every test a
+    new id each time it generates a report, so the id has to come from the very file being
+    linked."""
     if not single_file or not Path(single_file).is_file():
         return {}
     out: dict[str, str] = {}

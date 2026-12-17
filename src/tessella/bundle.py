@@ -62,9 +62,9 @@ def sha256(path: Path) -> str:
 # -- Ollama model files ----------------------------------------------------------------------
 
 def manifest_path(models_dir: Path, model: str) -> Path:
-    """Where Ollama keeps a model's manifest: qwen3.5:4b ->
-    manifests/registry.ollama.ai/library/qwen3.5/4b; user/m -> .../user/m/latest;
-    hf.co/org/m:q4 -> manifests/hf.co/org/m/q4."""
+    """Where Ollama keeps a model's manifest. qwen3.5:4b is at
+    manifests/registry.ollama.ai/library/qwen3.5/4b, a team model user/m at
+    manifests/registry.ollama.ai/user/m/latest, and hf.co/org/m:q4 at manifests/hf.co/org/m/q4."""
     name, _, tag = model.partition(":")
     if "/" in tag:  # a registry port, e.g. host:5000/m
         name, tag = model, ""

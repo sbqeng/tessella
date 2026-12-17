@@ -13,7 +13,8 @@ _WARMED_ROLES = ("reader", "vision")
 
 def judge(lead: Case, settings: Settings, use_model: bool, examples: str = "",
           rerun: bool = True) -> Verdict | None:
-    """Model evidence and the verdict: rules first, model last. Safe to run in parallel."""
+    """The verdict for one cluster: rules that need no model first, then the reader model. Safe to
+    run in parallel."""
     if use_model:
         vision_reading(lead, settings)
     verdict = agent.heuristic(lead)

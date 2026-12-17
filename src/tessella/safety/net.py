@@ -1,7 +1,8 @@
-"""The only HTTP client in Tessella. Enforces the network allowlist (deal-maker #1).
+"""The only HTTP client in Tessella, and the network allowlist it enforces.
 
-Every module that talks to the network (Jira, model server, logs, probe target)
-must get its client from here. Any host not on the allowlist is blocked and logged.
+Every module that talks to the network (Jira, GitHub, model servers, log servers) gets its
+client from here. A request to a host that is not in `network.allow` is refused and logged,
+so data cannot go anywhere the user did not name.
 """
 
 from __future__ import annotations

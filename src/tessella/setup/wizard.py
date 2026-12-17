@@ -1,5 +1,5 @@
-"""Interactive first-run setup: asks a short series of questions, writes tessella.yaml,
-and performs the installs/model pulls it decided are needed. Like `playwright install`."""
+"""`tessella init`: the first-run setup. It asks a few questions, writes tessella.yaml, then
+installs the extras and pulls the models the answers need."""
 
 from __future__ import annotations
 
@@ -34,7 +34,8 @@ def _install_extra(console: Console, extra: str) -> None:
 
 
 def _ask_model(console: Console, role: str, default_name: str = "qwen3.5:4b") -> tuple[dict, bool]:
-    """Returns (model settings dict, uses_local_ollama)."""
+    """Ask which model a role uses. Returns its settings for tessella.yaml, and whether it runs on a
+    local Ollama."""
     local = Confirm.ask(f"Run the {role} role locally with Ollama?", default=True)
     if local:
         scope = Prompt.ask(

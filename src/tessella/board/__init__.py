@@ -93,7 +93,7 @@ def _open_row(sig: str, lead: Case, matches: list[dict], before: str) -> Row:
 
 
 def classify(result) -> list[Row]:
-    """One Row per cluster. `result` needs `clusters`, `decisions` (signature -> the decision
+    """One Row per cluster. `result` needs `clusters`, `decisions` (for each signature, the decision
     that stands) and `jira_matches`: a RunResult, or the report's view of the store."""
     rows = []
     for sig, members in result.clusters.items():
