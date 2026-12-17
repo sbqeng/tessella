@@ -1,7 +1,6 @@
 """Jira: filing, linking by label, deleted tickets, duplicate search and the board check."""
 
 import json
-import json as _json
 from datetime import datetime
 
 import httpx
@@ -29,7 +28,8 @@ def _draft(signature="sig123"):
 
 @respx.mock
 def test_issue_exists_false_only_on_404():
-    """Issue exists false only on 404."""
+    """A ticket counts as deleted only when Jira answers 404; a server error keeps it, so nothing is
+    filed twice on doubt."""
     respx.get("https://x.atlassian.net/rest/api/2/issue/KAN-9").mock(return_value=httpx.Response(404))
     respx.get("https://x.atlassian.net/rest/api/2/issue/KAN-1").mock(
         return_value=httpx.Response(200, json={"key": "KAN-1"}))
@@ -41,7 +41,8 @@ def test_issue_exists_false_only_on_404():
 
 @respx.mock
 def test_find_by_signature_hit_and_miss():
-    """Find by signature hit and miss."""
+    """Searching Jira by a failure's signature label finds the ticket when there is one, finds
+    nothing when there is none, and does not search without a signature."""
     route = respx.get("https://x.atlassian.net/rest/api/3/search/jql")
     route.mock(return_value=httpx.Response(200, json={"issues": [{"key": "KAN-7"}]}))
     assert jira.find_by_signature(CFG, "sig123", ALLOW) == ("KAN-7", "https://x.atlassian.net/browse/KAN-7")
@@ -65,7 +66,8 @@ def test_lookups_fail_open_when_jira_cannot_be_reached(monkeypatch):
 
 @respx.mock
 def test_create_issue_links_to_existing_duplicate_instead_of_creating(monkeypatch):
-    """Create issue links to existing duplicate instead of creating."""
+    """Filing a failure that already has a labelled ticket in Jira links to that ticket instead of
+    creating a new one."""
     monkeypatch.setenv("JIRA_TOKEN", "faketoken")
     respx.get("https://x.atlassian.net/rest/api/3/search/jql").mock(
         return_value=httpx.Response(200, json={"issues": [{"key": "KAN-7"}]}))
@@ -78,7 +80,8 @@ def test_create_issue_links_to_existing_duplicate_instead_of_creating(monkeypatc
 
 @respx.mock
 def test_queue_reconciles_deleted_ticket(tmp_path, monkeypatch):
-    """Queue reconciles deleted ticket."""
+    """When a filed ticket was deleted in Jira, housekeeping forgets the decision, so the failure
+    returns to the queue for approval again."""
     monkeypatch.setenv("JIRA_TOKEN", "faketoken")
 
     db = str(tmp_path / "t.sqlite")
@@ -101,7 +104,7 @@ def test_queue_reconciles_deleted_ticket(tmp_path, monkeypatch):
 
 @respx.mock
 def test_create_issue_adds_signature_label_when_creating(monkeypatch):
-    """Create issue adds signature label when creating."""
+    """A new Jira ticket carries the `tessella` label and the label for its failure's signature."""
     monkeypatch.setenv("JIRA_TOKEN", "faketoken")
     respx.get("https://x.atlassian.net/rest/api/3/search/jql").mock(
         return_value=httpx.Response(200, json={"issues": []}))
@@ -110,13 +113,13 @@ def test_create_issue_adds_signature_label_when_creating(monkeypatch):
     key, url = jira.create_issue(CFG, _draft("abc"), ALLOW)
     assert key == "KAN-10"
     sent = post.calls.last.request
-    labels = _json.loads(sent.content)["fields"]["labels"]
+    labels = json.loads(sent.content)["fields"]["labels"]
     assert "tessella-abc" in labels and "tessella" in labels
 
 
 @respx.mock
 def test_create_or_link_says_whether_a_duplicate_was_avoided(monkeypatch):
-    """Create or link says whether a duplicate was avoided."""
+    """Filing says whether it linked an existing ticket or created a new one."""
     monkeypatch.setenv("JIRA_TOKEN", "faketoken")
     search = respx.get("https://x.atlassian.net/rest/api/3/search/jql")
     post = respx.post("https://x.atlassian.net/rest/api/2/issue").mock(
@@ -131,7 +134,8 @@ def test_create_or_link_says_whether_a_duplicate_was_avoided(monkeypatch):
 
 @respx.mock
 def test_ticket_status_reads_status_and_resolution_and_fails_open(monkeypatch):
-    """Ticket status reads status and resolution and fails open."""
+    """Reading a ticket's status and resolution only reads; a missing ticket, a login page instead
+    of JSON, or no token gives nothing."""
     monkeypatch.setenv("JIRA_TOKEN", "faketoken")
     route = respx.get("https://x.atlassian.net/rest/api/2/issue/KAN-7")
     route.mock(return_value=httpx.Response(200, json={"fields": {
@@ -169,7 +173,8 @@ def _search_reply(*issues):
 
 @respx.mock
 def test_search_text_queries_plain_words_and_fails_open(monkeypatch):
-    """Search text queries plain words and fails open."""
+    """Text search sends only plain words, so a quote cannot break the query, and gives nothing on a
+    server error, with no words or with no token."""
     monkeypatch.setenv("JIRA_TOKEN", "faketoken")
     route = respx.get("https://x.atlassian.net/rest/api/3/search/jql")
     route.mock(return_value=_search_reply(("KAN-3", "Discount code ignored at checkout")))
@@ -187,7 +192,8 @@ def test_search_text_queries_plain_words_and_fails_open(monkeypatch):
 
 @respx.mock
 def test_jira_duplicates_lists_near_matches_only(monkeypatch):
-    """Jira duplicates lists near matches only."""
+    """Duplicate search lists only tickets that read like the draft, and does not search when Jira
+    is not the board or the search is turned off."""
     monkeypatch.setenv("JIRA_TOKEN", "faketoken")
     respx.get("https://x.atlassian.net/rest/api/3/search/jql").mock(return_value=_search_reply(
         ("KAN-3", "Discount code ignored at checkout"),
@@ -205,7 +211,8 @@ def test_jira_duplicates_lists_near_matches_only(monkeypatch):
 
 @respx.mock
 def test_jira_duplicates_scores_with_the_embedder_when_configured(monkeypatch):
-    """Jira duplicates scores with the embedder when configured."""
+    """With an embedder configured, duplicate search ranks tickets by meaning, so a ticket worded
+    differently can still match."""
     monkeypatch.setenv("JIRA_TOKEN", "faketoken")
     respx.get("https://x.atlassian.net/rest/api/3/search/jql").mock(return_value=_search_reply(
         ("KAN-3", "Promo codes do nothing"), ("KAN-5", "Login button misaligned")))
@@ -218,7 +225,7 @@ def test_jira_duplicates_scores_with_the_embedder_when_configured(monkeypatch):
 
 
 def test_note_duplicates_adds_keys_and_body_lines():
-    """Note duplicates adds keys and body lines."""
+    """Possible duplicates are added to the draft's list and to its body."""
     draft = _case_with_draft().draft
     _note_duplicates(draft, [{"key": "KAN-3", "summary": "Discount ignored", "status": "To Do"}])
     assert draft.possible_duplicates == ["KAN-3"]
@@ -227,7 +234,8 @@ def test_note_duplicates_adds_keys_and_body_lines():
 
 @respx.mock
 def test_board_check_reads_only_and_names_the_problem(monkeypatch, tmp_path):
-    """Board check reads only and names the problem."""
+    """The board check names a missing token, then checks sign-in, project and issue type with reads
+    only, and files nothing."""
     settings = Settings(board="jira", jira=CFG, network={"allow": ALLOW},
                         storage={"path": str(tmp_path / "t.sqlite")})
     assert board_check.check(settings)[0].message == "the env var JIRA_TOKEN is not set"
@@ -246,7 +254,8 @@ def test_board_check_reads_only_and_names_the_problem(monkeypatch, tmp_path):
 
 @respx.mock
 def test_board_check_verifies_link_back_and_duplicate_search_per_filed_ticket(monkeypatch, tmp_path):
-    """Board check verifies link back and duplicate search per filed ticket."""
+    """For each filed ticket, the board check confirms the label finds it again and duplicate search
+    would list it."""
     monkeypatch.setenv("JIRA_TOKEN", "faketoken")
     db = str(tmp_path / "t.sqlite")
     store = Store(db)
@@ -272,7 +281,8 @@ def test_board_check_verifies_link_back_and_duplicate_search_per_filed_ticket(mo
 
 
 def test_a_filed_body_is_jira_wiki_markup_not_markdown():
-    """A filed body is Jira wiki markup not markdown."""
+    """The Markdown body is turned into Jira wiki markup (bold, code, lists), and code blocks are
+    left as they are."""
     body = ("**Description:** it broke at `cancel`\n\n**Steps to reproduce:**\n1. Pay\n2. Cancel\n\n"
             "- a note\n```diff\n**not bold** in code\n1. not a list\n```\n_Drafted by Tessella._")
     assert jira.wiki(body).splitlines() == [
@@ -282,7 +292,7 @@ def test_a_filed_body_is_jira_wiki_markup_not_markdown():
 
 @respx.mock
 def test_create_issue_sends_wiki_markup(monkeypatch):
-    """Create issue sends wiki markup."""
+    """Filing sends the body to Jira as wiki markup."""
     monkeypatch.setenv("JIRA_TOKEN", "faketoken")
     respx.get("https://x.atlassian.net/rest/api/3/search/jql").mock(return_value=httpx.Response(200, json={"issues": []}))
     post = respx.post("https://x.atlassian.net/rest/api/2/issue").mock(

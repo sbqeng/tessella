@@ -62,7 +62,8 @@ FIELDS = json.dumps({"actual_result": "500", "expected_result": "200 and a refun
 # --- direct local client --------------------------------------------------------------
 
 def test_ollama_request_carries_schema_options_and_images(tmp_path):
-    """Ollama request carries schema options and images."""
+    """A chat request to Ollama carries the reply schema, the context size, the thinking switch,
+    keep-alive and the images, and the reply's token counts are added up."""
     ms = ModelSettings(provider="ollama_chat", name="m", base_url=OLLAMA, num_ctx=8192,
                        think=False)
     messages = [{"role": "system", "content": "sys"},
@@ -82,7 +83,8 @@ def test_ollama_request_carries_schema_options_and_images(tmp_path):
 
 
 def test_other_local_servers_get_the_schema_as_response_format():
-    """Other local servers get the schema as response format."""
+    """Local servers that speak the OpenAI format (LM Studio and the like) get the reply schema as
+    `response_format`."""
     ms = ModelSettings(provider="lm_studio", name="m", base_url="http://localhost:1234/v1")
     with respx.mock:
         route = respx.post("http://localhost:1234/v1/chat/completions").mock(
@@ -94,14 +96,15 @@ def test_other_local_servers_get_the_schema_as_response_format():
 
 
 def test_local_calls_go_through_the_allowlist():
-    """Local calls go through the allowlist."""
+    """A local model on a host that is not in network.allow is refused."""
     ms = ModelSettings(provider="ollama_chat", name="m", base_url="http://10.1.2.3:11434")
     with pytest.raises(Exception, match="not in network.allow"):
         local_llm.chat(ms, local_llm.Chat([]), ["localhost:11434"])
 
 
 def test_local_roles_never_import_litellm(tmp_path, monkeypatch):
-    """Local roles never import LiteLLM."""
+    """A call to a local model works even when LiteLLM cannot be imported: local roles never go
+    through it."""
     monkeypatch.setitem(sys.modules, "litellm", None)  # importing it would now fail
     monkeypatch.setattr(local_llm, "chat", lambda *a, **k: ("hi", 1))
     assert llm.complete("reader", _settings(tmp_path), llm.Prompt("s", "u", [])) == ("hi", 1)
@@ -110,7 +113,8 @@ def test_local_roles_never_import_litellm(tmp_path, monkeypatch):
 # --- schema, repair and coercion ------------------------------------------------------
 
 def test_invalid_reply_is_retried_once_with_the_error(tmp_path, monkeypatch):
-    """Invalid reply is retried once with the error."""
+    """A reply that is not valid JSON is retried once, showing the model its own reply and what was
+    wrong with it."""
     call, sent = _replies("not json at all", CLASSIFIED)
     monkeypatch.setattr(llm, "_ask_model", call)
     reply, _raw, tokens = llm.complete_json("reader", _settings(tmp_path), llm.Prompt("s", "u", []),
@@ -123,7 +127,7 @@ def test_invalid_reply_is_retried_once_with_the_error(tmp_path, monkeypatch):
 
 
 def test_two_bad_replies_give_none(tmp_path, monkeypatch):
-    """Two bad replies give none."""
+    """After two invalid replies the call gives up and returns no reply."""
     call, _ = _replies("nope", "still nope")
     monkeypatch.setattr(llm, "_ask_model", call)
     assert llm.complete_json("reader", _settings(tmp_path), llm.Prompt("s", "u", []),
@@ -131,7 +135,8 @@ def test_two_bad_replies_give_none(tmp_path, monkeypatch):
 
 
 def test_coerce_repairs_small_model_habits():
-    """Coerce repairs small model habits."""
+    """Common small-model slips are repaired before checking the reply: 'Product Bug' as a category,
+    '85%' as a confidence, '[0]' as an evidence number, and steps as a list."""
     fixed = prompts.coerce({"category": "Product Bug", "confidence": "85%",
                             "evidence_used": ["[0]", "evidence 2"],
                             "steps_to_reproduce": ["Open the cart", "Pay"]})
@@ -141,7 +146,7 @@ def test_coerce_repairs_small_model_habits():
 
 
 def test_schemas_have_no_refs_so_every_server_can_enforce_them():
-    """Schemas have no refs so every server can enforce them."""
+    """The reply schemas have no `$defs` references, so every local server can enforce them."""
     for model in (prompts.Classification, prompts.TicketFields, prompts.FullVerdict):
         assert "$defs" not in json.dumps(model.model_json_schema())
 
@@ -149,7 +154,8 @@ def test_schemas_have_no_refs_so_every_server_can_enforce_them():
 # --- two-step verdicts ----------------------------------------------------------------
 
 def test_two_step_classifies_then_writes_the_ticket(tmp_path, monkeypatch):
-    """Two step classifies then writes the ticket."""
+    """The two-step verdict first asks only for the category, then asks for the ticket fields,
+    telling the model the diagnosis it gave."""
     call, sent = _replies(CLASSIFIED, FIELDS)
     monkeypatch.setattr(llm, "_ask_model", call)
     v = agent.decide(_case(), _settings(tmp_path))
@@ -161,7 +167,7 @@ def test_two_step_classifies_then_writes_the_ticket(tmp_path, monkeypatch):
 
 
 def test_no_ticket_call_for_flaky_or_unknown(tmp_path, monkeypatch):
-    """No ticket call for flaky or unknown."""
+    """No ticket fields are asked for a failure that gets no draft, such as an environment problem."""
     call, sent = _replies(json.dumps({"category": "environment", "confidence": 0.95,
                                       "root_cause": "DNS down", "evidence_used": [0]}))
     monkeypatch.setattr(llm, "_ask_model", call)
@@ -170,7 +176,7 @@ def test_no_ticket_call_for_flaky_or_unknown(tmp_path, monkeypatch):
 
 
 def test_one_step_asks_for_everything_at_once(tmp_path, monkeypatch):
-    """One step asks for everything at once."""
+    """With two_step off, one call asks for the category and all ticket fields together."""
     combined = {**json.loads(CLASSIFIED), **json.loads(FIELDS)}
     call, sent = _replies(json.dumps(combined))
     monkeypatch.setattr(llm, "_ask_model", call)
@@ -187,7 +193,8 @@ def _verdict(category, confidence):
 
 
 def test_borderline_verdict_is_voted_and_agreement_lifts_it(tmp_path, monkeypatch):
-    """Borderline verdict is voted and agreement lifts it."""
+    """A verdict near the confidence threshold is asked twice more at a higher temperature; when all
+    three agree, the confidence goes up."""
     call, sent = _replies(_verdict("test_bug", 0.55), _verdict("test_bug", 0.6),
                           _verdict("test_bug", 0.5), FIELDS)
     monkeypatch.setattr(llm, "_ask_model", call)
@@ -199,7 +206,7 @@ def test_borderline_verdict_is_voted_and_agreement_lifts_it(tmp_path, monkeypatc
 
 
 def test_split_vote_stays_below_the_threshold(tmp_path, monkeypatch):
-    """Split vote stays below the threshold."""
+    """When the three votes disagree, the verdict is unknown and the agreement is one in three."""
     call, _ = _replies(_verdict("test_bug", 0.6), _verdict("product_bug", 0.6),
                        _verdict("flaky", 0.6))
     monkeypatch.setattr(llm, "_ask_model", call)
@@ -208,7 +215,7 @@ def test_split_vote_stays_below_the_threshold(tmp_path, monkeypatch):
 
 
 def test_confident_verdict_is_not_voted(tmp_path, monkeypatch):
-    """Confident verdict is not voted."""
+    """A confident verdict is not voted on: no call is made at a higher temperature."""
     call, sent = _replies(CLASSIFIED, FIELDS)
     monkeypatch.setattr(llm, "_ask_model", call)
     agent.decide(_case(), _settings(tmp_path))
@@ -218,7 +225,8 @@ def test_confident_verdict_is_not_voted(tmp_path, monkeypatch):
 # --- reply cache ----------------------------------------------------------------------
 
 def test_same_prompt_is_answered_from_the_cache(tmp_path, monkeypatch):
-    """Same prompt is answered from the cache."""
+    """The same prompt is answered from the reply cache: no second call, no tokens counted, and
+    nothing new in the audit log."""
     call, sent = _replies("first")
     monkeypatch.setattr(llm, "_ask_model", call)
     s = _settings(tmp_path)
@@ -230,7 +238,8 @@ def test_same_prompt_is_answered_from_the_cache(tmp_path, monkeypatch):
 
 
 def test_sampled_calls_and_disabled_cache_always_call(tmp_path, monkeypatch):
-    """Sampled calls and disabled cache always call."""
+    """Calls at a temperature above zero, and every call with the cache turned off, always reach the
+    model."""
     call, sent = _replies("a", "b", "c", "d")
     monkeypatch.setattr(llm, "_ask_model", call)
     s = _settings(tmp_path)
@@ -245,7 +254,8 @@ def test_sampled_calls_and_disabled_cache_always_call(tmp_path, monkeypatch):
 # --- evidence pack and test source ----------------------------------------------------
 
 def test_pack_keeps_every_number_and_fits_the_budget():
-    """Pack keeps every number and fits the budget."""
+    """The evidence pack fits the budget by cutting the middle of long excerpts, keeps every
+    evidence number, and keeps short important excerpts whole."""
     long_log = "\n".join(f"{'abcdefg'[i % 7]} log line {i}" for i in range(3000))  # no folding
     case = _case()
     case.evidence.append(Evidence(kind=EvidenceKind.log, summary="many lines", excerpt=long_log))
@@ -258,13 +268,14 @@ def test_pack_keeps_every_number_and_fits_the_budget():
 
 
 def test_budget_follows_num_ctx():
-    """Budget follows num ctx."""
+    """A model with a larger context window gets more evidence."""
     big = ModelSettings(num_ctx=8192, max_evidence_tokens=None)
     assert pack.budget_chars(big) > pack.budget_chars(ModelSettings(max_evidence_tokens=None))
 
 
 def test_max_evidence_tokens_caps_the_budget():
-    """Max evidence tokens caps the budget."""
+    """max_evidence_tokens caps the evidence budget even for a large context window, and the pack
+    respects it."""
     assert pack.budget_chars(ModelSettings(num_ctx=32768)) == int(3000 * pack.CHARS_PER_TOKEN)
     assert pack.budget_chars(ModelSettings()) == int((4096 - 1200) * 3.5)  # context is smaller
     old = max(2000, int((32768 - pack.RESERVED_TOKENS) * pack.CHARS_PER_TOKEN))
@@ -277,7 +288,8 @@ def test_max_evidence_tokens_caps_the_budget():
 
 
 def test_fold_identical_and_volatile_lines():
-    """Fold identical and volatile lines."""
+    """Repeated log lines, and lines that differ only in times and ids, are folded into one line
+    with a count; repeats that are not next to each other stay."""
     text = (
         "ERROR db down\n"
         "ERROR db down\n"
@@ -313,7 +325,8 @@ json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)"""
 
 
 def test_python_traceback_keeps_user_frames_and_error():
-    """Python traceback keeps user frames and error."""
+    """A Python traceback keeps the project's own frames, the last frames and the error, and
+    replaces runs of library frames with a count."""
     out = pack.shorten_traces(PY_TB).split("\n")
     assert out == [
         "Traceback (most recent call last):",
@@ -331,7 +344,8 @@ def test_python_traceback_keeps_user_frames_and_error():
 
 
 def test_js_stack_keeps_user_frames_and_error():
-    """Js stack keeps user frames and error."""
+    """A JavaScript stack keeps the error and the project's own frames, and replaces runs of
+    node_modules frames with a count."""
     stack = (
         "TypeError: Cannot read properties of undefined (reading 'id')\n"
         "    at renderCart (/app/src/cart.js:22:15)\n"
@@ -354,7 +368,8 @@ def test_js_stack_keeps_user_frames_and_error():
 
 
 def test_java_stack_drops_library_frames():
-    """Java stack drops library frames."""
+    """A Java stack keeps the error and the project's frames and replaces runs of library frames
+    with a count."""
     stack = (
         "java.lang.AssertionError: expected 200\n"
         "\tat org.junit.Assert.fail(Assert.java:89)\n"
@@ -369,7 +384,8 @@ def test_java_stack_drops_library_frames():
 
 
 def test_lean_pack_keeps_numbering_and_leaves_test_source_alone():
-    """Lean pack keeps numbering and leaves test source alone."""
+    """Folding and stack shortening keep every evidence number and leave the test's own source
+    exactly as it is."""
     case = _case()
     source = "  1 | x = 1\n  2 | x = 1\n> 3 | assert x == 2"
     case.evidence.append(Evidence(kind=EvidenceKind.test_source, summary="src", excerpt=source))
@@ -384,7 +400,8 @@ def test_lean_pack_keeps_numbering_and_leaves_test_source_alone():
 
 
 def test_test_source_shows_the_failing_line(tmp_path):
-    """Test source shows the failing line."""
+    """The test source evidence shows the failing line, marked, with the lines around it, found from
+    the stack."""
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_pay.py").write_text(
         "def test_pay(page):\n    page.goto('/cart')\n    page.click('#pay')\n    assert ok\n")
@@ -397,7 +414,7 @@ def test_test_source_shows_the_failing_line(tmp_path):
 
 
 def test_test_source_never_reads_outside_the_repo(tmp_path):
-    """Test source never reads outside the repo."""
+    """A test id pointing outside the repository (`../`) reads nothing."""
     (tmp_path / "secret.py").write_text("x = 1\n")
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -406,7 +423,8 @@ def test_test_source_never_reads_outside_the_repo(tmp_path):
 
 
 def test_reader_declares_the_test_file_when_it_sends_it(tmp_path, monkeypatch):
-    """Reader declares the test file when it sends it."""
+    """When the evidence includes the test's source, the call declares the failing test file as data
+    sent, for the data policy and the audit log."""
     call, _ = _replies(CLASSIFIED, FIELDS)
     monkeypatch.setattr(llm, "_ask_model", call)
     case = _case()
@@ -419,7 +437,8 @@ def test_reader_declares_the_test_file_when_it_sends_it(tmp_path, monkeypatch):
 # --- vision ---------------------------------------------------------------------------
 
 def test_vision_images_are_scaled_and_the_changed_region_cropped(tmp_path):
-    """Vision images are scaled and the changed region cropped."""
+    """A screenshot is scaled down for the vision model, and the changed region is sent as a second,
+    close-up image."""
     shot = tmp_path / "shot.png"
     Image.new("RGB", (3000, 2000), "white").save(shot)
     paths = vision.prepare(str(shot), 1024, box=(100, 100, 400, 300), out_dir=tmp_path / "v")

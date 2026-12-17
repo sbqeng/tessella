@@ -17,7 +17,7 @@ def _flow():
 
 
 def test_linker_turns_ids_into_variables():
-    """Linker turns ids into variables."""
+    """An id returned by one request and used by a later one becomes a named variable in the flow."""
     f = link(_flow())
     assert f.variables == {"id": "step0:$.data.id"}
     assert "{{id}}" in f.steps[1].url
@@ -25,14 +25,15 @@ def test_linker_turns_ids_into_variables():
 
 
 def test_mutations_cover_identity_order_and_concurrency():
-    """Mutations cover identity order and concurrency."""
+    """The planned mutations cover every family asked for: boundaries, types, identity, order and
+    concurrency."""
     kinds = {m.mutator.split(".")[0] for m in all_mutations(
         _flow(), ["boundaries", "types", "identity", "order", "concurrency"], ["user_b"])}
     assert {"boundaries", "types", "identity", "order", "concurrency"} <= kinds
 
 
 def test_ddmin_finds_minimal_failing_steps():
-    """Ddmin finds minimal failing steps."""
+    """Delta debugging finds the smallest set of steps that still shows the bug."""
     steps = list(range(40))
     # the bug needs steps 3, 17 and 31 together
     minimal = ddmin(steps, lambda s: {3, 17, 31} <= set(s))

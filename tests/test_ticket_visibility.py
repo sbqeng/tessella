@@ -58,7 +58,8 @@ def _decide_one(tmp_path) -> Case:
 
 
 def test_triage_table_shows_the_recalled_ticket_and_lists_keys_in_the_header(tmp_path, monkeypatch):
-    """Triage table shows the recalled ticket and lists keys in the header."""
+    """After a failure is approved, the next triage's table shows its ticket and date, lists the
+    ticket in the header and says how to forget it."""
     first = _triage(tmp_path, monkeypatch)
     assert "0 already decided)" in first and "→ queue" in first
     _decide_one(tmp_path)
@@ -69,7 +70,8 @@ def test_triage_table_shows_the_recalled_ticket_and_lists_keys_in_the_header(tmp
 
 
 def test_triage_json_carries_each_decision_and_ticket(tmp_path, monkeypatch):
-    """Triage JSON carries each decision and ticket."""
+    """`triage --json` gives each group's decision, ticket, who decided and when, and how many were
+    already decided."""
     _triage(tmp_path, monkeypatch)
     case = _decide_one(tmp_path)
     data = json.loads(_triage(tmp_path, monkeypatch, "--json"))
@@ -85,7 +87,8 @@ def test_triage_json_carries_each_decision_and_ticket(tmp_path, monkeypatch):
 
 
 def test_ticket_cell_links_the_key_and_explains_rejections():
-    """Ticket cell links the key and explains rejections."""
+    """The triage table's ticket cell links the ticket for an approval, gives the reason for a
+    rejection, and says '→ queue' for a failure not decided yet."""
     lead = Case(id="c", origin=Origin.test_failure, title="t", signature="s")
     approved = ticket_cell(lead, Decision(action=Action.approve, by="a", at=datetime(2026, 10, 18),
                                            ticket_key="KAN-7", ticket_url="https://j/KAN-7"))
@@ -105,7 +108,7 @@ def _queue(tmp_path):
 
 
 def test_queue_recently_decided_shows_test_ticket_and_who(tmp_path):
-    """Queue recently decided shows test ticket and who."""
+    """The dashboard shows each decided failure with its test, ticket link and who decided."""
     store = Store(tmp_path / "t.sqlite")
     case = Case(id="c1", origin=Origin.test_failure, title="test_cancel",
                 test_id="tests/test_orders.py::test_cancel", message="AssertionError: status 500",
@@ -131,7 +134,7 @@ def test_queue_recently_decided_shows_test_ticket_and_who(tmp_path):
 
 
 def test_queue_says_nothing_about_matches_while_cases_are_open(tmp_path):
-    """Queue says nothing about matches while cases are open."""
+    """While failures are still open, the dashboard does not claim they match earlier decisions."""
     store = Store(tmp_path / "t.sqlite")
     store.save_case(Case(id="c1", origin=Origin.test_failure, title="t", signature="s1"))
     store.record_run(RunRecord(failures=1, clusters=1, recalled=0, drafted=0, detail={"s1": 1}))
@@ -139,7 +142,8 @@ def test_queue_says_nothing_about_matches_while_cases_are_open(tmp_path):
 
 
 def test_queue_serves_the_allure_report_and_links_each_failure_to_it(tmp_path, monkeypatch):
-    """Queue serves the Allure report and links each failure to it."""
+    """The dashboard serves the Allure report folder from inputs.reports and links each failure to
+    its test there, and serves nothing outside that folder."""
     monkeypatch.chdir(tmp_path)
     report = tmp_path / "reports" / "allure-report"
     (report / "data" / "test-cases").mkdir(parents=True)
@@ -160,7 +164,8 @@ def test_queue_serves_the_allure_report_and_links_each_failure_to_it(tmp_path, m
 
 
 def test_a_test_that_failed_another_way_is_listed_once(tmp_path):
-    """A test that failed another way is listed once."""
+    """A test that failed a new way after an earlier decision is shown as open, not also under
+    recently decided."""
     store = Store(tmp_path / "t.sqlite")
     old = Case(id="c1", origin=Origin.test_failure, title="test_slow", signature="old")
     store.save_case(old)
@@ -171,7 +176,7 @@ def test_a_test_that_failed_another_way_is_listed_once(tmp_path):
 
 
 def test_decided_failures_link_to_allure_too(tmp_path, monkeypatch):
-    """Decided failures link to Allure too."""
+    """Decided failures also link to their test in the Allure report."""
     monkeypatch.chdir(tmp_path)
     report = tmp_path / "reports" / "allure-report"
     (report / "data" / "test-cases").mkdir(parents=True)
@@ -190,7 +195,8 @@ def test_decided_failures_link_to_allure_too(tmp_path, monkeypatch):
 
 
 def test_queue_lists_bug_drafts_first(tmp_path):
-    """Queue lists bug drafts first."""
+    """The dashboard lists product bug drafts first, then test bug drafts, then failures with no
+    draft."""
     store = Store(tmp_path / "t.sqlite")
     def case(i, category, draft):
         """A judged failure of this category, with or without a draft."""

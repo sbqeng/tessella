@@ -49,13 +49,14 @@ def _fake_call(sent):
 
 
 def test_old_single_model_config_becomes_reader():
-    """Old single model config becomes reader."""
+    """An old config with one `model:` section still works: that model becomes the reader."""
     s = Settings.model_validate({"model": {"provider": "ollama", "name": "m1"}})
     assert s.models.reader.name == "m1" and s.model.name == "m1"
 
 
 def test_cloud_reader_cannot_receive_log_excerpts(tmp_path, monkeypatch):
-    """Cloud reader cannot receive log excerpts."""
+    """A cloud reader is refused log excerpts by the default data policy: the verdict is unknown
+    with the reason, and nothing is sent."""
     s = _settings(tmp_path, reader=_cloud())
     s.network.allow.append("api.anthropic.com")
     sent = []
@@ -66,14 +67,14 @@ def test_cloud_reader_cannot_receive_log_excerpts(tmp_path, monkeypatch):
 
 
 def test_cloud_host_must_be_on_the_allowlist(tmp_path):
-    """Cloud host must be on the allowlist."""
+    """A cloud model whose host is not in network.allow is refused."""
     s = _settings(tmp_path, fixer=_cloud())
     with pytest.raises(PolicyViolation):
         llm.authorize_call("fixer", s, [DataClass.redacted_summary])
 
 
 def test_approval_is_required_when_configured(tmp_path):
-    """Approval is required when configured."""
+    """A role set to approve each call is refused unless a person approves the call."""
     s = _settings(tmp_path, fixer=_cloud(approve_each_call=True))
     s.network.allow.append("api.anthropic.com")
     with pytest.raises(PolicyViolation):
@@ -105,7 +106,7 @@ def test_local_reads_cloud_writes(tmp_path, monkeypatch):
 
 
 def test_screenshots_never_go_to_a_cloud_model(tmp_path):
-    """Screenshots never go to a cloud model."""
+    """Screenshots are never sent to a cloud model."""
     s = _settings(tmp_path, vision=_cloud())
     s.network.allow.append("api.anthropic.com")
     with pytest.raises(PolicyViolation):
@@ -113,7 +114,7 @@ def test_screenshots_never_go_to_a_cloud_model(tmp_path):
 
 
 def test_local_vision_model_receives_the_image(tmp_path, monkeypatch):
-    """Local vision model receives the image."""
+    """A local vision model receives the screenshot as a base64 image in the message."""
     shot = tmp_path / "shot.png"
     shot.write_bytes(b"\x89PNG fake")
     s = _settings(tmp_path, vision=ModelSettings(provider="ollama", name="vis"))
@@ -126,7 +127,8 @@ def test_local_vision_model_receives_the_image(tmp_path, monkeypatch):
 
 
 def test_ollama_options_are_passed_only_to_ollama():
-    """Ollama options are passed only to Ollama."""
+    """Ollama's own options (thinking, context size) are passed only to Ollama models, not to cloud
+    models."""
     local = ModelSettings(provider="ollama_chat", name="qwen3.5:4b", think=False, num_ctx=8192)
     opts = llm.litellm_options(local)
     assert opts["model"] == "ollama_chat/qwen3.5:4b"
@@ -136,14 +138,15 @@ def test_ollama_options_are_passed_only_to_ollama():
 
 
 def test_defaults_fit_a_cpu_laptop():
-    """Defaults fit a CPU laptop."""
+    """The default model is small and local, with a few investigation steps, and leaves thinking to
+    the model's own default."""
     ms = ModelSettings()
     assert ms.name == "qwen3.5:4b" and not ms.is_cloud and ms.max_steps_per_cluster == 4
     assert "think" not in llm.litellm_options(ms)  # unset means the model's own default
 
 
 def test_thinking_block_is_removed_from_replies():
-    """Thinking block is removed from replies."""
+    """A <think> block is removed from a reply; a reply without one is left as it is."""
     assert thinking.strip_thinking("<think>long reasoning\nmore</think>\n{\"category\": \"test_bug\"}") \
         == '{"category": "test_bug"}'
     assert thinking.strip_thinking("plain answer") == "plain answer"

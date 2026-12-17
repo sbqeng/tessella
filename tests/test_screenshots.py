@@ -20,7 +20,8 @@ PNG_1PX = base64.b64decode(
 
 
 def test_allure_finds_screenshots_in_nested_steps(tmp_path):
-    """Allure finds screenshots in nested steps."""
+    """Screenshots attached inside Allure test steps are found; other attachments such as logs are
+    not."""
     (tmp_path / "data" / "attachments").mkdir(parents=True)
     (tmp_path / "data" / "attachments" / "shot.png").write_bytes(PNG_1PX)
     tc = tmp_path / "data" / "test-cases"
@@ -37,7 +38,7 @@ def test_allure_finds_screenshots_in_nested_steps(tmp_path):
 
 
 def test_playwright_html_report_screenshots(tmp_path):
-    """Playwright HTML report screenshots."""
+    """Screenshots in a Playwright HTML report (its data embedded as a zip in the page) are found."""
     (tmp_path / "data").mkdir()
     (tmp_path / "data" / "abc.png").write_bytes(PNG_1PX)
     buf = io.BytesIO()
@@ -57,7 +58,7 @@ def test_playwright_html_report_screenshots(tmp_path):
 
 
 def test_pytest_html_embedded_screenshot_is_written_out(tmp_path, monkeypatch):
-    """Pytest HTML embedded screenshot is written out."""
+    """A screenshot embedded in a pytest-html report is written out as a file the failure points to."""
     monkeypatch.chdir(tmp_path)
     blob = {"tests": {"tests/test_ui.py::test_pay": [{
         "result": "Failed", "log": "E   AssertionError: not paid",
@@ -72,7 +73,8 @@ def test_pytest_html_embedded_screenshot_is_written_out(tmp_path, monkeypatch):
 
 
 def test_visual_diff_finds_the_changed_region(tmp_path):
-    """Visual diff finds the changed region."""
+    """The visual diff finds where two screenshots differ and saves an image with that region
+    outlined; identical screenshots are reported as not visual."""
     green = tmp_path / "green.png"
     red = tmp_path / "red.png"
     Image.new("RGB", (200, 100), "white").save(green)
@@ -90,7 +92,7 @@ def test_visual_diff_finds_the_changed_region(tmp_path):
 
 
 def test_ticket_lists_screenshots():
-    """Ticket lists screenshots."""
+    """A ticket draft lists the failure's screenshots and the diff image."""
     case = Case(id="c", origin=Origin.test_failure, title="t", message="boom",
                 screenshots=["shots/fail.png"],
                 evidence=[Evidence(kind=EvidenceKind.visual_diff, summary="3% changed",

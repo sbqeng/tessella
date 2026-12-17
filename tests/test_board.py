@@ -40,7 +40,8 @@ def _filed(key):
 
 
 def test_five_bugs_three_known_two_new():
-    """Five bugs three known two new."""
+    """Three failures already on the board and two new ones give the right status per group and a
+    headline that names the tickets."""
     result = RunResult(clusters={s: [_case(s)] for s in ("a", "b", "c", "d", "e")},
                        decisions={"a": _filed("KAN-7"), "b": _filed("KAN-8"), "c": _filed("KAN-9")})
     rows = {r.signature: r for r in board.classify(result)}
@@ -52,7 +53,8 @@ def test_five_bugs_three_known_two_new():
 
 
 def test_near_duplicate_and_not_filed_and_no_ticket():
-    """Near duplicate and not filed and no ticket."""
+    """A near duplicate is 'probably on the board', a flaky failure is the reviewer's call, an
+    approval with no board is decided with a note saying so, and an unjudged failure is pending."""
     result = RunResult(
         clusters={"n": [_case("n")], "f": [_case("f", Category.flaky, draft=False)],
                   "r": [_case("r", draft=False)], "p": [Case(id="p", origin=Origin.test_failure,
@@ -71,7 +73,8 @@ def test_near_duplicate_and_not_filed_and_no_ticket():
 
 
 def test_an_approval_that_filed_nothing_is_judged_again_once_a_board_exists():
-    """An approval that filed nothing is judged again once a board exists."""
+    """An approval that filed nothing is reopened once a board is set up (a filed approval or a
+    rejection is not), and the note says what happened before."""
     nothing = Decision(action=Action.approve, by="sdet", at=datetime(2026, 10, 18))
     filed = _filed("KAN-7")
     rejected = Decision(action=Action.reject, by="sdet", at=datetime(2026, 10, 18))
@@ -109,7 +112,8 @@ def test_a_test_that_fails_differently_is_a_new_question(tmp_path):
 
 
 def test_a_recalled_failure_from_a_moved_test_keeps_its_verdict(tmp_path):
-    """A recalled failure from a moved test keeps its verdict."""
+    """A failure is found by its signature even when the test moved and got a new id, with its
+    verdict."""
     store = Store(str(tmp_path / "t.sqlite"))
     old = _case("oldid")
     old.signature = "sig"
@@ -120,7 +124,8 @@ def test_a_recalled_failure_from_a_moved_test_keeps_its_verdict(tmp_path):
 
 
 def test_a_measured_time_does_not_change_the_failures_identity():
-    """A measured time does not change the failures identity."""
+    """Measured times in a message do not change the failure's identity, but a configured timeout
+    does."""
     a = normalize("AssertionError: recommendations took 1.15s, budget is 0.80s")
     assert a == normalize("AssertionError: recommendations took 0.91s, budget is 0.80s")
     assert normalize("took 812ms") == normalize("took 95ms")
@@ -129,7 +134,8 @@ def test_a_measured_time_does_not_change_the_failures_identity():
 
 
 def test_screenshots_survive_the_report_being_rebuilt(tmp_path):
-    """Screenshots survive the report being rebuilt."""
+    """Screenshots are copied next to the store, so they survive the report folder being rebuilt; a
+    file already missing is left as it was."""
     shot = tmp_path / "report" / "a.png"
     shot.parent.mkdir()
     shot.write_bytes(b"png")

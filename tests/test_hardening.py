@@ -30,7 +30,8 @@ def _case(title="tests/test_pay.py::test_pay", test_id=""):
 # --- loopback allowlist ---------------------------------------------------------------
 
 def test_loopback_spellings_are_one_host():
-    """Loopback spellings are one host."""
+    """localhost, 127.0.0.1 and ::1 are one host for network.allow, but the port must still match
+    and other hosts are not covered."""
     assert net.is_allowed("http://127.0.0.1:11435", ["localhost:11435"])
     assert net.is_allowed("http://localhost:11435", ["127.0.0.1:11435"])
     assert net.is_allowed("http://[::1]:11435", ["localhost:11435"])
@@ -39,7 +40,8 @@ def test_loopback_spellings_are_one_host():
 
 
 def test_init_style_config_lets_the_reader_through(tmp_path):
-    """Init style config lets the reader through."""
+    """The config `tessella init` writes (server at 127.0.0.1, allowlist entry for localhost) lets
+    the reader through the policy check."""
     s = Settings.model_validate({
         "models": {"reader": {"provider": "ollama_chat", "name": "m",
                               "base_url": "http://127.0.0.1:11435"}},
@@ -52,14 +54,15 @@ def test_init_style_config_lets_the_reader_through(tmp_path):
 # --- re-run ids -----------------------------------------------------------------------
 
 def test_reader_id_wins_and_path_titles_are_used_as_is(tmp_path):
-    """Reader id wins and path titles are used as is."""
+    """The test id the report reader set is used to re-run the test; titles that are already a path
+    and test name are used as they are."""
     assert rerun.test_id_for(_case(test_id="tests/a.py::t[chromium]")) == "tests/a.py::t[chromium]"
     assert rerun.test_id_for(_case("tests/a.py::t")) == "tests/a.py::t"
     assert rerun.test_id_for(_case("e2e/cart.spec.ts:12")) == "e2e/cart.spec.ts:12"
 
 
 def test_junit_dotted_title_maps_to_the_file_and_class(tmp_path):
-    """JUnit dotted title maps to the file and class."""
+    """A JUnit title with dots is turned into the test file, class and test that pytest can run."""
     (tmp_path / "tests" / "api").mkdir(parents=True)
     (tmp_path / "tests" / "api" / "test_orders.py").write_text("")
     case = _case("tests.api.test_orders.TestCancel::test_refund")
@@ -67,13 +70,15 @@ def test_junit_dotted_title_maps_to_the_file_and_class(tmp_path):
 
 
 def test_title_with_no_runnable_id_is_not_rerun():
-    """Title with no runnable id is not rerun."""
+    """A title with no id a test runner understands is reported as not re-run, never as a consistent
+    failure."""
     ev = rerun.rerun(_case("Checkout > pays with a card"), "pytest {test_id} -q")
     assert ev.summary.startswith("Not re-run") and "consistent" not in ev.summary
 
 
 def test_command_that_never_ran_the_test_is_not_a_consistent_failure(tmp_path):
-    """Command that never ran the test is not a consistent failure."""
+    """A re-run whose command could not start, failed with a usage error, or ran no tests is
+    reported as could not re-run, never as a consistent failure."""
     missing = rerun.rerun(_case(), "no-such-binary-xyz {test_id}", attempts=1)
     assert missing.summary.startswith("Could not re-run") and "could not start" in missing.summary
     fake = tmp_path / "pytest"  # exit code 4 = usage error, e.g. a node id that doesn't exist
@@ -87,14 +92,14 @@ def test_command_that_never_ran_the_test_is_not_a_consistent_failure(tmp_path):
 
 
 def test_real_failures_and_passes_still_count():
-    """Real failures and passes still count."""
+    """A re-run that really fails or really passes every time is reported as such."""
     fail = rerun.rerun(_case(), f"{sys.executable} -c 'raise SystemExit(1)'", attempts=2)
     ok = rerun.rerun(_case(), f"{sys.executable} -c 'pass'", attempts=2)
     assert fail.summary.startswith("Failed on all 2") and ok.summary.startswith("Passed on all 2")
 
 
 def test_allure_pytest_result_carries_a_node_id(tmp_path):
-    """Allure pytest result carries a node id."""
+    """A pytest result in an Allure report gets the pytest node id, so it can be re-run."""
     folder = tmp_path / "data" / "test-cases"
     folder.mkdir(parents=True)
     (folder / "x.json").write_text(json.dumps({
@@ -109,7 +114,8 @@ def test_allure_pytest_result_carries_a_node_id(tmp_path):
 # --- queue form token -----------------------------------------------------------------
 
 def test_queue_refuses_a_decision_without_its_form_token(tmp_path):
-    """Queue refuses a decision without its form token."""
+    """The dashboard refuses a decision without its form token and records nothing; with the token
+    the decision is recorded."""
     s = Settings()
     s.storage.path = str(tmp_path / "t.sqlite")
     Store(s.storage.path).save_case(_case())
@@ -133,7 +139,8 @@ def _boom(ms, messages, **_):
 
 
 def test_model_server_down_gives_unknown_not_a_crash(tmp_path, monkeypatch):
-    """Model server down gives unknown not a crash."""
+    """When the model server cannot be reached, the verdict is unknown with the error as the reason,
+    instead of a crash."""
     s = Settings()
     s.data_policy.audit_log = str(tmp_path / "calls.jsonl")
     monkeypatch.setattr(llm, "_ask_model", _boom)
@@ -142,7 +149,8 @@ def test_model_server_down_gives_unknown_not_a_crash(tmp_path, monkeypatch):
 
 
 def test_one_failing_cluster_does_not_stop_the_run(tmp_path, monkeypatch):
-    """One failing cluster does not stop the run."""
+    """When investigating one group raises an error, that group is marked unknown with the error,
+    and the other groups are still investigated."""
     report = tmp_path / "junit.xml"
     report.write_text(
         '<testsuite><testcase classname="a" name="t1"><failure message="one"/></testcase>'
@@ -167,7 +175,7 @@ def test_one_failing_cluster_does_not_stop_the_run(tmp_path, monkeypatch):
 
 
 def test_timeout_is_passed_to_the_model_call():
-    """Timeout is passed to the model call."""
+    """The role's timeout is passed on to the cloud model call."""
     assert llm.litellm_options(ModelSettings(timeout_s=42))["timeout"] == 42
 
 
@@ -185,7 +193,8 @@ def _ollama_settings(**kw):
 
 
 def test_doctor_models_reports_pulled_missing_and_capabilities(monkeypatch):
-    """Doctor models reports pulled missing and capabilities."""
+    """`tessella doctor --models` says which models are pulled, and warns when a model's context is
+    too small or a vision model cannot read images."""
     monkeypatch.setattr(model_health, "_free_memory_bytes", lambda: 64 * 2**30)
     with respx.mock:
         respx.get("http://127.0.0.1:11435/api/tags").mock(return_value=httpx.Response(
@@ -203,7 +212,8 @@ def test_doctor_models_reports_pulled_missing_and_capabilities(monkeypatch):
 
 
 def test_doctor_models_says_when_the_server_is_down():
-    """Doctor models says when the server is down."""
+    """`tessella doctor --models` asks whether the model server is running when it cannot be
+    reached."""
     with respx.mock:
         respx.get("http://127.0.0.1:11435/api/tags").mock(side_effect=httpx.ConnectError("down"))
         [check, *_] = model_health.check(_ollama_settings())
@@ -211,7 +221,7 @@ def test_doctor_models_says_when_the_server_is_down():
 
 
 def test_doctor_models_flags_a_host_missing_from_the_allowlist():
-    """Doctor models flags a host missing from the allowlist."""
+    """`tessella doctor --models` says when the model server's host is not in network.allow."""
     s = _ollama_settings(base_url="http://10.0.0.5:11434")
     [check, *_] = model_health.check(s)
     assert check.ok is False and "not in network.allow" in check.message

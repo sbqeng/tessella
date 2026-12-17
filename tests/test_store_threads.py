@@ -23,20 +23,20 @@ def _in_thread(fn):
 
 
 def test_each_thread_has_its_own_connection(tmp_path):
-    """Each thread has its own connection."""
+    """Each thread gets its own database connection."""
     store = Store(tmp_path / "t.sqlite")
     assert _in_thread(lambda: store.db) is not store.db
 
 
 def test_a_write_in_one_thread_is_read_in_another(tmp_path):
-    """A write in one thread is read in another."""
+    """What one thread saves, another thread can read."""
     store = Store(tmp_path / "t.sqlite")
     store.save_case(_case())
     assert _in_thread(lambda: store.get_case("c1")) is not None
 
 
 def test_a_read_does_not_wait_for_a_writer_holding_the_lock(tmp_path):
-    """A read does not wait for a writer holding the lock."""
+    """Reading does not wait while another thread holds the write lock."""
     store = Store(tmp_path / "t.sqlite")
     store.save_case(_case())
     with store._lock:  # a write in progress elsewhere
@@ -44,7 +44,8 @@ def test_a_read_does_not_wait_for_a_writer_holding_the_lock(tmp_path):
 
 
 def test_an_in_memory_store_shares_one_connection():
-    """An in memory store shares one connection."""
+    """An in-memory store has one connection for all threads, since each new connection would be an
+    empty database."""
     store = Store(":memory:")
     store.save_case(_case())
     assert _in_thread(lambda: store.db) is store.db

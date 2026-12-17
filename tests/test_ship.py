@@ -52,7 +52,8 @@ def offline():
 # --- offline mode ---------------------------------------------------------------------------
 
 def test_offline_mode_refuses_any_outside_connection(offline):
-    """Offline mode refuses any outside connection."""
+    """Offline mode refuses every outside connection, whatever opens it: a raw socket, a DNS lookup
+    or another library's HTTP client, and records each attempt."""
     with socket.socket() as raw, pytest.raises(net.EgressBlocked):
         raw.connect(("203.0.113.9", 443))  # a raw socket, not net.client
     with pytest.raises(net.EgressBlocked):
@@ -63,7 +64,7 @@ def test_offline_mode_refuses_any_outside_connection(offline):
 
 
 def test_offline_mode_lets_loopback_through(offline):
-    """Offline mode lets loopback through."""
+    """Offline mode lets connections and lookups on this machine through and records nothing."""
     server = socket.socket()
     server.bind(("127.0.0.1", 0))
     server.listen()
@@ -75,7 +76,8 @@ def test_offline_mode_lets_loopback_through(offline):
 
 
 def test_offline_allow_names_a_server_inside_your_network(offline):
-    """Offline allow names a server inside your network."""
+    """A server named in offline_allow is let through offline mode; any other outside host is still
+    refused."""
     egress.enable(["198.51.100.7:8000"])
     sock = socket.socket()
     sock.setblocking(False)
@@ -165,7 +167,8 @@ def _build(tmp_path: Path) -> Path:
 
 
 def test_model_paths_follow_ollama_layout(tmp_path):
-    """Model paths follow Ollama layout."""
+    """Model files are found where Ollama keeps them, for library models, team models and Hugging
+    Face models; a missing model is an error."""
     assert bundle.manifest_path(tmp_path, "qwen3.5:4b") == \
         tmp_path / "manifests/registry.ollama.ai/library/qwen3.5/4b"
     assert bundle.manifest_path(tmp_path, "team/coder") == \
@@ -177,7 +180,8 @@ def test_model_paths_follow_ollama_layout(tmp_path):
 
 
 def test_bundle_installs_offline_into_a_new_venv(tmp_path):
-    """Bundle installs offline into a new venv."""
+    """An offline bundle installs its packages into a new virtual environment and its models into
+    the models folder, and its manifest hashes the lock file."""
     out = _build(tmp_path)
     with tarfile.open(out) as tar:
         names = tar.getnames()
@@ -195,7 +199,7 @@ def test_bundle_installs_offline_into_a_new_venv(tmp_path):
 
 
 def test_a_changed_bundle_installs_nothing(tmp_path):
-    """A changed bundle installs nothing."""
+    """A bundle with one changed file is refused before anything is installed."""
     out = _build(tmp_path)
     tampered = tmp_path / "tampered.tar"
     with tarfile.open(out) as src, tarfile.open(tampered, "w") as dst:
@@ -242,7 +246,8 @@ def _store(tmp_path) -> Store:
 
 
 def test_mcp_tools_serve_cases_and_evidence(tmp_path):
-    """MCP tools serve cases and evidence."""
+    """The MCP tools list failures by category, return one failure with its evidence, verdict and
+    draft, and find failures by file or by words."""
     tools = Tools(Settings(), _store(tmp_path))
     rows = tools.list_cases(category="product_bug")
     assert [r["id"] for r in rows] == ["c1"] and rows[0]["category"] == "product_bug"
@@ -256,7 +261,7 @@ def test_mcp_tools_serve_cases_and_evidence(tmp_path):
 
 
 def test_mcp_can_serve_summaries_only(tmp_path):
-    """MCP can serve summaries only."""
+    """With mcp.excerpts off, the MCP tools leave out evidence excerpts and stacks."""
     s = Settings()
     s.mcp.excerpts = False
     case = Tools(s, _store(tmp_path)).get_case("c1")
@@ -264,7 +269,7 @@ def test_mcp_can_serve_summaries_only(tmp_path):
 
 
 def test_mcp_server_lists_read_only_tools(tmp_path):
-    """MCP server lists read only tools."""
+    """The MCP server offers only read-only tools: nothing that approves, rejects, files or edits."""
     pytest.importorskip("mcp")
     server = build(Settings(), _store(tmp_path))
     names = {t.name for t in asyncio.run(server.list_tools())}
@@ -274,7 +279,8 @@ def test_mcp_server_lists_read_only_tools(tmp_path):
 # --- team setup -----------------------------------------------------------------------------
 
 def test_model_server_key_comes_from_the_environment(monkeypatch):
-    """Model server key comes from the environment."""
+    """A model server's API key is read from the environment variable named in the config; a missing
+    variable is an error naming it."""
     ms = ModelSettings(provider="hosted_vllm", name="m", base_url="http://gpu.lan:8000/v1",
                        api_key_env="TEAM_MODEL_KEY")
     with pytest.raises(RuntimeError, match="TEAM_MODEL_KEY"):
@@ -299,7 +305,8 @@ def _team_settings(tmp_path, monkeypatch) -> Settings:
 
 
 def test_team_queue_needs_a_signed_in_reviewer(tmp_path, monkeypatch):
-    """Team queue needs a signed in reviewer."""
+    """A team dashboard needs a configured reviewer with the right password, and a decision is
+    recorded under the signed-in name, whatever the form says."""
     s = _team_settings(tmp_path, monkeypatch)
     _store(tmp_path)
     app = create_app(s)
@@ -317,7 +324,8 @@ def test_team_queue_needs_a_signed_in_reviewer(tmp_path, monkeypatch):
 
 
 def test_queue_will_not_listen_beyond_this_machine_without_reviewers(tmp_path, monkeypatch):
-    """Queue will not listen beyond this machine without reviewers."""
+    """The dashboard refuses to listen beyond this machine without reviewers, or when a reviewer's
+    password variable is not set."""
     s = Settings()
     s.storage.path = str(tmp_path / "t.sqlite")
     with pytest.raises(SystemExit, match="without reviewers"):

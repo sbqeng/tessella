@@ -28,7 +28,8 @@ def _case(cid="c1", signature="sig"):
 
 
 def test_edit_changes_the_field_and_the_body_that_gets_filed():
-    """Edit changes the field and the body that gets filed."""
+    """Editing a field changes the draft and the body that will be filed, says it was edited,
+    remembers the original text, and leaves the model's verdict as it was."""
     case = _case()
     edit(case, {"root_cause": "promo applied twice\r\nin cart.py"}, "anna")
     assert case.draft.root_cause == "promo applied twice\nin cart.py"
@@ -40,7 +41,8 @@ def test_edit_changes_the_field_and_the_body_that_gets_filed():
 
 
 def test_an_emptied_field_says_so_and_an_empty_title_is_refused():
-    """An emptied field says so and an empty title is refused."""
+    """A field emptied by the reviewer reads 'Not available' in the ticket; an empty title is
+    ignored and the old one stays."""
     case = _case()
     title = case.draft.title
     edit(case, {"suggested_fix": "   ", "title": "  "}, "anna")
@@ -49,14 +51,15 @@ def test_an_emptied_field_says_so_and_an_empty_title_is_refused():
 
 
 def test_title_is_one_line_and_fits_jira():
-    """Title is one line and fits Jira."""
+    """An edited title is made one line and cut to Jira's limit of 255 characters."""
     case = _case()
     edit(case, {"title": "a\nb " + "x" * 400}, "anna")
     assert "\n" not in case.draft.title and len(case.draft.title) == 255
 
 
 def test_typing_the_original_back_is_no_edit_and_undo_restores():
-    """Typing the original back is no edit and undo restores."""
+    """Typing the original text back counts as no edit, and undo restores every field and the body
+    exactly."""
     case = _case()
     before = case.draft.body
     edit(case, {"root_cause": "other"}, "anna")
@@ -68,7 +71,7 @@ def test_typing_the_original_back_is_no_edit_and_undo_restores():
 
 
 def test_body_keeps_duplicates_and_the_checked_fix_after_an_edit():
-    """Body keeps duplicates and the checked fix after an edit."""
+    """After an edit, the ticket body still lists the possible duplicates and the checked fix."""
     case = _case()
     case.draft.jira_matches = [{"key": "KAN-3", "summary": "Discount", "status": "To Do"}]
     case.draft.patch, case.draft.patch_status = "--- a\n+++ b\n", "verified"
@@ -78,7 +81,8 @@ def test_body_keeps_duplicates_and_the_checked_fix_after_an_edit():
 
 
 def test_a_fresh_draft_keeps_the_reviewers_fields_only():
-    """A fresh draft keeps the reviewers fields only."""
+    """When a new triage writes a fresh draft, the fields the reviewer edited keep their words and
+    every other field takes the fresh text."""
     earlier = _case()
     edit(earlier, {"root_cause": "my words"}, "anna")
     fresh = _case()
@@ -101,7 +105,8 @@ def queue(tmp_path):
 
 
 def test_queue_saves_an_edit_without_filing(queue):
-    """Queue saves an edit without filing."""
+    """Saving an edit in the dashboard changes only the edited field, files nothing, and the page
+    shows the edit."""
     client, app, store = queue
     r = client.post("/cases/c1/edit", data={"csrf": app.state.csrf, "root_cause": "my words"}, follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/#case-c1"
@@ -113,7 +118,7 @@ def test_queue_saves_an_edit_without_filing(queue):
 
 
 def test_queue_edit_needs_the_form_token(queue):
-    """Queue edit needs the form token."""
+    """Editing or undoing edits without the form token is refused and changes nothing."""
     client, _app, store = queue
     assert client.post("/cases/c1/edit", data={"root_cause": "forged"}).status_code == 403
     assert client.post("/cases/c1/undo-edits", data={}).status_code == 403
@@ -121,7 +126,7 @@ def test_queue_edit_needs_the_form_token(queue):
 
 
 def test_a_decided_draft_cannot_be_edited(queue):
-    """A decided draft cannot be edited."""
+    """A draft that was already decided is not changed by an edit."""
     client, app, store = queue
     store.record(store.get_case("c1"), Decision(action=Action.approve, by="a", at=datetime(2026, 11, 8), ticket_key="KAN-1"))
     client.post("/cases/c1/edit", data={"csrf": app.state.csrf, "root_cause": "late"})
@@ -129,7 +134,7 @@ def test_a_decided_draft_cannot_be_edited(queue):
 
 
 def test_approving_files_the_edited_text(tmp_path, monkeypatch):
-    """Approving files the edited text."""
+    """Approving files the edited title and text, and records the ticket it got."""
     filed = {}
 
     def create(cfg, draft, allow):
@@ -178,7 +183,7 @@ def _bug(monkeypatch):
 
 
 def test_a_new_triage_keeps_a_reviewers_edits(tmp_path, report, monkeypatch):
-    """A new triage keeps a reviewers edits."""
+    """Running triage again keeps a reviewer's edits in the draft."""
     _bug(monkeypatch)
     settings = _triage_settings(tmp_path, report)
     case = triage(settings, rerun=False).cases[0]
@@ -192,7 +197,8 @@ def test_a_new_triage_keeps_a_reviewers_edits(tmp_path, report, monkeypatch):
 
 
 def test_ci_asks_the_board_and_skips_what_it_already_has(tmp_path, report, monkeypatch):
-    """CI asks the board and skips what it already has."""
+    """In CI, triage asks the board for each failure's signature label and reports a failure already
+    filed as on the board; a laptop triage trusts its own store and does not ask."""
     monkeypatch.setenv("JIRA_TOKEN", "t")
     settings = _triage_settings(tmp_path, report)
     settings.board = "jira"
@@ -217,7 +223,8 @@ def test_ci_asks_the_board_and_skips_what_it_already_has(tmp_path, report, monke
 
 
 def test_ci_board_check_fails_open(tmp_path, report, monkeypatch):
-    """CI board check fails open."""
+    """When the board cannot be reached during CI triage, the failure is reported as pending, not as
+    filed."""
     monkeypatch.setenv("JIRA_TOKEN", "t")
     settings = _triage_settings(tmp_path, report)
     settings.board = "jira"
@@ -234,7 +241,8 @@ def test_ci_board_check_fails_open(tmp_path, report, monkeypatch):
 
 
 def test_time_limit_leaves_failures_not_judged(tmp_path, report, monkeypatch):
-    """Time limit leaves failures not judged."""
+    """When the time limit is reached, the failures left are reported as not judged and no model is
+    asked."""
     called = []
     monkeypatch.setattr(agent, "decide", lambda *a, **k: called.append(1))
     monkeypatch.setattr(judging, "warm_models", lambda s: None)
@@ -243,7 +251,7 @@ def test_time_limit_leaves_failures_not_judged(tmp_path, report, monkeypatch):
 
 
 def test_history_counts_earlier_runs_only(tmp_path, report, monkeypatch):
-    """History counts earlier runs only."""
+    """A failure's history counts only earlier runs, not the current one."""
     settings = _triage_settings(tmp_path, report)
     first = triage(settings, rerun=False, use_model=False)
     second = triage(settings, rerun=False, use_model=False)
@@ -252,7 +260,8 @@ def test_history_counts_earlier_runs_only(tmp_path, report, monkeypatch):
 
 
 def test_a_failure_with_no_draft_can_still_become_a_ticket(queue):
-    """A failure with no draft can still become a ticket."""
+    """A person can make a ticket draft of a failure that has none; the fields the model did not
+    provide say 'Not determined by the model.', and nothing is filed."""
     client, app, store = queue
     bare = Case(id="c2", origin=Origin.test_failure, title="test_b", message="boom", signature="s2")
     store.save_case(bare)
@@ -267,7 +276,8 @@ def test_a_failure_with_no_draft_can_still_become_a_ticket(queue):
 
 
 def test_a_person_can_overrule_a_flaky_verdict(queue):
-    """A person can overrule a flaky verdict."""
+    """Making a ticket of a failure the model called flaky turns it into a product bug and keeps the
+    model's root cause."""
     client, app, store = queue
     flaky = Case(id="c3", origin=Origin.test_failure, title="t", signature="s3",
                  verdict=Verdict(category=Category.flaky, confidence=0.9, root_cause="timing"))
@@ -278,13 +288,13 @@ def test_a_person_can_overrule_a_flaky_verdict(queue):
 
 
 def test_the_page_says_when_no_triage_ran_in_this_folder(queue):
-    """The page says when no triage ran in this folder."""
+    """The dashboard says so when no triage has run in this folder."""
     client, _app, _store = queue
     assert "No triage has run in this folder" in client.get("/").text
 
 
 def test_dashboard_starts_the_review_clock(queue):
-    """Dashboard starts the review clock."""
+    """Opening the dashboard records that its failures were shown, which starts their review clock."""
     client, _app, store = queue
     client.get("/")
     assert "c1" in store.shown_ids()
@@ -296,7 +306,8 @@ JUNIT_TWO = """<testsuite tests="2" failures="2">
 
 
 def test_flaky_tests_always_get_a_draft_to_review(tmp_path, report, monkeypatch):
-    """Flaky tests always get a draft to review."""
+    """A flaky test always gets a draft, written from the re-run evidence, with steps to see it
+    flake, and the summary says it was drafted for review."""
     monkeypatch.setattr(judging, "judge", lambda lead, *a, **k: Verdict(
         category=Category.flaky, confidence=0.9, root_cause="Passed 1 of 3 re-runs: flaky"))
     result = pipeline.triage(_triage_settings(tmp_path, report), rerun=False)
@@ -310,7 +321,7 @@ def test_flaky_tests_always_get_a_draft_to_review(tmp_path, report, monkeypatch)
 
 
 def test_housekeeping_drafts_flaky_failures_stored_before(queue):
-    """Housekeeping drafts flaky failures stored before."""
+    """Housekeeping writes drafts for flaky failures stored before flaky drafts existed."""
     _client, app, store = queue
     store.save_case(Case(id="old", origin=Origin.test_failure, title="t", signature="f",
                          verdict=Verdict(category=Category.flaky, confidence=0.9, root_cause="timing")))
@@ -319,7 +330,8 @@ def test_housekeeping_drafts_flaky_failures_stored_before(queue):
 
 
 def test_every_row_of_a_filed_failure_shows_its_status_and_ticket(tmp_path):
-    """Every row of a filed failure shows its status and ticket."""
+    """Every test in a filed failure's group shows 'Already on the board' and the ticket link on its
+    own row."""
     settings = _triage_settings(tmp_path, tmp_path / "none")
     store = Store(settings.storage.path)
     for cid in ("a", "b"):
@@ -335,7 +347,8 @@ def test_every_row_of_a_filed_failure_shows_its_status_and_ticket(tmp_path):
 
 
 def test_comparison_is_plain_numbers_and_never_says_fixed(tmp_path):
-    """Comparison is plain numbers and never says fixed."""
+    """The run comparison shows plain counts and changes, and never calls a failure that disappeared
+    'fixed'."""
     settings = _triage_settings(tmp_path, tmp_path / "none")
     store = Store(settings.storage.path)
     store.save_case(Case(id="a", origin=Origin.test_failure, title="a", signature="bug",
@@ -354,7 +367,7 @@ def test_comparison_is_plain_numbers_and_never_says_fixed(tmp_path):
 
 
 def test_probe_and_tiles_are_gone_from_the_dashboard(tmp_path):
-    """Probe and tiles are gone from the dashboard."""
+    """The dashboard has no probe panel and no tiles panel."""
     settings = _triage_settings(tmp_path, tmp_path / "none")
     html = page.render(page.build(settings, Store(settings.storage.path)))
     assert 'data-panel="probe"' not in html and 'data-panel="mosaic"' not in html

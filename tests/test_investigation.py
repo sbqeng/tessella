@@ -54,7 +54,8 @@ def _log_settings(log_source: Logs, allow: list[str], redact: list[str]) -> Sett
     return settings
 
 def test_logs_are_read_from_the_tests_own_window(tmp_path):
-    """Logs are read from the tests own window."""
+    """Only log lines from the test's own start and end (plus a small margin) are kept, so lines
+    from before or after it are left out."""
     path = tmp_path / "app.log"
     path.write_text(LOG)
     case = _case(started_at=datetime(2026, 10, 18, 7, 56, 58, 388000),
@@ -66,7 +67,7 @@ def test_logs_are_read_from_the_tests_own_window(tmp_path):
 
 
 def test_plain_lines_alone_make_no_evidence(tmp_path):
-    """Plain lines alone make no evidence."""
+    """Log lines with no error, warning or failed request make no evidence."""
     path = tmp_path / "app.log"
     path.write_text("2026-10-18 07:56:58,302 INFO GET /api/products -> 200 in 1 ms\n")
     case = _case(started_at=datetime(2026, 10, 18, 7, 56, 58), failed_at=datetime(2026, 10, 18, 7, 56, 59))
@@ -74,7 +75,7 @@ def test_plain_lines_alone_make_no_evidence(tmp_path):
 
 
 def test_log_lines_are_redacted_and_a_needle_filters(tmp_path):
-    """Log lines are redacted and a needle filters."""
+    """Secrets in log lines are masked, and a search word keeps only the lines that contain it."""
     path = tmp_path / "app.log"
     path.write_text(LOG)
     case = _case(started_at=datetime(2026, 10, 18, 7, 56, 58), failed_at=datetime(2026, 10, 18, 7, 56, 59))
@@ -85,14 +86,15 @@ def test_log_lines_are_redacted_and_a_needle_filters(tmp_path):
 
 
 def test_timestamps_with_zones_become_local_time():
-    """Timestamps with zones become local time."""
+    """A log time with a time zone is turned into naive local time, like the tests' own times."""
     t = logs.parse_time("2026-10-18T03:56:58.443Z level=error")
     assert t == datetime(2026, 10, 18, 3, 56, 58, 443000).replace(
         tzinfo=__import__("datetime").UTC).astimezone().replace(tzinfo=None)
 
 
 def test_loki_query_uses_the_window_and_the_allowlist(monkeypatch):
-    """Loki query uses the window and the allowlist."""
+    """Loki is asked with the configured query for the test's time window, and a Loki host not in
+    network.allow is refused."""
     cfg = Logs(source="loki", url="http://loki.local:3100", query='{app="shop"}')
     case = _case(started_at=datetime(2026, 10, 18, 7, 56, 58), failed_at=datetime(2026, 10, 18, 7, 56, 59))
     with respx.mock:
@@ -145,7 +147,8 @@ def repo(tmp_path):
 
 
 def test_diff_shows_files_on_the_stack_only(repo):
-    """Diff shows files on the stack only."""
+    """The git diff evidence shows changes only in files on the failure's stack, not every changed
+    file."""
     green = git_diff.head(str(repo))
     (repo / "shop" / "store.py").write_text("RULES = {'MOSAIC10': 1.0}\n")
     (repo / "README.md").write_text("y\n")
@@ -156,7 +159,7 @@ def test_diff_shows_files_on_the_stack_only(repo):
 
 
 def test_diff_says_when_nothing_on_the_stack_changed(repo):
-    """Diff says when nothing on the stack changed."""
+    """When files changed but none of them is on the stack, the evidence says so."""
     green = git_diff.head(str(repo))
     (repo / "README.md").write_text("y\n")
     ev = git_diff.for_case(_case(stack=f'File "{repo}/shop/store.py", line 1'), str(repo), green)
@@ -164,13 +167,13 @@ def test_diff_says_when_nothing_on_the_stack_changed(repo):
 
 
 def test_no_diff_outside_git(tmp_path):
-    """No diff outside git."""
+    """Outside a git repository there is no diff and no current commit."""
     assert git_diff.for_case(_case(), str(tmp_path), "abc") is None
     assert git_diff.head(str(tmp_path)) is None
 
 
 def test_green_runs_record_their_commit():
-    """Green runs record their commit."""
+    """The last run with no failures gives the commit to diff against."""
     store = Store(":memory:")
     store.record_run(RunRecord(1, 1, 0, 0, {}, git_commit="a" * 40))
     store.record_run(RunRecord(0, 0, 0, 0, {}, git_commit="b" * 40))
@@ -181,7 +184,8 @@ def test_green_runs_record_their_commit():
 # --- pre-flight -------------------------------------------------------------------------
 
 def test_preflight_problem_reaches_every_cluster_and_labels_it(tmp_path, monkeypatch):
-    """Preflight problem reaches every cluster and labels it."""
+    """A failed health check is added to every failure as evidence and makes it an environment
+    problem."""
     s = Settings()
     s.preflight.urls = ["http://shop.local/health"]
     problem = Evidence(kind=EvidenceKind.preflight, summary="http://shop.local/health returned 503")
@@ -205,7 +209,8 @@ def _reader_settings(tmp_path, **kw):
 
 
 def test_unsure_reader_asks_for_a_tool_and_reads_again(tmp_path, monkeypatch):
-    """Unsure reader asks for a tool and reads again."""
+    """An unsure reader picks a tool from the menu (only tools that can work are offered), gets new
+    evidence, and judges again with it."""
     s = _reader_settings(tmp_path, votes=1, two_step=False)
     s.logs.path = str(tmp_path / "app.log")
     (tmp_path / "app.log").write_text(LOG)
@@ -233,7 +238,8 @@ def test_unsure_reader_asks_for_a_tool_and_reads_again(tmp_path, monkeypatch):
 
 
 def test_rerun_tool_is_offered_only_when_reruns_are_on(tmp_path):
-    """Rerun tool is offered only when reruns are on."""
+    """The re-run tool is offered only when re-runs are on; the test source tool is offered when the
+    test file exists."""
     s = _reader_settings(tmp_path)
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_orders.py").write_text("def test_cancel():\n    assert False\n")
@@ -260,7 +266,7 @@ def test_each_tool_on_the_menu_runs_by_its_name(tmp_path):
 
 
 def test_done_ends_the_investigation(tmp_path, monkeypatch):
-    """Done ends the investigation."""
+    """When the reader picks 'done', the investigation stops and the verdict stays unknown."""
     s = _reader_settings(tmp_path, votes=1, two_step=False)
     s.logs.path = str(tmp_path / "app.log")
     (tmp_path / "app.log").write_text(LOG)
@@ -287,7 +293,8 @@ DIFF = """--- a/tests/test_login.py
 
 
 def test_apply_diff_finds_the_hunk_even_when_lines_moved():
-    """Apply diff finds the hunk even when lines moved."""
+    """A patch still applies when the lines it changes have moved, and returns nothing when they are
+    not in the file."""
     src = "import os\n\ndef test_login():\n    button = \"#login\"\n    assert button == \"#sign-in\"\n"
     out = patch.apply_diff(src, DIFF)
     assert '"#sign-in"\n    assert' in out and out.startswith("import os")
@@ -295,7 +302,7 @@ def test_apply_diff_finds_the_hunk_even_when_lines_moved():
 
 
 def test_clean_diff_drops_fences_and_prose():
-    """Clean diff drops fences and prose."""
+    """The model's patch is cleaned of code fences and explanation, leaving only the diff."""
     assert patch.clean_diff(f"Here you go:\n```diff\n{DIFF}```\n").startswith("--- a/")
 
 
@@ -313,7 +320,8 @@ def _fix_repo(tmp_path):
 
 
 def test_a_patch_that_makes_the_test_pass_is_kept(tmp_path, monkeypatch):
-    """A patch that makes the test pass is kept."""
+    """A patch that makes the failing test pass in a temporary copy is kept as verified, and the
+    user's own files are not changed."""
     s, case = _fix_repo(tmp_path)
     monkeypatch.setattr(llm, "_ask_model", lambda ms, m, **k: (DIFF, 1))
     diff, status = patch.fix(case, s, rerun=True)
@@ -322,7 +330,7 @@ def test_a_patch_that_makes_the_test_pass_is_kept(tmp_path, monkeypatch):
 
 
 def test_a_patch_that_does_not_help_is_dropped(tmp_path, monkeypatch):
-    """A patch that does not help is dropped."""
+    """A patch after which the test still fails is dropped, with the reason."""
     s, case = _fix_repo(tmp_path)
     bad = DIFF.replace('+    button = "#sign-in"', '+    button = "#nope"')
     monkeypatch.setattr(llm, "_ask_model", lambda ms, m, **k: (bad, 1))
@@ -331,7 +339,7 @@ def test_a_patch_that_does_not_help_is_dropped(tmp_path, monkeypatch):
 
 
 def test_no_rerun_means_not_verified(tmp_path, monkeypatch):
-    """No rerun means not verified."""
+    """Without re-runs, a proposed patch is kept but marked not verified."""
     s, case = _fix_repo(tmp_path)
     monkeypatch.setattr(llm, "_ask_model", lambda ms, m, **k: (DIFF, 1))
     diff, status = patch.fix(case, s, rerun=False)
@@ -341,7 +349,8 @@ def test_no_rerun_means_not_verified(tmp_path, monkeypatch):
 # --- traces -----------------------------------------------------------------------------
 
 def test_trace_bodies_are_read_from_resources_and_redacted(tmp_path):
-    """Trace bodies are read from resources and redacted."""
+    """Request and response bodies in a Playwright trace are read from its resource files, with
+    secret fields masked."""
     folder = tmp_path / "t1"
     folder.mkdir()
     snap = {"type": "resource-snapshot", "snapshot": {
@@ -376,7 +385,8 @@ def _line_words(n: int, line: str) -> list:
 
 
 def test_secret_words_are_found_by_rule_label_and_line():
-    """Secret words are found by rule label and line."""
+    """On a screenshot, passwords after a label, card numbers and bearer tokens are found to be
+    masked, while ordinary words like a user name are not."""
     words = _words("Signed in as anna", "password: hunter2", "Card 4111 1111 1111 1111",
                    "Authorization Bearer abc.def")
     boxes = redact_image.secret_boxes(words, ["password"])
@@ -387,7 +397,8 @@ def test_secret_words_are_found_by_rule_label_and_line():
 
 
 def test_upload_uses_redacted_copies_or_leaves_out_when_required(tmp_path, monkeypatch):
-    """Upload uses redacted copies or leaves out when required."""
+    """Screenshots go to the board as masked copies; without OCR they go as they are, unless
+    redaction is required, in which case they are left out."""
     shot = tmp_path / "shot.png"
     Image.new("RGB", (200, 60), "white").save(shot)
     draft = Draft(kind=DraftKind.ticket, title="t", body="b", images=[str(shot)])

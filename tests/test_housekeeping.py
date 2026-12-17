@@ -18,7 +18,7 @@ def _flaky(store: Store) -> None:
 
 
 def test_start_runs_a_round_at_once_and_stops_when_asked(tmp_path):
-    """Start runs a round at once and stops when asked."""
+    """Housekeeping runs its first round as soon as it starts, and stops when asked."""
     store = Store(tmp_path / "s.sqlite")
     _flaky(store)
     stop = Housekeeping(Settings(), store, file_case=lambda _: ("", "", False)).start()
@@ -30,7 +30,7 @@ def test_start_runs_a_round_at_once_and_stops_when_asked(tmp_path):
 
 
 def test_without_a_board_nothing_is_filed(tmp_path):
-    """Without a board nothing is filed."""
+    """Without a board, housekeeping files nothing."""
     store = Store(tmp_path / "s.sqlite")
     filed = []
     Housekeeping(Settings(), store, file_case=filed.append).run_once()

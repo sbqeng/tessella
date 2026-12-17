@@ -8,12 +8,12 @@ from tessella.setup.wizard import _render_yaml
 
 
 def test_is_up_false_on_unbound_port():
-    """Is up false on unbound port."""
+    """A port where no server listens is reported as down."""
     assert ollama_runtime.is_up(1) is False  # port 1 is never a usable Ollama server
 
 
 def test_rendered_yaml_round_trips_through_settings():
-    """Rendered YAML round trips through settings."""
+    """The config `tessella init` writes loads back into the same settings it was made from."""
     answers = {
         "reports": ["playwright-report/"],
         "traces": ["test-results/**/trace.zip"],
@@ -42,7 +42,8 @@ def test_rendered_yaml_round_trips_through_settings():
 
 
 def test_rendered_yaml_omits_board_when_none():
-    """Rendered YAML omits board when none."""
+    """When no board is chosen, the written config has none, and the project's Ollama can be turned
+    off."""
     answers = {
         "reports": ["playwright-report/"],
         "traces": ["test-results/**/trace.zip"],

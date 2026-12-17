@@ -33,7 +33,7 @@ def _dependencies() -> dict[str, set[str]]:
 
 
 def test_no_package_depends_on_itself_through_others():
-    """No package depends on itself through others."""
+    """No package imports itself through other packages: the package dependencies form no loop."""
     try:
         TopologicalSorter(_dependencies()).prepare()
     except CycleError as exc:

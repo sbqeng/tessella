@@ -83,14 +83,16 @@ def _replies(monkeypatch, *steps):
 
 
 def test_the_brief_shows_the_code_the_traceback_points_to(tmp_path):
-    """The brief shows the code the traceback points to."""
+    """The fixer's brief points to the project file and line the traceback names and shows that
+    code."""
     s, case = _setup(tmp_path)
     assert fixer_agent.code_pointers(case, tmp_path) == [("app.py", 5)]
     assert "RULES[code]" in fixer_agent._brief(case, tmp_path)
 
 
 def test_a_failed_patch_is_reported_back_and_the_next_one_is_kept(tmp_path, monkeypatch):
-    """A failed patch is reported back and the next one is kept."""
+    """The fixer sees its search results and why a patch failed, tries again, and keeps the first
+    patch that makes the test pass without breaking the suite; the user's files stay untouched."""
     s, case = _setup(tmp_path)
     sent = _replies(monkeypatch,
                     {"thought": "look", "tool": "search", "query": "RULES"},
@@ -105,7 +107,7 @@ def test_a_failed_patch_is_reported_back_and_the_next_one_is_kept(tmp_path, monk
 
 
 def test_a_patch_that_breaks_another_test_is_not_kept(tmp_path, monkeypatch):
-    """A patch that breaks another test is not kept."""
+    """A patch that makes another test fail is not kept, and the status names that test."""
     s, case = _setup(tmp_path)
     breaks = {"old": "return RULES[code]", "new": "return 1.0 if code.isupper() else RULES['x']"}
     _replies(monkeypatch, *[{"thought": "t", "tool": "edit", "path": "app.py", **breaks}] * 2)
@@ -115,7 +117,8 @@ def test_a_patch_that_breaks_another_test_is_not_kept(tmp_path, monkeypatch):
 
 
 def test_it_never_patches_tests_or_files_outside_the_repository(tmp_path, monkeypatch):
-    """It never patches tests or files outside the repository."""
+    """The fixer may not edit test files or read files outside the repository; it is told so and can
+    give up."""
     s, case = _setup(tmp_path)
     sent = _replies(monkeypatch,
                     {"thought": "t", "tool": "edit", "path": "tests/test_app.py", **GOOD},
@@ -127,7 +130,7 @@ def test_it_never_patches_tests_or_files_outside_the_repository(tmp_path, monkey
 
 
 def test_without_a_suite_the_status_says_so(tmp_path, monkeypatch):
-    """Without a suite the status says so."""
+    """Without fix.suite_command a passing patch is kept, and the status says the suite was not run."""
     s, case = _setup(tmp_path, suite=False)
     _replies(monkeypatch, {"thought": "t", "tool": "edit", "path": "app.py", **GOOD})
     diff, status = fixer_agent.run(case, s)
@@ -135,7 +138,8 @@ def test_without_a_suite_the_status_says_so(tmp_path, monkeypatch):
 
 
 def test_fix_apply_puts_the_fix_on_a_branch(tmp_path, monkeypatch):
-    """Fix apply puts the fix on a branch."""
+    """`tessella fix apply` puts the checked fix on a new branch as one commit that says how it was
+    checked."""
     s, case = _setup(tmp_path)
     for args in (["init", "-q"], ["add", "-A"],
                  ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base"]):
@@ -159,7 +163,8 @@ def test_fix_apply_puts_the_fix_on_a_branch(tmp_path, monkeypatch):
 
 
 def test_edits_match_loose_indentation_and_refuse_ambiguity():
-    """Edits match loose indentation and refuse ambiguity."""
+    """An edit still matches when the model got the indentation wrong, and is refused when the text
+    appears more than once."""
     text = "def f():\n    x = 1\n    return x\n"
     assert fixer_agent.replace_once(text, "x = 1", "x = 2") == text.replace("x = 1", "x = 2")
     loose = fixer_agent.replace_once(text, "x = 1\nreturn x", "x = 2\nreturn x")
@@ -169,7 +174,8 @@ def test_edits_match_loose_indentation_and_refuse_ambiguity():
 
 
 def test_an_edit_that_breaks_the_app_is_reported_back_not_fatal(tmp_path, monkeypatch):
-    """An edit that breaks the app is reported back not fatal."""
+    """When a patch stops the app from starting, the fixer is shown the start-up error and the run
+    goes on."""
     s, case = _setup(tmp_path)
     (tmp_path / "server.py").write_text("import app\nimport time\ntime.sleep(30)\n")
     s.fix.app_command = f"{sys.executable} server.py # {{port}}"

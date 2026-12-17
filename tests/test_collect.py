@@ -11,7 +11,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def test_junit_reads_only_failures():
-    """JUnit reads only failures."""
+    """The JUnit reader turns only failed tests into failures, with the test's name and message."""
     cases = JUNIT.read(FIXTURES / "junit_sample.xml", [])
     assert len(cases) == 3
     assert cases[0].title == "tests.test_orders::test_cancel_order_1"
@@ -19,13 +19,13 @@ def test_junit_reads_only_failures():
 
 
 def test_dispatch_picks_junit_reader():
-    """Dispatch picks JUnit reader."""
+    """Collecting a JUnit file picks the JUnit reader by itself."""
     cases = collect_cases([str(FIXTURES / "junit_sample.xml")], [])
     assert len(cases) == 3
 
 
 def test_allure_generated_report(tmp_path):
-    """Allure generated report."""
+    """A generated Allure report is recognised, and only its failed tests become failures."""
     tc = tmp_path / "data" / "test-cases"
     tc.mkdir(parents=True)
     (tc / "a.json").write_text(json.dumps({
@@ -39,7 +39,8 @@ def test_allure_generated_report(tmp_path):
 
 
 def test_har_becomes_flow_and_skips_assets(tmp_path):
-    """HAR becomes flow and skips assets."""
+    """A HAR recording becomes a flow of API steps, without images and other assets, and with secret
+    headers masked."""
     har = {"log": {"entries": [
         {"request": {"method": "POST", "url": "https://shop.local/api/orders", "headers": [
             {"name": "Authorization", "value": "Bearer abc"}], "postData": {"text": "{\"qty\": 1}"}},

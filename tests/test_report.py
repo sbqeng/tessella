@@ -73,7 +73,8 @@ def _seed(store):
 
 
 def test_build_counts_match_the_store(tmp_path):
-    """Build counts match the store."""
+    """The report's totals, categories and trust figures match what is in the store, the trust
+    figure says two reviews are too few to call a trend, and the largest group comes first."""
     s = _settings(tmp_path)
     store = Store(s.storage.path)
     _seed(store)
@@ -91,7 +92,8 @@ def test_build_counts_match_the_store(tmp_path):
 
 
 def test_empty_store_renders_with_empty_states(tmp_path):
-    """Empty store renders with empty states."""
+    """With an empty store, every panel shows its empty message and no template placeholder is left
+    on the page."""
     s = _settings(tmp_path)
     page = report.render(report.build(s, Store(s.storage.path), now=NOW, project="shop"))
     assert "No failures are stored yet" in page
@@ -101,7 +103,8 @@ def test_empty_store_renders_with_empty_states(tmp_path):
 
 
 def test_run_history_round_trip_and_recurring(tmp_path):
-    """Run history round trip and recurring."""
+    """Runs are stored and read back with their per-failure counts, and a failure seen in several
+    runs is listed as coming back."""
     s = _settings(tmp_path)
     store = Store(s.storage.path)
     _seed(store)
@@ -115,7 +118,7 @@ def test_run_history_round_trip_and_recurring(tmp_path):
 
 
 def test_damaged_run_detail_does_not_break_the_report(tmp_path):
-    """Damaged run detail does not break the report."""
+    """A run whose detail is not valid JSON is read as empty and the report still renders."""
     s = _settings(tmp_path)
     store = Store(s.storage.path)
     store.db.execute("INSERT INTO runs (at, failures, clusters, recalled, drafted, detail) "
@@ -126,7 +129,7 @@ def test_damaged_run_detail_does_not_break_the_report(tmp_path):
 
 
 def test_triage_records_a_run(tmp_path):
-    """Triage records a run."""
+    """Each triage records one run with its number of failures and groups."""
     s = _settings(tmp_path)
     s.inputs.reports = [str(FIXTURES / "junit_sample.xml")]
     result = triage(s, rerun=False, use_model=False)
@@ -138,7 +141,7 @@ def test_triage_records_a_run(tmp_path):
 
 
 def test_page_escapes_untrusted_titles_and_never_expands_placeholders(tmp_path):
-    """Page escapes untrusted titles and never expands placeholders."""
+    """A failure title with HTML or template placeholders is shown as plain text."""
     s = _settings(tmp_path)
     store = Store(s.storage.path)
     store.save_case(_case("x", 0, title='<img src=x onerror=alert(1)> {{cases}} "quoted"'))
@@ -148,7 +151,7 @@ def test_page_escapes_untrusted_titles_and_never_expands_placeholders(tmp_path):
 
 
 def test_ticket_link_must_be_http(tmp_path):
-    """Ticket link must be HTTP."""
+    """A ticket link that is not http or https (such as `javascript:`) is never put on the page."""
     s = _settings(tmp_path)
     store = Store(s.storage.path)
     store.save_case(_case("x", 0))
@@ -160,7 +163,8 @@ def test_ticket_link_must_be_http(tmp_path):
 
 
 def test_page_is_self_contained(tmp_path):
-    """Page is self contained."""
+    """The report loads nothing from anywhere: no external scripts, styles or fonts, and the only
+    link out is the filed ticket."""
     s = _settings(tmp_path)
     store = Store(s.storage.path)
     _seed(store)
@@ -172,7 +176,8 @@ def test_page_is_self_contained(tmp_path):
 
 
 def test_models_panel_reads_the_audit_log(tmp_path):
-    """Models panel reads the audit log."""
+    """The models panel counts calls, cloud calls, images and calls a person approved from the audit
+    log, skipping damaged lines."""
     s = _settings(tmp_path)
     rec = {"at": "2026-10-20T10:00:00+00:00", "role": "reader", "location": "local",
            "provider": "ollama", "model": "qwen3.5:4b", "host": "localhost:11434",
@@ -195,7 +200,7 @@ def test_models_panel_reads_the_audit_log(tmp_path):
 
 
 def test_report_command_writes_the_page(tmp_path):
-    """Report command writes the page."""
+    """`tessella report` writes the page to the file given."""
     cfg = tmp_path / "t.yaml"
     cfg.write_text(f"storage:\n  path: {tmp_path}/db.sqlite\n"
                    f"data_policy:\n  audit_log: {tmp_path}/audit.jsonl\n")
@@ -215,14 +220,14 @@ def _page(tmp_path, live=False):
 
 
 def test_live_flag_links_back_to_the_queue(tmp_path):
-    """Live flag links back to the queue."""
+    """Only the page the dashboard serves is marked live; a saved file is not."""
     assert 'data-live="false"' in _page(tmp_path) and 'href="/"' not in _page(tmp_path)
     live = _page(tmp_path, live=True)
     assert 'data-live="true"' in live and "Review queue" not in live
 
 
 def test_every_panel_can_be_hidden_and_reordered(tmp_path):
-    """Every panel can be hidden and reordered."""
+    """Every panel is on the page and has a row in the customize drawer to hide it or move it."""
     page = _page(tmp_path)
     for pid, title in report.PANELS:
         assert f'data-panel="{pid}"' in page, pid  # the panel itself
@@ -231,7 +236,8 @@ def test_every_panel_can_be_hidden_and_reordered(tmp_path):
 
 
 def test_funnel_tiles_stand_for_several_when_there_are_many():
-    """Funnel tiles stand for several when there are many."""
+    """With many failures, each funnel tile stands for several, and the sentence says how much
+    reading grouping saved."""
     t = {"failures": 200, "clusters": 10, "drafted": 5, "drafted_approved": 3,
          "drafted_filed": 2, "decided": 0, "drafted_reviewed": 0}
     body, take = panels.funnel(t)
@@ -241,7 +247,7 @@ def test_funnel_tiles_stand_for_several_when_there_are_many():
 
 
 def test_funnel_says_so_when_grouping_saved_nothing():
-    """Funnel says so when grouping saved nothing."""
+    """When every failure is its own group, the funnel says grouping saved nothing."""
     t = {"failures": 3, "clusters": 3, "drafted": 1, "drafted_approved": 1,
          "drafted_filed": 1, "decided": 1, "drafted_reviewed": 1}
     body, take = panels.funnel(t)
@@ -250,7 +256,8 @@ def test_funnel_says_so_when_grouping_saved_nothing():
 
 
 def test_queue_serves_the_live_report(tmp_path):
-    """Queue serves the live report."""
+    """The dashboard serves the report, and a decision made there shows on the next page load
+    without rebuilding anything."""
     s = _settings(tmp_path)
     store = Store(s.storage.path)
     _seed(store)
@@ -266,7 +273,9 @@ def test_queue_serves_the_live_report(tmp_path):
 
 
 def test_failures_table_says_what_is_already_filed_and_what_is_new(tmp_path):
-    """Failures table says what is already filed and what is new."""
+    """The failures table says for each group whether it is already on the board, probably on the
+    board, new or the reviewer's call, lists stored failures missing from the latest run last,
+    and escapes titles."""
     s = _settings(tmp_path)
     store = Store(s.storage.path)
     _seed(store)
@@ -298,7 +307,7 @@ def test_failures_table_says_what_is_already_filed_and_what_is_new(tmp_path):
 
 
 def test_every_panel_sits_in_one_tab_and_has_a_menu(tmp_path):
-    """Every panel sits in one tab and has a menu."""
+    """Every panel belongs to exactly one tab and has its own menu."""
     assert sorted(p for _, _, pids in report.TABS for p in pids) == sorted(p for p, _ in report.PANELS)
     s = _settings(tmp_path)
     page = report.render(report.build(s, Store(s.storage.path), now=NOW))
@@ -307,7 +316,8 @@ def test_every_panel_sits_in_one_tab_and_has_a_menu(tmp_path):
 
 
 def test_board_view_is_read_only_in_a_saved_file_and_decides_on_the_live_page(tmp_path):
-    """Board view is read only in a saved file and decides on the live page."""
+    """In a saved report the board view cannot be dragged and carries no token; on the live page
+    dropping a card sends the dashboard's decide request with the form token."""
     s = _settings(tmp_path)
     store = Store(s.storage.path)
     _seed(store)
@@ -333,7 +343,7 @@ def test_board_view_is_read_only_in_a_saved_file_and_decides_on_the_live_page(tm
 
 
 def test_the_drawer_carries_the_draft_a_card_would_file(tmp_path):
-    """The drawer carries the draft a card would file."""
+    """A failure's details carry the draft that approving it would file."""
     s = _settings(tmp_path)
     store = Store(s.storage.path)
     case = _case("n", 0)
@@ -344,7 +354,7 @@ def test_the_drawer_carries_the_draft_a_card_would_file(tmp_path):
 
 
 def test_a_board_that_refuses_the_ticket_says_why_and_records_nothing(tmp_path, monkeypatch):
-    """A board that refuses the ticket says why and records nothing."""
+    """When Jira refuses the ticket, the dashboard shows Jira's reason and records no decision."""
     s = _settings(tmp_path)
     s.board = "jira"
     store = Store(s.storage.path)

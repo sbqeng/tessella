@@ -94,7 +94,8 @@ def _zip(files):
 
 
 def test_snapshot_is_one_complete_file(tmp_path):
-    """Snapshot is one complete file."""
+    """The CI snapshot is a single SQLite file that already holds the saved failure, so one download
+    is enough."""
     db = _database(tmp_path, _case())
     assert sqlite3.connect(db).execute("select count(*) from cases").fetchone() == (1,)
 
@@ -111,7 +112,8 @@ def artifact(tmp_path):
 
 @respx.mock
 def test_github_follows_the_redirect_without_the_token(tmp_path, artifact, monkeypatch):
-    """GitHub follows the redirect without the token."""
+    """A GitHub artifact download follows GitHub's redirect to its storage host, keeps only
+    Tessella's files, and never sends the GitHub token to that storage host."""
     monkeypatch.setenv("GITHUB_TOKEN", "t")
     respx.get("https://api.github.com/repos/o/r/actions/runs/9/artifacts").respond(
         json={"artifacts": [{"expired": False, "archive_download_url": "https://api.github.com/zip/1"}]})
@@ -127,7 +129,8 @@ def test_github_follows_the_redirect_without_the_token(tmp_path, artifact, monke
 
 @respx.mock
 def test_a_redirect_to_an_unknown_host_is_refused(tmp_path, monkeypatch):
-    """A redirect to an unknown host is refused."""
+    """A download that redirects to a host that is not GitHub's known storage is refused, so a link
+    cannot send Tessella anywhere it likes."""
     monkeypatch.setenv("GITHUB_TOKEN", "t")
     respx.get("https://api.github.com/repos/o/r/actions/runs/9/artifacts").respond(
         json={"artifacts": [{"expired": False, "archive_download_url": "https://api.github.com/zip/1"}]})
@@ -138,7 +141,8 @@ def test_a_redirect_to_an_unknown_host_is_refused(tmp_path, monkeypatch):
 
 @respx.mock
 def test_gitlab_finds_the_job_with_artifacts(tmp_path, artifact, monkeypatch):
-    """GitLab finds the job with artifacts."""
+    """For a GitLab pipeline link, Tessella finds the job that has artifacts and downloads them with
+    the GitLab token header."""
     monkeypatch.setenv("GITLAB_TOKEN", "t")
     base = "https://gl.example/api/v4/projects/g%2Fp"
     respx.get(f"{base}/pipelines/5/jobs").respond(json=[{"id": 1, "artifacts": []},
@@ -150,7 +154,8 @@ def test_gitlab_finds_the_job_with_artifacts(tmp_path, artifact, monkeypatch):
 
 @respx.mock
 def test_azure_devops(tmp_path, artifact, monkeypatch):
-    """Azure devops."""
+    """For an Azure DevOps build link, Tessella downloads the build's artifact with the personal
+    access token as Basic authentication."""
     monkeypatch.setenv("AZURE_DEVOPS_PAT", "pat")
     respx.get("https://dev.azure.com/org/proj/_apis/build/builds/7/artifacts").respond(
         json={"resource": {"downloadUrl": "https://a1.artifacts.visualstudio.com/x?format=zip"}})
@@ -163,7 +168,8 @@ def test_azure_devops(tmp_path, artifact, monkeypatch):
 
 @respx.mock
 def test_jenkins_including_folders(tmp_path, artifact, monkeypatch):
-    """Jenkins including folders."""
+    """For a Jenkins build link, including jobs inside folders, Tessella downloads the build's
+    archived artifacts."""
     monkeypatch.setenv("JENKINS_USER", "u")
     monkeypatch.setenv("JENKINS_TOKEN", "t")
     route = respx.get("https://ci.example/job/team/job/app/12/artifact/*zip*/archive.zip").respond(content=artifact)
@@ -173,7 +179,8 @@ def test_jenkins_including_folders(tmp_path, artifact, monkeypatch):
 
 @respx.mock
 def test_circleci(tmp_path, monkeypatch):
-    """Circleci."""
+    """For a CircleCI job link, Tessella downloads only the snapshot file from the job's artifacts
+    and skips the others."""
     monkeypatch.setenv("CIRCLE_TOKEN", "t")
     db = _database(tmp_path, _case()).read_bytes()
     respx.get("https://circleci.com/api/v2/project/gh/o/r/44/artifacts").respond(json={"items": [
@@ -185,7 +192,7 @@ def test_circleci(tmp_path, monkeypatch):
 
 
 def test_any_other_ci_by_file(tmp_path):
-    """Any other CI by file."""
+    """For any other CI, a path to the downloaded snapshot file is enough."""
     db = _database(tmp_path, _case())
     out = tmp_path / "out"
     out.mkdir()
@@ -194,7 +201,7 @@ def test_any_other_ci_by_file(tmp_path):
 
 
 def test_missing_token_says_which_one(tmp_path, monkeypatch):
-    """Missing token says which one."""
+    """When the token a provider needs is not set, the error names the environment variable to set."""
     for name in ("AZURE_DEVOPS_PAT", "AZURE_DEVOPS_EXT_PAT"):
         monkeypatch.delenv(name, raising=False)
     with pytest.raises(ci_artifacts.NoAccess, match="AZURE_DEVOPS_PAT"):
@@ -202,7 +209,8 @@ def test_missing_token_says_which_one(tmp_path, monkeypatch):
 
 
 def test_unknown_link_and_a_file_that_is_not_a_database(tmp_path):
-    """Unknown link and a file that is not a database."""
+    """A link from an unknown CI explains how to download the snapshot by hand, and a file that is
+    not SQLite is refused."""
     with pytest.raises(ValueError, match="Download the"):
         ci_artifacts.fetch("https://example.com/whatever", tmp_path)
     bad = tmp_path / "bad.sqlite"
@@ -214,7 +222,8 @@ def test_unknown_link_and_a_file_that_is_not_a_database(tmp_path):
 
 
 def test_archive_cannot_write_outside_the_folder(tmp_path):
-    """Archive cannot write outside the folder."""
+    """Files in a downloaded archive whose names climb out of the target folder (`../`) are never
+    written."""
     out = tmp_path / "o"
     out.mkdir()
     db = _database(tmp_path, _case()).read_bytes()
@@ -228,7 +237,8 @@ def test_archive_cannot_write_outside_the_folder(tmp_path):
 
 
 def test_load_merges_and_moves_screenshots_here(tmp_path):
-    """Load merges and moves screenshots here."""
+    """Loading a CI run merges its failures into the local store and copies their screenshots next
+    to it, so the paths work on this laptop."""
     shot = "/home/runner/work/.tessella/screenshots/c1/shot.png"
     case = _case()
     case.screenshots = [shot]
@@ -244,7 +254,8 @@ def test_load_merges_and_moves_screenshots_here(tmp_path):
 
 
 def test_a_newer_run_updates_an_undecided_case_but_not_an_edited_one(tmp_path):
-    """A newer run updates an undecided case but not an edited one."""
+    """A newer CI run replaces the verdict of a failure nobody decided yet, but never overwrites a
+    draft a reviewer edited; merging twice changes nothing."""
     s = _settings(tmp_path)
     store = Store(s.storage.path)
     old = _case()
@@ -278,7 +289,8 @@ def real_file(monkeypatch):
 
 
 def test_file_holds_ids_and_decisions_only(tmp_path, real_file):
-    """File holds ids and decisions only."""
+    """The decisions file keeps only ids, the decision and the ticket: no log lines and no reviewer
+    names."""
     s = _settings(tmp_path)
     case = _case()
     case.message = "secret log line"
@@ -290,7 +302,8 @@ def test_file_holds_ids_and_decisions_only(tmp_path, real_file):
 
 
 def test_a_new_decision_replaces_the_line_and_forget_removes_it(tmp_path, real_file):
-    """A new decision replaces the line and forget removes it."""
+    """A failure keeps one line in the decisions file: a new decision replaces it, and forgetting
+    the failure removes it."""
     s = _settings(tmp_path)
     decisions_file.save(s, _case(), _rejected())
     decisions_file.save(s, _case(), Decision(action=Action.approve, by="a", at=NOW, ticket_key="KAN-1"))
@@ -302,7 +315,8 @@ def test_a_new_decision_replaces_the_line_and_forget_removes_it(tmp_path, real_f
 
 
 def test_ci_reads_the_file_and_local_decisions_stand(tmp_path, real_file):
-    """CI reads the file and local decisions stand."""
+    """Triage imports decisions from the file once, skips a merge-conflict line, and a second import
+    adds nothing."""
     s = _settings(tmp_path)
     decisions_file.save(s, _case(), Decision(action=Action.approve, by="a", at=NOW, board="jira", ticket_key="KAN-1"))
     (tmp_path / "tessella-decisions.jsonl").open("a").write("<<<<<<< a merge conflict\n")
@@ -312,7 +326,8 @@ def test_ci_reads_the_file_and_local_decisions_stand(tmp_path, real_file):
 
 
 def test_a_rejection_the_recheck_undid_is_not_imported_again(tmp_path, real_file):
-    """A rejection the recheck undid is not imported again."""
+    """A rejection that was reopened because of new evidence is not brought back by reading the
+    decisions file again."""
     s = _settings(tmp_path)
     decisions_file.save(s, _case(), _rejected())
     store = Store(s.storage.path)
@@ -323,7 +338,7 @@ def test_a_rejection_the_recheck_undid_is_not_imported_again(tmp_path, real_file
 
 
 def test_merge_carries_a_reopened_rejection_to_the_laptop(tmp_path):
-    """Merge carries a reopened rejection to the laptop."""
+    """When CI reopened a rejected failure, merging CI's store on the laptop reopens it there too."""
     mine = Store(tmp_path / "mine.sqlite")
     mine.save_case(_case())
     mine.record(_case(), _rejected())
@@ -375,14 +390,16 @@ def rejected(tmp_path, monkeypatch):
 
 
 def test_nothing_new_means_no_model_call(rejected):
-    """Nothing new means no model call."""
+    """A rejected failure that comes back with the same evidence keeps its rejection without asking
+    the model."""
     s, store, state, _ = rejected
     result = pipeline.triage(s, rerun=False)
     assert state["calls"] == 0 and result.recalled == 1 and store.last_decision(result.cases[0].signature)
 
 
 def test_new_evidence_that_changes_the_verdict_reopens_it_with_the_history(rejected):
-    """New evidence that changes the verdict reopens it with the history."""
+    """A rejected failure with new evidence is judged again; when the verdict becomes a bug, it
+    returns to the queue with a draft and a note saying it was rejected before."""
     s, store, state, first = rejected
     state["source"], state["verdict"] = "v2", Verdict(category=Category.product_bug, confidence=0.9, root_cause="now clear")
     result = pipeline.triage(s, rerun=False)
@@ -395,7 +412,8 @@ def test_new_evidence_that_changes_the_verdict_reopens_it_with_the_history(rejec
 
 
 def test_new_evidence_that_changes_nothing_stands_and_is_not_asked_twice(rejected):
-    """New evidence that changes nothing stands and is not asked twice."""
+    """When new evidence does not change the verdict, the rejection stands, and the same evidence is
+    not sent to the model a second time."""
     s, store, state, first = rejected
     state["source"] = "v2"
     pipeline.triage(s, rerun=False)
@@ -405,7 +423,7 @@ def test_new_evidence_that_changes_nothing_stands_and_is_not_asked_twice(rejecte
 
 
 def test_a_duplicate_rejection_is_not_rechecked(rejected):
-    """A duplicate rejection is not rechecked."""
+    """A failure rejected as a duplicate is never judged again, whatever evidence comes back."""
     s, store, state, first = rejected
     store.forget(first.signature)
     store.record(first, Decision(action=Action.reject, reason=RejectReason.duplicate, by="a", at=NOW))
@@ -415,7 +433,7 @@ def test_a_duplicate_rejection_is_not_rechecked(rejected):
 
 
 def test_without_a_model_a_rejection_simply_stands(rejected):
-    """Without a model a rejection simply stands."""
+    """Without a model, a rejected failure with new evidence keeps its rejection."""
     s, _, state, _ = rejected
     state["source"] = "v2"
     assert pipeline.triage(s, rerun=False, use_model=False).recalled == 1 and state["calls"] == 0
@@ -439,7 +457,8 @@ def queue(tmp_path, monkeypatch):
 
 
 def test_approving_offline_records_it_and_files_when_back(queue):
-    """Approving offline records it and files when back."""
+    """Approving while the board is unreachable records a pending approval; opening the page files
+    nothing, and housekeeping files it once the board answers."""
     client, app, store, jira, calls, patch = queue
 
     def down(*a):
@@ -462,7 +481,8 @@ def test_approving_offline_records_it_and_files_when_back(queue):
 
 
 def test_a_refusal_from_the_board_is_still_an_error(queue):
-    """A refusal from the board is still an error."""
+    """When the board refuses the ticket (not just unreachable), approving fails with an error and
+    records nothing."""
     client, app, store, jira, _, patch = queue
 
     def refuse(*a):
@@ -475,7 +495,8 @@ def test_a_refusal_from_the_board_is_still_an_error(queue):
 
 
 def test_a_pending_approval_is_not_reopened_by_triage():
-    """A pending approval is not reopened by triage."""
+    """A pending approval is waiting to be filed, so triage does not treat it as an approval that
+    filed nothing."""
     s = Settings(board="jira")
     s.jira.url, s.jira.project = "https://j", "KAN"
     assert not filed_nothing(s, Decision(action=Action.approve, by="a", at=NOW, pending=True))
@@ -483,7 +504,8 @@ def test_a_pending_approval_is_not_reopened_by_triage():
 
 
 def test_review_link_opens_a_known_card_and_never_downloads_by_itself(queue, monkeypatch):
-    """Review link opens a known card and never downloads by itself."""
+    """A review link opens the failure's card when it is already here; for a new run it only shows a
+    page with a download button, and never downloads on a GET."""
     client, app, _store, *_ = queue
     r = client.get("/review?case=c1", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/#case-c1"
@@ -499,7 +521,8 @@ def test_review_link_opens_a_known_card_and_never_downloads_by_itself(queue, mon
 
 
 def test_review_post_needs_the_token_then_loads(queue, monkeypatch):
-    """Review post needs the token then loads."""
+    """Loading a run from the review page needs the form token; with it, the run is loaded and the
+    page opens the failure."""
     client, app, *_ = queue
     loaded = []
     monkeypatch.setattr(review, "load", lambda s, st, run: loaded.append(run))
@@ -519,7 +542,8 @@ def _email_rows():
 
 
 def test_email_links_each_failure_to_its_draft_and_never_to_localhost():
-    """Email links each failure to its draft and never to localhost."""
+    """The email links each failure to its draft on the published page and to its ticket, and never
+    to this machine."""
     d, row = _email_rows()
     run, drafts = "https://github.com/o/r/actions/runs/9", "https://github.com/o/r/actions/runs/9/artifacts/5"
     html = ci_email.html_body(d, {}, [], run, drafts)
@@ -533,7 +557,8 @@ def test_email_links_each_failure_to_its_draft_and_never_to_localhost():
 
 
 def test_drafts_page_is_complete_escaped_and_has_no_scripts(tmp_path):
-    """Drafts page is complete escaped and has no scripts."""
+    """The drafts page shows every required ticket field for each open failure, escapes the text,
+    and has no scripts."""
     store = Store(tmp_path / "s.sqlite")
     case = _case()
     case.verdict.root_cause = "<script>alert(1)</script>"
@@ -556,7 +581,8 @@ def test_drafts_page_is_complete_escaped_and_has_no_scripts(tmp_path):
 
 
 def test_drafts_page_embeds_screenshots(tmp_path):
-    """Drafts page embeds screenshots."""
+    """The drafts page embeds a failure's screenshot as a small JPEG and skips a screenshot file
+    that is missing."""
     shot = tmp_path / "s.png"
     Image.new("RGB", (2000, 1000), "white").save(shot)
     store = Store(tmp_path / "s.sqlite")
@@ -569,7 +595,8 @@ def test_drafts_page_embeds_screenshots(tmp_path):
 
 
 def test_each_ci_gives_its_run_link():
-    """Each CI gives its run link."""
+    """Each supported CI's environment variables give the link to the current run, and each such
+    link is recognised for downloading."""
     assert ci_comment.run_url({"TF_BUILD": "True", "SYSTEM_COLLECTIONURI": "https://dev.azure.com/org/",
                                "SYSTEM_TEAMPROJECT": "my proj", "BUILD_BUILDID": "7"}) == \
         "https://dev.azure.com/org/my%20proj/_build/results?buildId=7"
@@ -582,7 +609,8 @@ def test_each_ci_gives_its_run_link():
 
 
 def test_a_test_failing_a_new_way_on_ci_reaches_the_laptop_despite_an_old_decision(tmp_path):
-    """A test failing a new way on CI reaches the laptop despite an old decision."""
+    """When a test that was already decided fails in a new way on CI, the merge brings the new
+    failure into the laptop's queue."""
     mine = Store(tmp_path / "mine.sqlite")
     old = _case("slow", "old-failure")
     mine.save_case(old)
@@ -596,7 +624,8 @@ def test_a_test_failing_a_new_way_on_ci_reaches_the_laptop_despite_an_old_decisi
 
 
 def test_a_decision_from_a_link_is_confirmed_before_anything_happens(queue):
-    """A decision from a link is confirmed before anything happens."""
+    """A decision link only shows a confirmation; the decision is recorded by the POST with the form
+    token, and an unknown decision is refused."""
     client, app, store, *_ = queue
     page = client.get("/review?case=c1&decide=reject:already_fixed")
     assert page.status_code == 200 and "Mark as already fixed" in page.text and store.last_decision("sig") is None
@@ -613,7 +642,8 @@ def test_a_decision_from_a_link_is_confirmed_before_anything_happens(queue):
 
 
 def test_a_decision_link_can_load_the_run_first(queue, monkeypatch):
-    """A decision link can load the run first."""
+    """A decision link for a failure from a run not loaded yet loads the run on POST and then
+    records the decision."""
     client, app, store, *_ = queue
     page = client.get("/review?run=https://github.com/o/r/actions/runs/9&case=new1&decide=reject:flaky")
     assert "Mark as flaky" in page.text and "github.com" in page.text
@@ -629,7 +659,8 @@ def test_a_decision_link_can_load_the_run_first(queue, monkeypatch):
 
 
 def test_an_approval_with_no_board_can_be_filed_later_or_taken_back(tmp_path, monkeypatch):
-    """An approval with no board can be filed later or taken back."""
+    """An approval made before a board was set up shows as approved, not filed; once a board is set
+    up it can be filed, or reopened back into the queue."""
     s = Settings()
     s.storage.path = str(tmp_path / "s.sqlite")
     store = Store(s.storage.path)
@@ -652,7 +683,8 @@ def test_an_approval_with_no_board_can_be_filed_later_or_taken_back(tmp_path, mo
 
 
 def test_each_draft_link_shows_that_draft_alone_with_its_decisions(tmp_path):
-    """Each draft link shows that draft alone with its decisions."""
+    """Opening one draft's link on the drafts page shows only that draft, with links to decide it on
+    the team's queue and no scripts."""
     store = Store(tmp_path / "s.sqlite")
     case = _case()
     case.draft = ticket(case)
@@ -667,7 +699,8 @@ def test_each_draft_link_shows_that_draft_alone_with_its_decisions(tmp_path):
 
 
 def test_draft_buttons_go_to_jira_and_github_when_set_up(tmp_path):
-    """Draft buttons go to Jira and GitHub when set up."""
+    """With Jira and GitHub set up, Approve opens Jira's prefilled create page with the signature
+    label, and other decisions open GitHub's new-file page for one decision file."""
     store = Store(tmp_path / "s.sqlite")
     case = _case()
     case.draft = ticket(case)
@@ -692,7 +725,8 @@ def test_draft_buttons_go_to_jira_and_github_when_set_up(tmp_path):
 
 
 def test_without_jira_an_approval_is_committed_as_pending_and_nothing_links_here(tmp_path):
-    """Without Jira an approval is committed as pending and nothing links here."""
+    """Without Jira, Approve commits a pending approval file on GitHub; with neither set up, the
+    page shows only the command to review locally."""
     store = Store(tmp_path / "s.sqlite")
     case = _case()
     case.draft = ticket(case)
@@ -709,7 +743,8 @@ def test_without_jira_an_approval_is_committed_as_pending_and_nothing_links_here
 
 
 def test_decision_files_committed_on_github_are_read_and_forgotten(tmp_path, real_file):
-    """Decision files committed on GitHub are read and forgotten."""
+    """Decision files committed from the drafts page are imported (a broken one is skipped) and
+    deleted when the decision is forgotten."""
     s = _settings(tmp_path)
     folder = tmp_path / "tessella-decisions"
     folder.mkdir()
@@ -724,7 +759,8 @@ def test_decision_files_committed_on_github_are_read_and_forgotten(tmp_path, rea
 
 
 def test_the_dashboard_marks_a_ticket_created_in_jira_as_filed(tmp_path, monkeypatch):
-    """The dashboard marks a ticket created in Jira as filed."""
+    """A ticket someone created in Jira from the drafts page is found by its label during
+    housekeeping and recorded as filed."""
     s = Settings()
     s.storage.path = str(tmp_path / "s.sqlite")
     store = Store(s.storage.path)
@@ -738,7 +774,8 @@ def test_the_dashboard_marks_a_ticket_created_in_jira_as_filed(tmp_path, monkeyp
 
 
 def test_repo_folder_and_url():
-    """Repo folder and URL."""
+    """On GitHub Actions, the repository link and the project's folder inside the repository are
+    read from the environment."""
     env = {"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "o/r", "GITHUB_WORKSPACE": "/w"}
     assert ci_comment.repo_url(env) == "https://github.com/o/r"
     assert ci_comment.repo_folder("/w/examples/demo", env) == "examples/demo/"
@@ -746,7 +783,8 @@ def test_repo_folder_and_url():
 
 
 def test_five_buttons_show_the_duplicate_ticket_and_file_a_test_fix(tmp_path):
-    """Five buttons show the duplicate ticket and file a test fix."""
+    """Each draft has five buttons; a possible duplicate is shown with its ticket, and a test
+    problem is filed as a labelled test fix."""
     store = Store(tmp_path / "s.sqlite")
     case = _case()
     case.draft = ticket(case)
@@ -777,7 +815,8 @@ def test_five_buttons_show_the_duplicate_ticket_and_file_a_test_fix(tmp_path):
 
 
 def test_each_draft_links_to_its_test_in_the_allure_report(tmp_path):
-    """Each draft links to its test in the Allure report."""
+    """Each draft, the Jira description, the email and the PR comment link to the failing test
+    inside the Allure report."""
     store = Store(tmp_path / "s.sqlite")
     case = _case()
     case.evidence = [Evidence(kind=EvidenceKind.report, summary="Allure status: failed",
