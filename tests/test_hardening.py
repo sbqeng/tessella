@@ -5,7 +5,8 @@ import json
 import sys
 
 import httpx
-import pytest
+import respx
+from starlette.testclient import TestClient
 
 from tessella import llm
 from tessella.collect.allure import READER as ALLURE
@@ -15,6 +16,7 @@ from tessella.llm import health as model_health
 from tessella.memory.store import Store
 from tessella.models import Case, Category, Evidence, EvidenceKind, Origin
 from tessella.pipeline import triage
+from tessella.queue.app import create_app
 from tessella.safety import net
 from tessella.verdict import agent
 
@@ -108,11 +110,6 @@ def test_allure_pytest_result_carries_a_node_id(tmp_path):
 
 def test_queue_refuses_a_decision_without_its_form_token(tmp_path):
     """Queue refuses a decision without its form token."""
-    pytest.importorskip("fastapi")
-    from starlette.testclient import TestClient  # noqa: PLC0415 - the queue extra
-
-    from tessella.queue.app import create_app  # noqa: PLC0415 - the queue extra
-
     s = Settings()
     s.storage.path = str(tmp_path / "t.sqlite")
     Store(s.storage.path).save_case(_case())
@@ -189,7 +186,6 @@ def _ollama_settings(**kw):
 
 def test_doctor_models_reports_pulled_missing_and_capabilities(monkeypatch):
     """Doctor models reports pulled missing and capabilities."""
-    respx = pytest.importorskip("respx")
     monkeypatch.setattr(model_health, "_free_memory_bytes", lambda: 64 * 2**30)
     with respx.mock:
         respx.get("http://127.0.0.1:11435/api/tags").mock(return_value=httpx.Response(
@@ -208,7 +204,6 @@ def test_doctor_models_reports_pulled_missing_and_capabilities(monkeypatch):
 
 def test_doctor_models_says_when_the_server_is_down():
     """Doctor models says when the server is down."""
-    respx = pytest.importorskip("respx")
     with respx.mock:
         respx.get("http://127.0.0.1:11435/api/tags").mock(side_effect=httpx.ConnectError("down"))
         [check, *_] = model_health.check(_ollama_settings())

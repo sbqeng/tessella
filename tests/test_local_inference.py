@@ -6,6 +6,8 @@ import sys
 
 import httpx
 import pytest
+import respx
+from PIL import Image
 
 from tessella import llm
 from tessella.config import ModelSettings, Settings
@@ -61,7 +63,6 @@ FIELDS = json.dumps({"actual_result": "500", "expected_result": "200 and a refun
 
 def test_ollama_request_carries_schema_options_and_images(tmp_path):
     """Ollama request carries schema options and images."""
-    respx = pytest.importorskip("respx")
     ms = ModelSettings(provider="ollama_chat", name="m", base_url=OLLAMA, num_ctx=8192,
                        think=False)
     messages = [{"role": "system", "content": "sys"},
@@ -82,7 +83,6 @@ def test_ollama_request_carries_schema_options_and_images(tmp_path):
 
 def test_other_local_servers_get_the_schema_as_response_format():
     """Other local servers get the schema as response format."""
-    respx = pytest.importorskip("respx")
     ms = ModelSettings(provider="lm_studio", name="m", base_url="http://localhost:1234/v1")
     with respx.mock:
         route = respx.post("http://localhost:1234/v1/chat/completions").mock(
@@ -420,8 +420,6 @@ def test_reader_declares_the_test_file_when_it_sends_it(tmp_path, monkeypatch):
 
 def test_vision_images_are_scaled_and_the_changed_region_cropped(tmp_path):
     """Vision images are scaled and the changed region cropped."""
-    Image = pytest.importorskip("PIL.Image")
-
     shot = tmp_path / "shot.png"
     Image.new("RGB", (3000, 2000), "white").save(shot)
     paths = vision.prepare(str(shot), 1024, box=(100, 100, 400, 300), out_dir=tmp_path / "v")

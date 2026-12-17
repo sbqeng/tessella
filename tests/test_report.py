@@ -6,7 +6,8 @@ import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
-import pytest
+from starlette.testclient import TestClient
+from typer import testing as typer_testing
 
 from tessella import report
 from tessella.board import jira
@@ -27,6 +28,7 @@ from tessella.models import (
     Verdict,
 )
 from tessella.pipeline import triage
+from tessella.queue.app import create_app
 from tessella.report import panels
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -194,8 +196,6 @@ def test_models_panel_reads_the_audit_log(tmp_path):
 
 def test_report_command_writes_the_page(tmp_path):
     """Report command writes the page."""
-    typer_testing = pytest.importorskip("typer.testing")
-
     cfg = tmp_path / "t.yaml"
     cfg.write_text(f"storage:\n  path: {tmp_path}/db.sqlite\n"
                    f"data_policy:\n  audit_log: {tmp_path}/audit.jsonl\n")
@@ -251,12 +251,6 @@ def test_funnel_says_so_when_grouping_saved_nothing():
 
 def test_queue_serves_the_live_report(tmp_path):
     """Queue serves the live report."""
-    pytest.importorskip("fastapi")
-    pytest.importorskip("jinja2")
-    from starlette.testclient import TestClient  # noqa: PLC0415 - the queue extra
-
-    from tessella.queue.app import create_app  # noqa: PLC0415 - the queue extra
-
     s = _settings(tmp_path)
     store = Store(s.storage.path)
     _seed(store)
@@ -314,11 +308,6 @@ def test_every_panel_sits_in_one_tab_and_has_a_menu(tmp_path):
 
 def test_board_view_is_read_only_in_a_saved_file_and_decides_on_the_live_page(tmp_path):
     """Board view is read only in a saved file and decides on the live page."""
-    pytest.importorskip("fastapi")
-    from starlette.testclient import TestClient  # noqa: PLC0415 - the queue extra
-
-    from tessella.queue.app import create_app  # noqa: PLC0415 - the queue extra
-
     s = _settings(tmp_path)
     store = Store(s.storage.path)
     _seed(store)
@@ -356,11 +345,6 @@ def test_the_drawer_carries_the_draft_a_card_would_file(tmp_path):
 
 def test_a_board_that_refuses_the_ticket_says_why_and_records_nothing(tmp_path, monkeypatch):
     """A board that refuses the ticket says why and records nothing."""
-    pytest.importorskip("fastapi")
-    from starlette.testclient import TestClient  # noqa: PLC0415 - the queue extra
-
-    from tessella.queue.app import create_app  # noqa: PLC0415 - the queue extra
-
     s = _settings(tmp_path)
     s.board = "jira"
     store = Store(s.storage.path)

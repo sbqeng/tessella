@@ -7,13 +7,12 @@ import json
 
 import httpx
 import pytest
+import respx
 from rich.console import Console
 
 from tessella import config, llm
 from tessella.config import ModelSettings, Settings
 from tessella.llm import reply_cache, thinking
-
-respx = pytest.importorskip("respx")
 
 OLLAMA = "http://127.0.0.1:11435"
 ALLOW = ["localhost:11435"]

@@ -12,6 +12,7 @@ import hashlib
 import re
 from pathlib import Path
 
+from tessella import extras
 from tessella import llm
 from tessella.config import Settings
 from tessella.llm import DataClass
@@ -47,10 +48,10 @@ def prepare(image: str, max_px: int, box: tuple[int, int, int, int] | None = Non
     Small vision models read a 1024 px image as well as a 4K one, many times faster.
     Without Pillow the original is sent as it is."""
     try:
-        from PIL import Image  # noqa: PLC0415 - the vision extra (pillow)
+        open_image = extras.pillow().open
     except ImportError:
         return [image]
-    src = Image.open(image).convert("RGB")
+    src = open_image(image).convert("RGB")
     tag = hashlib.sha1(f"{image}|{max_px}|{box}".encode(), usedforsecurity=False).hexdigest()[:12]
     out_dir.mkdir(parents=True, exist_ok=True)
     scaled = src.copy()
@@ -119,12 +120,12 @@ def describe_region(case: Case, settings: Settings, spec: str, approver=None,
     if not case.screenshots or vision is None:
         return None
     try:
-        from PIL import Image  # noqa: PLC0415 - the vision extra (pillow)
+        open_image = extras.pillow().open
     except ImportError:
         return None
 
     image = case.screenshots[-1]
-    src = Image.open(image).convert("RGB")
+    src = open_image(image).convert("RGB")
     box = region_box(spec, src.width, src.height)
     if box is None:
         return None

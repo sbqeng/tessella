@@ -6,6 +6,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+import respx
 from typer.testing import CliRunner
 
 from tessella import collect, llm, pipeline
@@ -73,7 +74,6 @@ def _decide(store, case, action=Action.approve, reason=None, key="KAN-12"):
 
 def test_ollama_embed_request():
     """Ollama embed request."""
-    respx = pytest.importorskip("respx")
     ms = ModelSettings(provider="ollama_chat", name="nomic-embed-text", base_url=OLLAMA)
     with respx.mock:
         route = respx.post(f"{OLLAMA}/api/embed").mock(
@@ -476,7 +476,6 @@ def test_bench_reports_warm_speed(monkeypatch):
 
 def test_generate_stats_converts_nanoseconds():
     """Generate stats converts nanoseconds."""
-    respx = pytest.importorskip("respx")
     ms = ModelSettings(provider="ollama_chat", name="m", base_url=OLLAMA)
     with respx.mock:
         respx.post(f"{OLLAMA}/api/generate").mock(return_value=httpx.Response(200, json={

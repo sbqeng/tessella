@@ -11,6 +11,7 @@ from typing import NoReturn
 import typer
 
 from tessella import config
+from tessella import extras
 from tessella import report as report_page
 from tessella.ci import review as loader
 from tessella.cli.common import CONFIG, app, console, settings
@@ -21,11 +22,9 @@ PORT = 8484
 
 
 def _serve(s: config.Settings, port: int, **options) -> None:
-    """Start the dashboard server on `port`; `options` are the other Listen fields. The queue
-    extra is imported only here."""
-    from tessella.queue.app import Listen, serve  # noqa: PLC0415 - the queue extra (fastapi, uvicorn)
-
-    serve(s, Listen(port=port, **options))
+    """Start the dashboard server on `port`; `options` are the other Listen fields."""
+    web = extras.dashboard()
+    web.serve(s, web.Listen(port=port, **options))
 
 
 @app.command()

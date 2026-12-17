@@ -3,6 +3,7 @@
 from datetime import datetime
 
 import pytest
+from starlette.testclient import TestClient
 
 from tessella import board, pipeline
 from tessella import report as page
@@ -12,6 +13,7 @@ from tessella.draft.ticket import edit, keep_edits, render, ticket, undo_edits
 from tessella.memory.store import RunRecord, Store
 from tessella.models import Action, Case, Category, Decision, Origin, Verdict
 from tessella.pipeline import triage
+from tessella.queue.app import create_app
 from tessella.report import panels
 from tessella.verdict import agent, judging
 
@@ -90,10 +92,6 @@ def test_a_fresh_draft_keeps_the_reviewers_fields_only():
 @pytest.fixture
 def queue(tmp_path):
     """A dashboard app on a fresh store, with a client and its form token."""
-    from starlette.testclient import TestClient  # noqa: PLC0415 - the queue extra
-
-    from tessella.queue.app import create_app  # noqa: PLC0415 - the queue extra
-
     settings = Settings()
     settings.storage.path = str(tmp_path / "s.sqlite")
     store = Store(settings.storage.path)
@@ -132,10 +130,6 @@ def test_a_decided_draft_cannot_be_edited(queue):
 
 def test_approving_files_the_edited_text(tmp_path, monkeypatch):
     """Approving files the edited text."""
-    from starlette.testclient import TestClient  # noqa: PLC0415 - the queue extra
-
-    from tessella.queue.app import create_app  # noqa: PLC0415 - the queue extra
-
     filed = {}
 
     def create(cfg, draft, allow):

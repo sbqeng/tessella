@@ -13,11 +13,15 @@ from pathlib import Path
 
 import httpx
 import pytest
+import respx
+from starlette.testclient import TestClient
+from typer import testing as typer_testing
 
-from tessella import bundle
+from tessella import bundle, extras
 from tessella.cli import app
 from tessella.config import ModelSettings, Settings
 from tessella.llm import local as local_llm
+from tessella.mcp_server import Tools, build
 from tessella.memory.store import Store
 from tessella.models import (
     Case,
@@ -29,6 +33,7 @@ from tessella.models import (
     Origin,
     Verdict,
 )
+from tessella.queue.app import Listen, create_app, serve
 from tessella.safety import egress, net
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -87,8 +92,6 @@ def test_offline_allow_names_a_server_inside_your_network(offline):
 def test_offline_triage_fails_when_something_reaches_out(tmp_path):
     """A log source outside the machine is allowed by network.allow, so net.client lets the
     call through; offline mode still refuses it, and the run exits 3 instead of passing."""
-    typer_testing = pytest.importorskip("typer.testing")
-
     report = tmp_path / "junit.xml"
     report.write_text('<testsuite timestamp="2026-10-30T10:00:00"><testcase classname="a" '
                       'name="t1" time="1"><failure message="boom"/></testcase></testsuite>')
@@ -240,8 +243,6 @@ def _store(tmp_path) -> Store:
 
 def test_mcp_tools_serve_cases_and_evidence(tmp_path):
     """MCP tools serve cases and evidence."""
-    from tessella.mcp_server import Tools  # noqa: PLC0415 - the mcp extra
-
     tools = Tools(Settings(), _store(tmp_path))
     rows = tools.list_cases(category="product_bug")
     assert [r["id"] for r in rows] == ["c1"] and rows[0]["category"] == "product_bug"
@@ -256,8 +257,6 @@ def test_mcp_tools_serve_cases_and_evidence(tmp_path):
 
 def test_mcp_can_serve_summaries_only(tmp_path):
     """MCP can serve summaries only."""
-    from tessella.mcp_server import Tools  # noqa: PLC0415 - the mcp extra
-
     s = Settings()
     s.mcp.excerpts = False
     case = Tools(s, _store(tmp_path)).get_case("c1")
@@ -267,8 +266,6 @@ def test_mcp_can_serve_summaries_only(tmp_path):
 def test_mcp_server_lists_read_only_tools(tmp_path):
     """MCP server lists read only tools."""
     pytest.importorskip("mcp")
-    from tessella.mcp_server import build  # noqa: PLC0415 - the mcp extra
-
     server = build(Settings(), _store(tmp_path))
     names = {t.name for t in asyncio.run(server.list_tools())}
     assert names == {"list_cases", "get_case", "find_cases", "cases_for_file", "recent_runs"}
@@ -278,8 +275,6 @@ def test_mcp_server_lists_read_only_tools(tmp_path):
 
 def test_model_server_key_comes_from_the_environment(monkeypatch):
     """Model server key comes from the environment."""
-    respx = pytest.importorskip("respx")
-
     ms = ModelSettings(provider="hosted_vllm", name="m", base_url="http://gpu.lan:8000/v1",
                        api_key_env="TEAM_MODEL_KEY")
     with pytest.raises(RuntimeError, match="TEAM_MODEL_KEY"):
@@ -305,11 +300,6 @@ def _team_settings(tmp_path, monkeypatch) -> Settings:
 
 def test_team_queue_needs_a_signed_in_reviewer(tmp_path, monkeypatch):
     """Team queue needs a signed in reviewer."""
-    pytest.importorskip("fastapi")
-    from starlette.testclient import TestClient  # noqa: PLC0415 - the queue extra
-
-    from tessella.queue.app import create_app  # noqa: PLC0415 - the queue extra
-
     s = _team_settings(tmp_path, monkeypatch)
     _store(tmp_path)
     app = create_app(s)
@@ -328,9 +318,6 @@ def test_team_queue_needs_a_signed_in_reviewer(tmp_path, monkeypatch):
 
 def test_queue_will_not_listen_beyond_this_machine_without_reviewers(tmp_path, monkeypatch):
     """Queue will not listen beyond this machine without reviewers."""
-    pytest.importorskip("fastapi")
-    from tessella.queue.app import Listen, serve  # noqa: PLC0415 - the queue extra
-
     s = Settings()
     s.storage.path = str(tmp_path / "t.sqlite")
     with pytest.raises(SystemExit, match="without reviewers"):
@@ -339,3 +326,12 @@ def test_queue_will_not_listen_beyond_this_machine_without_reviewers(tmp_path, m
     monkeypatch.delenv("PW_BOB")
     with pytest.raises(SystemExit, match="bob"):
         serve(s, Listen(host="0.0.0.0"))
+
+
+def test_a_missing_extra_says_which_extra_to_install():
+    """Loading a package that is not installed raises MissingExtra (an ImportError, so code
+    that works on without it still catches it) with the pip command for its extra."""
+    with pytest.raises(extras.MissingExtra, match=r"pip install 'tessella\[vision\]'"):
+        extras.load("tessella_no_such_package", "vision")
+    assert issubclass(extras.MissingExtra, ImportError)
+    assert extras.pillow("ImageDraw").__name__ == "PIL.ImageDraw"

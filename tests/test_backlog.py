@@ -8,6 +8,8 @@ import sqlite3
 from datetime import datetime, timedelta
 
 import pytest
+from starlette.testclient import TestClient
+from typer import testing as typer_testing
 
 from tessella import report
 from tessella.board import outcomes
@@ -24,6 +26,7 @@ from tessella.models import (
     Origin,
     Verdict,
 )
+from tessella.queue.app import create_app
 from tessella.report import data
 
 T0 = datetime(2026, 10, 24, 9, 0, 0)
@@ -386,8 +389,6 @@ def test_every_panel_has_a_row_in_the_customize_drawer_and_a_summary_preset(tmp_
 
 def test_sync_and_merge_commands(tmp_path):
     """Sync and merge commands."""
-    typer_testing = pytest.importorskip("typer.testing")
-
     cfg = tmp_path / "t.yaml"
     cfg.write_text(f"storage:\n  path: {tmp_path}/db.sqlite\n"
                    f"data_policy:\n  audit_log: {tmp_path}/audit.jsonl\n")
@@ -407,8 +408,6 @@ def test_sync_and_merge_commands(tmp_path):
 
 def test_report_command_writes_the_short_page_and_rejects_an_unknown_view(tmp_path):
     """Report command writes the short page and rejects an unknown view."""
-    typer_testing = pytest.importorskip("typer.testing")
-
     cfg = tmp_path / "t.yaml"
     cfg.write_text(f"storage:\n  path: {tmp_path}/db.sqlite\n"
                    f"data_policy:\n  audit_log: {tmp_path}/audit.jsonl\n")
@@ -421,12 +420,6 @@ def test_report_command_writes_the_short_page_and_rejects_an_unknown_view(tmp_pa
 
 def test_the_live_report_serves_the_short_page_too(tmp_path):
     """The live report serves the short page too."""
-    pytest.importorskip("fastapi")
-    pytest.importorskip("jinja2")
-    from starlette.testclient import TestClient  # noqa: PLC0415 - the queue extra
-
-    from tessella.queue.app import create_app  # noqa: PLC0415 - the queue extra
-
     s = _settings(tmp_path)
     Store(s.storage.path).save_case(_case("c1", "s1"))
     client = TestClient(create_app(s))

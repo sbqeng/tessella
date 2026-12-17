@@ -24,10 +24,11 @@ queue = ["fastapi>=0.111", "uvicorn>=0.30", "jinja2>=3.1", "python-multipart>=0.
 html = ["selectolax>=0.3"]
 vectors = ["sqlite-vec>=0.1"]
 vision = ["pillow>=10.0"]
-ocr = ["pillow>=10.0", "pytesseract>=0.3.10"]
-mcp = ["mcp>=1.2"]  # `tessella mcp`: cases and evidence for coding assistants  # screenshot redaction; also needs the tesseract program
+ocr = ["pillow>=10.0", "pytesseract>=0.3.10"]  # screenshot redaction; also needs the tesseract program
+mcp = ["mcp>=1.2"]  # `tessella mcp`: cases and evidence for coding assistants
 all = ["tessella[llm,queue,html,vectors,vision,mcp]"]
-dev = ["pytest>=8.2", "respx>=0.21", "ruff>=0.5", "pillow>=10.0"]
+# The tests import the dashboard (queue) and Pillow (vision) like any other dependency.
+dev = ["tessella[queue,vision]", "pytest>=8.2", "respx>=0.21", "ruff>=0.5"]
 
 [project.scripts]
 tessella = "tessella.cli:main"

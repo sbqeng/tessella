@@ -13,6 +13,8 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 import respx
+from PIL import Image
+from starlette.testclient import TestClient
 
 from tessella import board, pipeline
 from tessella.board import jira
@@ -38,6 +40,8 @@ from tessella.models import (
     RejectReason,
     Verdict,
 )
+from tessella.queue import housekeeping
+from tessella.queue.app import create_app
 from tessella.verdict import judging
 
 NOW = datetime(2026, 11, 9, 10, 0)
@@ -423,10 +427,6 @@ def test_without_a_model_a_rejection_simply_stands(rejected):
 @pytest.fixture
 def queue(tmp_path, monkeypatch):
     """A dashboard app filing to Jira, with a client and its form token."""
-    from starlette.testclient import TestClient  # noqa: PLC0415 - the queue extra
-
-    from tessella.queue.app import create_app  # noqa: PLC0415 - the queue extra
-
     s = Settings(board="jira")
     s.storage.path = str(tmp_path / "s.sqlite")
     store = Store(s.storage.path)
@@ -557,9 +557,6 @@ def test_drafts_page_is_complete_escaped_and_has_no_scripts(tmp_path):
 
 def test_drafts_page_embeds_screenshots(tmp_path):
     """Drafts page embeds screenshots."""
-    from PIL import Image  # noqa: PLC0415 - the vision extra
-
-
     shot = tmp_path / "s.png"
     Image.new("RGB", (2000, 1000), "white").save(shot)
     store = Store(tmp_path / "s.sqlite")
@@ -633,10 +630,6 @@ def test_a_decision_link_can_load_the_run_first(queue, monkeypatch):
 
 def test_an_approval_with_no_board_can_be_filed_later_or_taken_back(tmp_path, monkeypatch):
     """An approval with no board can be filed later or taken back."""
-    from starlette.testclient import TestClient  # noqa: PLC0415 - the queue extra
-
-    from tessella.queue.app import create_app  # noqa: PLC0415 - the queue extra
-
     s = Settings()
     s.storage.path = str(tmp_path / "s.sqlite")
     store = Store(s.storage.path)
@@ -732,9 +725,6 @@ def test_decision_files_committed_on_github_are_read_and_forgotten(tmp_path, rea
 
 def test_the_dashboard_marks_a_ticket_created_in_jira_as_filed(tmp_path, monkeypatch):
     """The dashboard marks a ticket created in Jira as filed."""
-    from tessella.queue import housekeeping  # noqa: PLC0415 - the queue extra
-    from tessella.queue.app import create_app  # noqa: PLC0415 - the queue extra
-
     s = Settings()
     s.storage.path = str(tmp_path / "s.sqlite")
     store = Store(s.storage.path)

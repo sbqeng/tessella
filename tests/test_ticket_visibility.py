@@ -4,7 +4,8 @@ queue's "Recently decided" list."""
 import json
 from datetime import datetime
 
-import pytest
+from starlette.testclient import TestClient
+from typer import testing as typer_testing
 
 from tessella.cli import app
 from tessella.cli.triage import ticket_cell
@@ -23,6 +24,7 @@ from tessella.models import (
     RejectReason,
     Verdict,
 )
+from tessella.queue.app import create_app
 
 JUNIT = ('<testsuite timestamp="2026-10-30T10:00:00">'
          '<testcase classname="tests.test_orders" name="test_cancel" time="1">'
@@ -34,8 +36,6 @@ JUNIT = ('<testsuite timestamp="2026-10-30T10:00:00">'
 
 def _triage(tmp_path, monkeypatch, *args):
     """Run `tessella triage` on a JUnit report; returns the command's result."""
-    typer_testing = pytest.importorskip("typer.testing")
-
     monkeypatch.setenv("COLUMNS", "220")
     report = tmp_path / "junit.xml"
     report.write_text(JUNIT)
@@ -99,11 +99,6 @@ def test_ticket_cell_links_the_key_and_explains_rejections():
 
 def _queue(tmp_path):
     """A dashboard app on the test's store, with a client."""
-    pytest.importorskip("fastapi")
-    from starlette.testclient import TestClient  # noqa: PLC0415 - the queue extra
-
-    from tessella.queue.app import create_app  # noqa: PLC0415 - the queue extra
-
     s = Settings()
     s.storage.path = str(tmp_path / "t.sqlite")
     return TestClient(create_app(s))
@@ -145,10 +140,6 @@ def test_queue_says_nothing_about_matches_while_cases_are_open(tmp_path):
 
 def test_queue_serves_the_allure_report_and_links_each_failure_to_it(tmp_path, monkeypatch):
     """Queue serves the Allure report and links each failure to it."""
-    from starlette.testclient import TestClient  # noqa: PLC0415 - the queue extra
-
-    from tessella.queue.app import create_app  # noqa: PLC0415 - the queue extra
-
     monkeypatch.chdir(tmp_path)
     report = tmp_path / "reports" / "allure-report"
     (report / "data" / "test-cases").mkdir(parents=True)
@@ -181,10 +172,6 @@ def test_a_test_that_failed_another_way_is_listed_once(tmp_path):
 
 def test_decided_failures_link_to_allure_too(tmp_path, monkeypatch):
     """Decided failures link to Allure too."""
-    from starlette.testclient import TestClient  # noqa: PLC0415 - the queue extra
-
-    from tessella.queue.app import create_app  # noqa: PLC0415 - the queue extra
-
     monkeypatch.chdir(tmp_path)
     report = tmp_path / "reports" / "allure-report"
     (report / "data" / "test-cases").mkdir(parents=True)

@@ -15,6 +15,7 @@ from html import escape
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
+from tessella import extras
 from tessella.board.jira import label
 from tessella.ci.comment import allure_uid
 from tessella.memory.decisions_file import FOLDER
@@ -57,9 +58,7 @@ def _image(path: str) -> str | None:
     if not source.is_file():
         return None
     try:
-        from PIL import Image  # noqa: PLC0415 - the vision extra (pillow)
-
-        with Image.open(source) as im:
+        with extras.pillow().open(source) as im:
             im = im.convert("RGB")
             if im.width > _MAX_WIDTH:
                 im = im.resize((_MAX_WIDTH, round(im.height * _MAX_WIDTH / im.width)))

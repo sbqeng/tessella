@@ -5,7 +5,7 @@ import io
 import json
 import zipfile
 
-import pytest
+from PIL import Image
 
 from tessella.collect.allure import READER as ALLURE
 from tessella.collect.playwright_html import READER as PLAYWRIGHT
@@ -73,8 +73,6 @@ def test_pytest_html_embedded_screenshot_is_written_out(tmp_path, monkeypatch):
 
 def test_visual_diff_finds_the_changed_region(tmp_path):
     """Visual diff finds the changed region."""
-    Image = pytest.importorskip("PIL.Image")
-
     green = tmp_path / "green.png"
     red = tmp_path / "red.png"
     Image.new("RGB", (200, 100), "white").save(green)

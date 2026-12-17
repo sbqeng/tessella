@@ -5,7 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 
-import pytest
+from typer import testing as typer_testing
 
 from tessella import bundle
 from tessella.cli import app
@@ -81,8 +81,6 @@ def test_import_copies_a_model_from_the_system_ollama(tmp_path):
 
 def test_models_import_command(tmp_path, monkeypatch):
     """Models import command."""
-    typer_testing = pytest.importorskip("typer.testing")
-
     system = _ollama_store(tmp_path / "system")
     monkeypatch.chdir(tmp_path)
     (tmp_path / "c.yaml").write_text("storage: {path: t.sqlite}\n")

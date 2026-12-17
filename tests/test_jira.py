@@ -16,6 +16,7 @@ from tessella.draft.ticket import ticket
 from tessella.memory.store import Store
 from tessella.models import Action, Case, Category, Decision, Draft, DraftKind, Origin, Verdict
 from tessella.pipeline import _note_duplicates
+from tessella.queue.app import create_app
 
 ALLOW = ["x.atlassian.net"]
 CFG = Jira(url="https://x.atlassian.net", project="KAN", email="a@b.com")
@@ -79,8 +80,6 @@ def test_create_issue_links_to_existing_duplicate_instead_of_creating(monkeypatc
 def test_queue_reconciles_deleted_ticket(tmp_path, monkeypatch):
     """Queue reconciles deleted ticket."""
     monkeypatch.setenv("JIRA_TOKEN", "faketoken")
-
-    from tessella.queue.app import create_app  # noqa: PLC0415 - the queue extra
 
     db = str(tmp_path / "t.sqlite")
     settings = Settings(board="jira", jira=CFG, storage=Storage(path=db),

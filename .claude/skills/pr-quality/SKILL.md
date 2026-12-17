@@ -39,14 +39,14 @@ What it reports (the limits are CLAUDE.md's "Code quality" section):
 | LONG | a function over 40 lines |
 | C901, PLR1702 | complexity over 8, nesting over 3 blocks |
 | PLR0911/0912/0913/0915 | too many returns, branches, parameters (5) or statements (30) |
-| PLC0415 | an import inside a function (allowed only for an optional extra, with a comment) |
+| PLC0415 | an import inside a function (never: optional extras load through `tessella.extras`) |
 | TRY300/301, SIM, PERF401 | try/except and loop shapes with a simpler form |
 | ARG, ERA001 | unused arguments, commented-out code |
 
 Any finding in a touched file fails the change. Two kinds are never findings: Python's own
 protocol methods (`__enter__`, `__exit__`) need no docstring, and in tests a stand-in may keep
-arguments it does not use, because it must accept what the real function is called with. A finding that is a documented exception (an
-optional extra's import, a Typer or FastAPI command's one-parameter-per-option signature) carries
+arguments it does not use, because it must accept what the real function is called with. A finding that is a documented exception (a
+Typer or FastAPI command's one-parameter-per-option signature) carries
 a `noqa` with the reason; anything else is fixed, never silenced.
 
 ## 3. Judge (the scale)
@@ -60,7 +60,7 @@ finding with `file:line`, what is wrong, and the fix.
 | **Open/closed and dependencies (O, I, D)** | New behaviour plugs into existing seams; collaborators passed in | New `if kind == ...` chains where a registry exists (`READER`, `ORACLES`, model roles); reaching into another module's `_private` names; hard-wired globals that tests must patch |
 | **DRY** | No logic or literal repeated; existing helpers reused | Copy-pasted blocks with small edits; a new helper that duplicates one already in the codebase (grep for it); the same string, path or number in several places |
 | **YAGNI** | Only what the task needs | Parameters, options, config keys or branches nothing uses yet; abstractions with one caller "for later"; dead or commented-out code; leftovers the change made unused |
-| **KISS and structure** | Short, flat code; one narrow try; imports at the top | Functions over 40 lines, over 5 parameters, complexity over 8 or nested over 3 deep; a loop inside a loop; more than one try, a try around more than the call that fails, a catch-all instead of the errors that can happen or `safety.fail_open`; clever one-liners; imports inside functions (except optional extras); hidden state |
+| **KISS and structure** | Short, flat code; one narrow try; imports at the top | Functions over 40 lines, over 5 parameters, complexity over 8 or nested over 3 deep; a loop inside a loop; more than one try, a try around more than the call that fails, a catch-all instead of the errors that can happen or `safety.fail_open`; clever one-liners; imports inside functions (optional extras load through `tessella.extras`); hidden state |
 | **Names and docstrings** | A person new to the code understands every name and every docstring without reading the body | Abbreviations and initials (`ms`, `rec`, `cfg`, `d`, `tv`); vague or generic names (`data`, `tmp`, `do_it`, `_call`, `_send`, `handle`, `process`); a name that says how instead of what (`_raw`, `_Capture`); a module, class or function with no docstring, or one that repeats the name, uses jargon, or doesn't say what it returns or why it exists. Read every name and docstring in each touched file: a docstring must say what the thing is for in words a newcomer understands, never just repeat the name |
 
 **Total out of 12.** Any measured finding in a touched file takes the matching criterion to at

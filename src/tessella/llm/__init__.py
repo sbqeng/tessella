@@ -33,6 +33,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel
 
+from tessella import extras
 from tessella.config import OLLAMA_PROVIDERS, ModelSettings, Settings
 from tessella.llm import local as local_llm
 from tessella.llm import reply_cache, thinking
@@ -268,9 +269,7 @@ def _send_to_server(model: ModelSettings, request: local_llm.Chat, allow: list[s
     Returns (reply text with any thinking still in it, tokens used)."""
     if not model.is_cloud:
         return local_llm.chat(model, request, allow or [], watch)
-    import litellm  # noqa: PLC0415 - the llm extra, cloud roles only
-
-    response = litellm.completion(messages=request.messages, **litellm_options(model, request.temperature))
+    response = extras.litellm().completion(messages=request.messages, **litellm_options(model, request.temperature))
     usage = getattr(response, "usage", None)
     return response.choices[0].message.content or "", getattr(usage, "total_tokens", 0) or 0
 
@@ -415,8 +414,6 @@ def _embed_texts(model: ModelSettings, texts: list[str], allow: list[str]) -> li
     """One embedding call, with no policy check: `embed` does that first. Tests replace it."""
     if not model.is_cloud:
         return local_llm.embed(model, texts, allow)
-    import litellm  # noqa: PLC0415 - the llm extra, cloud roles only
-
-    response = litellm.embedding(model=f"{model.provider}/{model.name}", input=texts,
+    response = extras.litellm().embedding(model=f"{model.provider}/{model.name}", input=texts,
                                  api_base=model.base_url, timeout=model.timeout_s)
     return [d["embedding"] for d in response.data]

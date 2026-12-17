@@ -31,6 +31,7 @@ import tempfile
 import time
 import venv as venv_mod
 from dataclasses import dataclass, field
+from importlib import metadata
 from pathlib import Path
 
 FORMAT = 1
@@ -179,12 +180,10 @@ def _copy_models(contents: Contents, root: Path) -> None:
 
 def _manifest(contents: Contents, root: Path) -> dict:
     """The bundle's manifest: its format, what it holds and the SHA-256 of every file."""
-    from tessella import __version__  # noqa: PLC0415 - build only: install.py must run with no Tessella installed
-
     return {
         "format": FORMAT,
         "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-        "tessella": __version__,
+        "tessella": metadata.version("tessella"),
         "python": contents.python_version or f"{sys.version_info.major}.{sys.version_info.minor}",
         "platform": contents.platform or f"{sys.platform}-{_platform.machine()}",
         "extras": contents.extras,

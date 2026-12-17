@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
+from tessella import extras
 from tessella.config import Settings
 from tessella.models import Draft
 from tessella.safety.redact import redact_text
@@ -25,10 +26,8 @@ Word = tuple[str, Box, tuple[int, int, int]]  # text, (x0, y0, x1, y1), (block, 
 def _ocr_data(path: str) -> dict | None:
     """Tesseract's words and boxes for the image, or None when OCR is not installed or fails."""
     try:
-        import pytesseract  # noqa: PLC0415 - the ocr extra
-        from PIL import Image  # noqa: PLC0415 - the vision extra (pillow)
-
-        return pytesseract.image_to_data(Image.open(path), output_type=pytesseract.Output.DICT)
+        pytesseract = extras.tesseract()
+        return pytesseract.image_to_data(extras.pillow().open(path), output_type=pytesseract.Output.DICT)
     except (ImportError, OSError, RuntimeError):  # TesseractNotFoundError is an OSError
         return None
 
@@ -76,11 +75,9 @@ def redact_image(path: str, keys: list[str], out_dir: str | Path) -> tuple[str |
     words = ocr_words(path)
     if words is None:
         return None, 0
-    from PIL import Image, ImageDraw  # noqa: PLC0415 - the vision extra (pillow)
-
     boxes = secret_boxes(words, keys)
-    img = Image.open(path).convert("RGB")
-    draw = ImageDraw.Draw(img)
+    img = extras.pillow().open(path).convert("RGB")
+    draw = extras.pillow("ImageDraw").Draw(img)
     for x0, y0, x1, y1 in boxes:
         draw.rectangle((x0 - 2, y0 - 2, x1 + 2, y1 + 2), fill="black")
     out = Path(out_dir)

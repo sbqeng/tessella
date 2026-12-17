@@ -9,6 +9,8 @@ from datetime import datetime
 
 import httpx
 import pytest
+import respx
+from PIL import Image, ImageDraw, ImageFont
 
 from tessella import llm
 from tessella.collect.traces import TraceReader
@@ -91,8 +93,6 @@ def test_timestamps_with_zones_become_local_time():
 
 def test_loki_query_uses_the_window_and_the_allowlist(monkeypatch):
     """Loki query uses the window and the allowlist."""
-    respx = pytest.importorskip("respx")
-
     cfg = Logs(source="loki", url="http://loki.local:3100", query='{app="shop"}')
     case = _case(started_at=datetime(2026, 10, 18, 7, 56, 58), failed_at=datetime(2026, 10, 18, 7, 56, 59))
     with respx.mock:
@@ -110,8 +110,6 @@ def test_loki_query_uses_the_window_and_the_allowlist(monkeypatch):
 def test_elasticsearch_query_uses_the_window_and_the_query(monkeypatch):
     """Elasticsearch is asked for the test's time window and the configured query, and each
     hit's message (or the whole document when it has none) becomes a log block."""
-    respx = pytest.importorskip("respx")
-
     cfg = Logs(source="elasticsearch", url="http://es.local:9200", index="app-*", query="service:shop")
     case = _case(started_at=datetime(2026, 10, 18, 7, 56, 58), failed_at=datetime(2026, 10, 18, 7, 56, 59))
     at = datetime(2026, 10, 18, 7, 56, 58, 500000).astimezone().isoformat()
@@ -390,9 +388,6 @@ def test_secret_words_are_found_by_rule_label_and_line():
 
 def test_upload_uses_redacted_copies_or_leaves_out_when_required(tmp_path, monkeypatch):
     """Upload uses redacted copies or leaves out when required."""
-    pytest.importorskip("PIL")
-    from PIL import Image  # noqa: PLC0415 - the vision extra
-
     shot = tmp_path / "shot.png"
     Image.new("RGB", (200, 60), "white").save(shot)
     draft = Draft(kind=DraftKind.ticket, title="t", body="b", images=[str(shot)])
@@ -424,8 +419,6 @@ def test_real_ocr_masks_secrets_and_keeps_the_rest(tmp_path):
         pytesseract.get_tesseract_version()
     except OSError:  # TesseractNotFoundError: the program itself is missing
         pytest.skip("tesseract is not installed")
-    from PIL import Image, ImageDraw, ImageFont  # noqa: PLC0415 - the vision extra
-
     font = _large_font(ImageFont)
     img = Image.new("RGB", (900, 220), "white")
     draw = ImageDraw.Draw(img)
