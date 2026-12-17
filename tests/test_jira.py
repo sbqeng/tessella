@@ -318,3 +318,28 @@ def test_a_failed_screenshot_upload_keeps_the_created_issue(monkeypatch, tmp_pat
     draft = Draft(kind=DraftKind.ticket, title="t", body="b", signature="s", images=[str(p) for p in shots])
     assert jira.create_or_link(CFG, draft, ALLOW)[0] == "KAN-12"
     assert upload.call_count == 2
+
+
+def test_board_check_for_github_names_each_problem(monkeypatch):
+    """`doctor --board` on GitHub says what is missing (repo, token, allowlist), whether the
+    repository answers, and whether issues are turned off, reading only."""
+    monkeypatch.delenv("TESSELLA_TEST_GITHUB", raising=False)
+    settings = Settings(board="github")
+    settings.github.token_env = "TESSELLA_TEST_GITHUB"
+    assert board_check.check(settings)[0].name == "config"
+    settings.github.repo = "o/r"
+    assert board_check.check(settings)[0].name == "token"
+    monkeypatch.setenv("TESSELLA_TEST_GITHUB", "t0ken")
+    assert board_check.check(settings)[0].name == "network"
+    settings.network.allow = ["api.github.com"]
+    with respx.mock:
+        repo = respx.get("https://api.github.com/repos/o/r")
+        repo.mock(return_value=httpx.Response(404))
+        assert board_check.check(settings)[0].message == "GitHub answered 404 for o/r"
+        repo.mock(side_effect=httpx.ConnectError("down"))
+        assert board_check.check(settings)[0].name == "connection"
+        repo.mock(return_value=httpx.Response(200, json={"full_name": "o/r", "has_issues": False}))
+        checks = {c.name: c.ok for c in board_check.check(settings)}
+    assert checks == {"repo": True, "issues": False, "permission": None}
+    assert all(request.method == "GET" for request, _ in respx.calls)
+    assert board_check.check(Settings())[0].message == "set board: jira or board: github"

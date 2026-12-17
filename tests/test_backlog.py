@@ -403,6 +403,48 @@ def test_every_panel_has_a_row_in_the_customize_drawer_and_a_summary_preset(tmp_
 
 # ---- the commands
 
+def _command_config(tmp_path):
+    """A config file whose store and audit log live in the test's folder."""
+    cfg = tmp_path / "t.yaml"
+    cfg.write_text(f"storage:\n  path: {tmp_path}/db.sqlite\n"
+                   f"data_policy:\n  audit_log: {tmp_path}/audit.jsonl\n")
+    return cfg
+
+
+def test_forget_lists_decisions_and_drops_one_by_prefix_or_ticket(tmp_path):
+    """`tessella forget` lists recorded decisions; given a signature prefix or a ticket key it
+    drops exactly that decision, so the failure is open again. An unknown or ambiguous name
+    changes nothing and fails."""
+    cfg = _command_config(tmp_path)
+    store = Store(str(tmp_path / "db.sqlite"))
+    _approve(store, _case("c1", "abc111"), "KAN-1")
+    _approve(store, _case("c2", "abc222"), "KAN-2")
+    runner = typer_testing.CliRunner()
+    listing = runner.invoke(app, ["forget", "-c", str(cfg)])
+    assert "2 recorded decision(s)" in listing.output and "KAN-2" in listing.output
+    assert runner.invoke(app, ["forget", "abc", "-c", str(cfg)]).exit_code == 1  # two match
+    assert runner.invoke(app, ["forget", "zzz", "-c", str(cfg)]).exit_code == 1
+    assert store.last_decision("abc111") is not None and store.last_decision("abc222") is not None
+    assert runner.invoke(app, ["forget", "abc1", "-c", str(cfg)]).exit_code == 0
+    assert runner.invoke(app, ["forget", "KAN-2", "-c", str(cfg)]).exit_code == 0
+    assert store.last_decision("abc111") is None and store.last_decision("abc222") is None
+    assert {case.id for case in store.open_cases()} == {"c1", "c2"}
+    assert "No recorded decisions." in runner.invoke(app, ["forget", "-c", str(cfg)]).output
+
+
+def test_snapshot_copies_the_database_and_screenshots(tmp_path):
+    """`tessella snapshot` writes the database and the screenshots kept next to it into one
+    folder, the artifact CI publishes."""
+    cfg = _command_config(tmp_path)
+    Store(str(tmp_path / "db.sqlite")).save_case(_case())
+    (tmp_path / "screenshots" / "c1").mkdir(parents=True)
+    (tmp_path / "screenshots" / "c1" / "shot.png").write_bytes(b"png")
+    out = tmp_path / "export"
+    assert typer_testing.CliRunner().invoke(app, ["snapshot", str(out), "-c", str(cfg)]).exit_code == 0
+    assert (out / "screenshots" / "c1" / "shot.png").read_bytes() == b"png"
+    assert [case.id for case in Store(str(out / "tessella.sqlite")).all_cases()] == ["c1"]
+
+
 def test_sync_and_merge_commands(tmp_path):
     """The sync and merge commands report what they did, say 'nothing new' on a repeated merge, fail
     on a missing file, and refuse to sync tickets when Jira is not set up."""

@@ -442,3 +442,26 @@ def test_real_ocr_masks_secrets_and_keeps_the_rest(tmp_path):
     assert masked >= 3  # tesseract may read the card number as one or several words
     assert "hunter2" not in words and not any(w.startswith(("4111", "1111")) for w in words)
     assert "anna" in words and "password:" in words
+
+
+def test_preflight_names_what_is_wrong_with_each_health_url(monkeypatch):
+    """A health URL whose host has no address, that cannot be reached or that answers with a
+    server error becomes one piece of preflight evidence; a healthy one adds nothing."""
+    def resolve(host):
+        """Every test host has an address except gone.test."""
+        if host == "gone.test":
+            raise OSError("no address")
+        return "127.0.0.1"
+
+    monkeypatch.setattr(preflight.socket, "gethostbyname", resolve)
+    allow = ["up.test", "down.test", "broken.test", "gone.test"]
+    with respx.mock:
+        respx.get("http://up.test/health").mock(return_value=httpx.Response(200))
+        respx.get("http://down.test/health").mock(side_effect=httpx.ConnectError("refused"))
+        respx.get("http://broken.test/health").mock(return_value=httpx.Response(503))
+        found = preflight.check([f"http://{host}/health" for host in allow], allow)
+    assert [evidence.summary for evidence in found] == [
+        "http://down.test/health unreachable: refused",
+        "http://broken.test/health returned 503",
+        "DNS failed for gone.test"]
+    assert all(evidence.kind == EvidenceKind.preflight for evidence in found)
