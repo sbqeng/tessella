@@ -22,6 +22,7 @@ _FILE = re.compile(r"""(?:File "|\bat .*\(|^\s*)([\w./\\-]+\.(?:py|js|ts|tsx|jsx
 
 
 def _git(repo: str, *args: str) -> str:
+    """The output of a git command in `repo`, or "" when git is missing or the command fails."""
     git = shutil.which("git")
     if not git:
         return ""
@@ -33,6 +34,7 @@ def _git(repo: str, *args: str) -> str:
 
 
 def is_repo(repo: str) -> bool:
+    """Is this folder inside a git repository?"""
     return _git(repo, "rev-parse", "--is-inside-work-tree").strip() == "true"
 
 
@@ -43,6 +45,7 @@ def head(repo: str) -> str | None:
 
 
 def changed_files(repo: str, green: str) -> list[str]:
+    """The files changed since the commit `green`."""
     return [ln for ln in _git(repo, "diff", "--name-only", green).splitlines() if ln]
 
 
@@ -66,6 +69,8 @@ def files_of(case: Case, repo: str) -> list[str]:
 
 def diff_evidence(repo: str, green: str, only: list[str] | None = None,
                   max_chars: int = MAX_CHARS) -> Evidence | None:
+    """The code changed since the last green commit as evidence, limited to the files in `only`
+    (the failure's stack) when given."""
     changed = changed_files(repo, green)
     if not changed:
         return None

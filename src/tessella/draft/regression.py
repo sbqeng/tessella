@@ -1,4 +1,8 @@
-"""Regression tests from approved probe findings (pytest + httpx)."""
+"""Regression tests from approved probe findings (pytest + httpx).
+
+PLANNED, not used yet: `tessella export` will call this once probe confirms findings by replay.
+TODO(probe): call it from `tessella export`.
+"""
 
 from __future__ import annotations
 
@@ -21,6 +25,7 @@ def test_{name}():
 
 
 def regression_test(case: Case, base_url: str) -> Draft:
+    """A pytest file that replays the case's recorded requests, as a draft."""
     if case.flow is None:
         raise ValueError("a regression test needs the case's recorded flow")
     lines = []

@@ -17,7 +17,9 @@ import sqlite3
 import threading
 from pathlib import Path
 
+from tessella import llm
 from tessella.cluster.signature import normalize, top_project_frame
+from tessella.llm import DataClass
 from tessella.models import Case
 
 
@@ -29,12 +31,16 @@ def text_for(case: Case) -> str:
 
 
 def cosine(a: list[float], b: list[float]) -> float:
+    """How alike two vectors point, from -1 to 1; 0 when either is empty."""
     dot = sum(x * y for x, y in zip(a, b))
     na, nb = math.sqrt(sum(x * x for x in a)), math.sqrt(sum(y * y for y in b))
     return dot / (na * nb) if na and nb else 0.0
 
 
 class VectorIndex:
+    """Embeddings of reviewed failures, by signature and embedding model, in their own SQLite
+    file. Derived data: it can always be rebuilt."""
+
     def __init__(self, path: str | Path):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(path), check_same_thread=False)
@@ -44,11 +50,13 @@ class VectorIndex:
                             "case_id TEXT, vector TEXT, PRIMARY KEY (signature, model))")
 
     def add(self, signature: str, case_id: str, vector: list[float], model: str) -> None:
+        """Store (or replace) the vector of one failure for one model."""
         with self._lock, self.db:
             self.db.execute("INSERT OR REPLACE INTO vectors VALUES (?, ?, ?, ?)",
                             (signature, model, case_id, json.dumps(vector)))
 
     def has(self, signature: str, model: str) -> bool:
+        """Is there a vector for this failure from this model?"""
         with self._lock:
             return self.db.execute("SELECT 1 FROM vectors WHERE signature = ? AND model = ?",
                                    (signature, model)).fetchone() is not None
@@ -65,13 +73,17 @@ class VectorIndex:
         return sorted(scored, key=lambda r: r[2], reverse=True)[:k]
 
 
+def _embed_and_add(settings, index: VectorIndex, cases: list[Case], model: str) -> None:
+    """Embed a batch of failures in one call and add their vectors to the index."""
+    vectors = llm.embed(settings, [text_for(case) for case in cases], [DataClass.evidence_excerpts])
+    for case, vector in zip(cases, vectors):
+        index.add(case.signature, case.id, vector, model)
+
+
 def reindex(settings, store, batch: int = 16) -> dict:
     """Embed every decided failure the index does not have yet, for `tessella reindex`:
     after turning on the embedder, after `tessella merge`, or after switching embedder
     models. Through the policy gateway like every model call."""
-    from tessella.integrations import llm
-    from tessella.integrations.llm import DataClass
-
     ms = settings.models.embedder
     if ms is None:
         raise ValueError("no embedder role is configured (models.embedder)")
@@ -82,9 +94,6 @@ def reindex(settings, store, batch: int = 16) -> dict:
         if case.signature not in todo and not index.has(case.signature, model):
             todo[case.signature] = case
     cases = list(todo.values())
-    for i in range(0, len(cases), batch):
-        chunk = cases[i:i + batch]
-        vectors = llm.embed(settings, [text_for(c) for c in chunk], [DataClass.evidence_excerpts])
-        for c, v in zip(chunk, vectors):
-            index.add(c.signature, c.id, v, model)
+    for start in range(0, len(cases), batch):
+        _embed_and_add(settings, index, cases[start:start + batch], model)
     return {"embedded": len(cases), "model": model}

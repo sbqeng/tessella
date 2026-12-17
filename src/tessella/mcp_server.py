@@ -11,6 +11,7 @@ in the review queue. Everything served was redacted when it was collected; set
 
 from __future__ import annotations
 
+from tessella import extras
 from tessella.config import Settings
 from tessella.memory.store import Store
 from tessella.models import Case
@@ -25,6 +26,7 @@ STACK_LINES = 40
 
 
 def _row(case: Case, decision=None) -> dict:
+    """A short summary of a case for listings: id, title, verdict and decision."""
     v = case.verdict
     return {
         "id": case.id,
@@ -49,6 +51,7 @@ class Tools:
         self.store = store or Store(settings.storage.path)
 
     def _decisions(self) -> dict[str, object]:
+        """The latest decision on each case, by case id."""
         return {case.id: d for case, d in self.store.recent_decisions(limit=10_000)}
 
     def list_cases(self, state: str = "open", category: str | None = None,
@@ -121,20 +124,10 @@ class Tools:
                 for r in runs[-max(1, min(limit, 100)):]][::-1]
 
 
-def _server_class():
-    try:
-        from mcp.server.mcpserver import MCPServer  # mcp 2.x
-
-        return MCPServer
-    except ImportError:
-        from mcp.server.fastmcp import FastMCP  # mcp 1.x
-
-        return FastMCP
-
-
 def build(settings: Settings, store: Store | None = None):
+    """The MCP server with Tessella's read-only tools on it."""
     tools = Tools(settings, store)
-    server = _server_class()("tessella", instructions=INSTRUCTIONS)
+    server = extras.mcp_server_class()("tessella", instructions=INSTRUCTIONS)
     for fn in (tools.list_cases, tools.get_case, tools.find_cases, tools.cases_for_file,
                tools.recent_runs):
         server.tool(name=fn.__name__, description=fn.__doc__)(fn)
@@ -142,4 +135,5 @@ def build(settings: Settings, store: Store | None = None):
 
 
 def serve(settings: Settings) -> None:
+    """Serve the tools over stdio until the assistant disconnects."""
     build(settings).run("stdio")

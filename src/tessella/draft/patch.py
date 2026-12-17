@@ -17,8 +17,13 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from tessella import llm
 from tessella.config import Settings
+from tessella.investigate.rerun import run_once
+from tessella.llm import DataClass
 from tessella.models import Case, Draft, DraftKind
+from tessella.safety.fail_open import contained
+from tessella.verdict.pack import budget_chars, evidence_pack
 from tessella.verdict.prompts import redacted_summary
 
 SYSTEM = """You fix automated tests. You get a summary of a test failure that was already
@@ -45,9 +50,8 @@ def test_file_of(case: Case, repo: str) -> Path | None:
 
 
 def propose(case: Case, settings: Settings, approver=None) -> Draft | None:
-    from tessella.integrations import llm
-    from tessella.integrations.llm import DataClass
-
+    """A patch to the failing test from the fixer role, as a draft, or None when there is no
+    fixer or no test file."""
     fixer = settings.models.fixer
     if fixer is None:
         return None
@@ -58,12 +62,9 @@ def propose(case: Case, settings: Settings, approver=None) -> Draft | None:
     user = (f"{redacted_summary(case)}\n\nTest file {test_file.name}:\n"
             f"```\n{test_file.read_text()[:12000]}\n```")
     if not fixer.is_cloud:
-        from tessella.verdict.pack import budget_chars, evidence_pack
-
         user = f"{evidence_pack(case, budget_chars(fixer) // 2)}\n\n{user}"
         classes.append(DataClass.evidence_excerpts)
-    reply, _ = llm.complete("fixer", settings, SYSTEM, user, data_classes=classes,
-                            approver=approver)
+    reply, _ = llm.complete("fixer", settings, llm.Prompt(SYSTEM, user, classes, approver=approver))
     if "NO_FIX" in reply or "@@" not in reply:
         return None
     return Draft(kind=DraftKind.test_patch, title=f"Fix test: {case.title}",
@@ -78,29 +79,33 @@ def clean_diff(reply: str) -> str:
     return "\n".join(body).strip() + "\n"
 
 
+def _add_line(hunk: tuple[int, list[str], list[str]], line: str) -> None:
+    """Add one diff line to a hunk: context to both sides, `-` to the old, `+` to the new."""
+    tag, text = (line[:1], line[1:]) if line else (" ", "")
+    if tag in (" ", "-"):
+        hunk[1].append(text)
+    if tag in (" ", "+"):
+        hunk[2].append(text)
+
+
+def _hunks(diff: str) -> list[tuple[int, list[str], list[str]]]:
+    """The hunks of a single-file unified diff, each as (its stated start line, old lines,
+    new lines)."""
+    hunks: list[tuple[int, list[str], list[str]]] = []
+    for line in diff.splitlines():
+        header = _HUNK.match(line)
+        if header:
+            hunks.append((int(header.group(1)), [], []))
+        elif hunks and not line.startswith(("--- ", "+++ ")):
+            _add_line(hunks[-1], line)
+    return hunks
+
+
 def apply_diff(original: str, diff: str) -> str | None:
     """Apply a single-file unified diff. Each hunk's old lines must appear in the file
     (anywhere, nearest to the stated line first); returns None when one does not."""
-    src = original.splitlines()
-    out_lines = list(src)
-    hunks: list[tuple[int, list[str], list[str]]] = []
-    current: tuple[int, list[str], list[str]] | None = None
-    for line in diff.splitlines():
-        m = _HUNK.match(line)
-        if m:
-            current = (int(m.group(1)), [], [])
-            hunks.append(current)
-            continue
-        if current is None or line.startswith(("--- ", "+++ ")):
-            continue
-        tag, text = (line[:1], line[1:]) if line else (" ", "")
-        if tag == " ":
-            current[1].append(text)
-            current[2].append(text)
-        elif tag == "-":
-            current[1].append(text)
-        elif tag == "+":
-            current[2].append(text)
+    out_lines = original.splitlines()
+    hunks = _hunks(diff)
     if not hunks:
         return None
     shift = 0
@@ -116,23 +121,21 @@ def apply_diff(original: str, diff: str) -> str | None:
     return "\n".join(out_lines) + ("\n" if original.endswith("\n") else "")
 
 
-def _size(root: Path) -> int:
+def repository_size(root: Path) -> int:
+    """The size of the repository in bytes, without the folders never copied, counting only until
+    it passes MAX_COPY_BYTES."""
     total = 0
-    for p in root.rglob("*"):
-        if any(part in SKIP for part in p.relative_to(root).parts):
-            continue
-        if p.is_file():
-            total += p.stat().st_size
-            if total > MAX_COPY_BYTES:
-                break
+    for path in root.rglob("*"):
+        if path.is_file() and not any(part in SKIP for part in path.relative_to(root).parts):
+            total += path.stat().st_size
+        if total > MAX_COPY_BYTES:
+            break
     return total
 
 
 def verify(case: Case, settings: Settings, diff: str) -> tuple[bool | None, str]:
     """(True, why) when the test passes on every re-run in a patched temporary copy,
     (False, why) when it does not, (None, why) when it could not be checked."""
-    from tessella.investigate.rerun import run_once
-
     repo = Path(settings.inputs.repo).resolve()
     test_file = test_file_of(case, str(repo))
     if test_file is None:
@@ -140,7 +143,7 @@ def verify(case: Case, settings: Settings, diff: str) -> tuple[bool | None, str]
     patched = apply_diff(test_file.read_text(), diff)
     if patched is None:
         return False, "the diff does not apply to the current test file"
-    if _size(repo) > MAX_COPY_BYTES:
+    if repository_size(repo) > MAX_COPY_BYTES:
         return None, "the repository is too large to copy for a check"
     attempts = max(1, settings.rerun.attempts)
     with tempfile.TemporaryDirectory(prefix="tessella-fix-") as tmp:
@@ -160,18 +163,15 @@ def verify(case: Case, settings: Settings, diff: str) -> tuple[bool | None, str]
 def fix(case: Case, settings: Settings, rerun: bool = True, approver=None) -> tuple[str, str]:
     """(patch, status) for a test bug: a checked patch, or an empty patch with the reason.
     Never raises: a fixer that is down or wrong costs only the patch."""
-    try:
-        draft = propose(case, settings, approver)
-    except Exception as exc:  # noqa: BLE001
-        return "", f"no patch: the fixer call failed ({type(exc).__name__})"
+    draft = contained(lambda: propose(case, settings, approver), lambda error: error)
+    if isinstance(draft, Exception):
+        return "", f"no patch: the fixer call failed ({type(draft).__name__})"
     if draft is None:
         return "", "no patch: the fixer did not propose one"
     if not rerun:
         return draft.body, "not verified: re-runs are off (--no-rerun)"
-    try:
-        ok, why = verify(case, settings, draft.body)
-    except Exception as exc:  # noqa: BLE001
-        return draft.body, f"not verified: {type(exc).__name__}: {str(exc)[:120]}"
+    ok, why = contained(lambda: verify(case, settings, draft.body),
+                        lambda error: (None, f"{type(error).__name__}: {str(error)[:120]}"))
     if ok is False:
         return "", f"a patch was proposed and rejected: {why}"
     return draft.body, why if ok else f"not verified: {why}"

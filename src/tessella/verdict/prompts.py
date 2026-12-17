@@ -9,6 +9,7 @@ schemas use plain strings and literals (no $defs), so every local server can enf
 
 from __future__ import annotations
 
+import contextlib
 import re
 from typing import Literal
 
@@ -21,6 +22,9 @@ CategoryName = Literal["product_bug", "test_bug", "environment", "test_data", "f
 
 
 class Classification(BaseModel):
+    """The reader's first answer: the category, how sure it is, the root cause and the evidence
+    it cites."""
+
     category: CategoryName
     confidence: float = Field(ge=0.0, le=1.0)
     root_cause: str
@@ -28,6 +32,8 @@ class Classification(BaseModel):
 
 
 class TicketFields(BaseModel):
+    """The ticket fields the reader writes for a bug, in the second, smaller call."""
+
     actual_result: str
     expected_result: str
     steps_to_reproduce: str
@@ -36,6 +42,9 @@ class TicketFields(BaseModel):
 
 
 class FullVerdict(Classification, TicketFields):
+    """The classification and the ticket fields in one reply, for a reader that does both at once
+    (two_step: false)."""
+
     pass
 
 
@@ -95,6 +104,8 @@ Reply with JSON only: {{"tool": "...", "argument": "...", "reason": "one short s
 
 def investigate_prompt(pack: str, category: str, confidence: float, root_cause: str,
                        tried: list[str]) -> str:
+    """The evidence pack, the reader's first reading, and the tools already tried, for asking
+    which evidence it wants next."""
     lines = [pack, f"Your first reading: {category} ({confidence:.2f}). {root_cause}"]
     if tried:
         lines.append("Already tried: " + "; ".join(tried))
@@ -112,10 +123,43 @@ def redacted_summary(case: Case) -> str:
 
 
 def ticket_prompt(pack: str, category: str, root_cause: str) -> str:
+    """The evidence pack and the diagnosis, for asking the reader to write the ticket fields."""
     return f"{pack}\nDiagnosis: {category}. {root_cause}"
 
 
 _NUMBER = re.compile(r"\d+")
+
+
+def _as_text(field: str, value):
+    """A ticket field sent as a list becomes lines (steps numbered when they are not); a
+    missing one becomes empty text."""
+    if value is None:
+        return ""
+    if not isinstance(value, list):
+        return value
+    items = [str(x).strip() for x in value if str(x).strip()]
+    numbered = field == "steps_to_reproduce" and not any(_NUMBER.match(x) for x in items)
+    return "\n".join(f"{n}. {x}" if numbered else x for n, x in enumerate(items, 1))
+
+
+def _as_share(confidence):
+    """A confidence as a share of 1: "85%", "85" and 85 all become 0.85."""
+    if isinstance(confidence, str):
+        text = confidence.strip().rstrip("%")
+        with contextlib.suppress(ValueError):  # not a number: left for validation to reject
+            confidence = float(text)
+    if isinstance(confidence, (int, float)) and 1 < confidence <= 100:
+        return confidence / 100
+    return confidence
+
+
+def _as_indexes(used) -> list[int] | object:
+    """Evidence numbers written as "[2]", "evidence 2" or 2, as a list of ints."""
+    if isinstance(used, (str, int)):
+        used = [used]
+    if not isinstance(used, list):
+        return used
+    return [int(n) for x in used for n in _NUMBER.findall(str(x))]
 
 
 def coerce(data: dict) -> dict:
@@ -125,30 +169,12 @@ def coerce(data: dict) -> dict:
     if not isinstance(data, dict):
         return data
     out = dict(data)
-    for field in TicketFields.model_fields:
-        value = out.get(field)
-        if isinstance(value, list):
-            items = [str(x).strip() for x in value if str(x).strip()]
-            numbered = field == "steps_to_reproduce" and not any(_NUMBER.match(x) for x in items)
-            out[field] = "\n".join(f"{n}. {x}" if numbered else x for n, x in enumerate(items, 1))
-        elif value is None:
-            out[field] = ""
-    conf = out.get("confidence")
-    if isinstance(conf, str):
-        conf = conf.strip().rstrip("%")
-        try:
-            conf = float(conf)
-        except ValueError:
-            pass
-    if isinstance(conf, (int, float)) and 1 < conf <= 100:
-        conf = conf / 100
-    if conf is not None:
-        out["confidence"] = conf
-    used = out.get("evidence_used")
-    if isinstance(used, (str, int)):
-        used = [used]
-    if isinstance(used, list):
-        out["evidence_used"] = [int(n) for x in used for n in _NUMBER.findall(str(x))]
+    for field in TicketFields.model_fields:  # a missing field becomes empty text
+        out[field] = _as_text(field, out.get(field))
+    if out.get("confidence") is not None:
+        out["confidence"] = _as_share(out["confidence"])
+    if "evidence_used" in out:
+        out["evidence_used"] = _as_indexes(out["evidence_used"])
     if isinstance(out.get("category"), str):
         out["category"] = out["category"].strip().lower().replace(" ", "_").replace("-", "_")
     return out

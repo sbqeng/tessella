@@ -29,6 +29,6 @@ COPY --from=build /opt/venv /opt/venv
 COPY --from=build /opt/sbom.cdx.json /opt/sbom.cdx.json
 USER 10001:10001
 WORKDIR /work
-EXPOSE 8484
+EXPOSE 8484 8485
 ENTRYPOINT ["tessella"]
 CMD ["--help"]

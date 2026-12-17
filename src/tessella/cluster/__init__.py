@@ -1,4 +1,4 @@
-"""Cluster and recall: group Cases by signature, then check past decisions and Jira."""
+"""Grouping failures: cases with the same signature (the same error in the same code) are one group."""
 
 from tessella.cluster.signature import cluster, signature
 

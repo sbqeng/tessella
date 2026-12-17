@@ -1,26 +1,40 @@
+"""The data model, the evidence rules and the store's basics."""
+
 from datetime import datetime
 
 import pytest
 
-from tessella import net
 from tessella.memory.store import Store
-from tessella.models import Action, Case, Category, Decision, Evidence, EvidenceKind, Origin, RejectReason
-from tessella.redact import redact_text
+from tessella.models import (
+    Action,
+    Case,
+    Category,
+    Decision,
+    Evidence,
+    EvidenceKind,
+    Origin,
+    RejectReason,
+)
+from tessella.safety import net
+from tessella.safety.redact import redact_text
 from tessella.verdict.agent import parse
 
 
 def _case():
+    """A failure with one piece of report evidence."""
     return Case(id="c1", origin=Origin.test_failure, title="t", message="boom", signature="sig1",
                 evidence=[Evidence(kind=EvidenceKind.report, summary="500 in report")])
 
 
 def test_redaction_masks_tokens_and_keys():
+    """Redaction masks bearer tokens and the values of the named keys."""
     text = 'Authorization: Bearer eyJabc.def.ghi password=hunter2 {"card_number": "4111"}'
     out = redact_text(text, ["password", "card_number"])
     assert "hunter2" not in out and "eyJabc" not in out and "4111" not in out
 
 
 def test_allowlist_blocks_unknown_hosts():
+    """The network client refuses any host not in network.allow."""
     assert net.is_allowed("http://localhost:11434/api", ["localhost:11434"])
     assert not net.is_allowed("https://api.example.com", ["localhost:11434"])
     with net.client(["localhost:11434"]) as c, pytest.raises(net.EgressBlocked):
@@ -28,6 +42,7 @@ def test_allowlist_blocks_unknown_hosts():
 
 
 def test_store_remembers_rejections_by_signature():
+    """The store remembers a rejection by the failure's signature and keeps it out of the open list."""
     store = Store(":memory:")
     case = _case()
     store.save_case(case)
@@ -39,6 +54,7 @@ def test_store_remembers_rejections_by_signature():
 
 
 def test_store_forget_reopens_signature_for_the_queue():
+    """Forgetting a decision puts its failure back in the open list."""
     store = Store(":memory:")
     case = _case()
     store.save_case(case)
@@ -52,6 +68,7 @@ def test_store_forget_reopens_signature_for_the_queue():
 
 
 def test_record_is_idempotent_per_case():
+    """Recording the same decision twice for one failure keeps one."""
     # A double-submitted approval (e.g. a retry after a slow Jira call) must not write a
     # second decision row — the board dedups by signature, the local store has to match.
     store = Store(":memory:")
@@ -66,6 +83,7 @@ def test_record_is_idempotent_per_case():
 
 
 def test_existing_duplicate_decisions_are_cleaned_on_open(tmp_path):
+    """Duplicate decision rows left by an older version are removed when the store is opened."""
     # Older builds could leave two rows for one approval; reopening the store collapses them.
     path = tmp_path / "t.db"
     store = Store(path)
@@ -88,6 +106,7 @@ def test_existing_duplicate_decisions_are_cleaned_on_open(tmp_path):
 
 
 def test_verdict_without_cited_evidence_becomes_unknown():
+    """A verdict that cites no evidence becomes unknown."""
     case = _case()
     v = parse('{"category": "product_bug", "confidence": 0.9, "root_cause": "x", '
               '"evidence_used": []}', case, 0.6)
