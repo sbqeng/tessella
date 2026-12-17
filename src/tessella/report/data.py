@@ -237,8 +237,7 @@ def _board(runs: list[dict], by_sig: dict[str, list[Case]], decisions: dict) -> 
     first and carry the headline; older ones stay listed, marked as not in that run."""
     latest = [sig for sig in (runs[-1]["detail"] if runs else {}) if sig in by_sig]
     older = [sig for sig in by_sig if sig not in latest]
-    leads = {sig: next((m for m in by_sig[sig] if m.verdict), by_sig[sig][0])
-             for sig in latest + older}
+    leads = {sig: _lead(by_sig[sig]) for sig in latest + older}
 
     def view(sigs):
         """A triage-shaped view of these clusters, so board.classify can be reused."""
@@ -253,9 +252,16 @@ def _board(runs: list[dict], by_sig: dict[str, list[Case]], decisions: dict) -> 
             "counts": dict(counts), "latest": latest, "status": status}
 
 
+def _lead(members: list[Case]) -> Case:
+    """The case that speaks for its cluster: the one investigated (its verdict cites evidence),
+    else the first with a verdict, else the first."""
+    return next((m for m in members if m.cited_evidence()),
+                next((m for m in members if m.verdict), members[0]))
+
+
 def _cluster(sig: str, members: list[Case], decision) -> dict:
     """One cluster as the page shows it: its lead's verdict and the decision on it."""
-    lead = next((m for m in members if m.verdict), members[0])
+    lead = _lead(members)
     v, d = lead.verdict, decision
     state = "open" if d is None else "rejected" if d.action == Action.reject else "approved"
     return {

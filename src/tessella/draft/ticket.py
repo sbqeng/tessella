@@ -54,7 +54,7 @@ def ticket(case: Case, duplicates: list[str] | None = None) -> Draft:
     if case.verdict is None:
         raise ValueError("a ticket needs a verdict")
     v = case.verdict
-    cited = [case.evidence[i] for i in v.evidence_used]
+    cited = case.cited_evidence()
 
     flaky = v.category == Category.flaky
     description = f"{case.title} failed: {v.actual_result or case.message}"
@@ -111,7 +111,7 @@ def render(case: Case, draft: Draft) -> str:
     v = case.verdict
     if v is None:
         raise ValueError("a ticket needs a verdict")
-    cited = [case.evidence[i] for i in v.evidence_used]
+    cited = case.cited_evidence()
     evidence = "\n\n".join(f"**{e.kind}** — {e.summary}\n```\n{e.excerpt[:1500]}\n```" for e in cited)
     shots = "\n".join(f"- {p}" for p in draft.images)
     who = "edited and approved" if draft.edited_by else "approved"

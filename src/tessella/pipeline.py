@@ -119,6 +119,14 @@ def _collect(settings: Settings) -> list[Case]:
             if c.origin != Origin.probe_finding or at_least(c.severity, settings.probe.min_severity)]
 
 
+def _verdict_for(case: Case, lead: Case, verdict: Verdict | None) -> Verdict | None:
+    """The cluster's verdict as one of its cases carries it. Only the lead was investigated and
+    the verdict's evidence numbers point into the lead's pack, so the other cases cite none."""
+    if verdict is None or case is lead:
+        return verdict
+    return verdict.model_copy(update={"evidence_used": []})
+
+
 class _Triage:
     """One triage, in stages: recall what was decided, gather evidence one cluster at a time,
     judge (in parallel), then draft and save. State shared by the stages lives here."""
@@ -149,7 +157,8 @@ class _Triage:
         todo, gathered = self._gather(todo)
         self._judge(gathered)
         for members in todo:
-            self._conclude(members)
+            contained(lambda: self._conclude(members),
+                      lambda error: self._conclusion_failed(members, error))
         _record_run(store, self.result, duration_s=time.monotonic() - self.started,
                     model_s=llm.model_seconds() - self.model_before, git_commit=head(settings.inputs.repo))
         return self.result
@@ -267,7 +276,7 @@ class _Triage:
         in_jira: list[dict] = []
         for case in members:
             gather.keep_screenshots(case, self.settings)
-            case.verdict = verdict
+            case.verdict = _verdict_for(case, members[0], verdict)
             # Bugs and flaky tests always get a draft for a person to review; nothing is filed
             # without approval. environment/test_data/unknown get none (see CLAUDE.md).
             if verdict and verdict.category in _DRAFTED:
@@ -278,6 +287,13 @@ class _Triage:
             self.store.save_case(case)
         if self.memory:  # the index is derived data, never worth a failed run
             quietly("updating the memory index", lambda: self.memory.remember(members[0]), None)
+
+    def _conclusion_failed(self, members: list[Case], error: Exception) -> None:
+        """A cluster whose draft or save raised: saved as unknown with the reason and no draft,
+        so one cluster never stops the triage."""
+        for case in members:
+            case.verdict, case.draft = judging.failed(error), None
+            self.store.save_case(case)
 
     def _reopened(self, members: list[Case], verdict: Verdict | None) -> bool:
         """A rejected failure judged again: back to the queue if it is now a bug, else the

@@ -9,14 +9,14 @@ import pytest
 import respx
 from starlette.testclient import TestClient
 
-from tessella import llm
+from tessella import llm, pipeline
 from tessella.ci import artifacts as ci_artifacts
 from tessella.collect.allure import READER as ALLURE
 from tessella.config import ModelSettings, Settings
 from tessella.investigate import rerun
 from tessella.llm import health as model_health
 from tessella.memory.store import Store
-from tessella.models import Case, Category, Draft, DraftKind, Evidence, EvidenceKind, Origin
+from tessella.models import Case, Category, Draft, DraftKind, Evidence, EvidenceKind, Origin, Verdict
 from tessella.pipeline import triage
 from tessella.queue.app import answer_only_to_this_machine, create_app
 from tessella.safety import fail_open, net, redact_image
@@ -174,6 +174,59 @@ def test_one_failing_cluster_does_not_stop_the_run(tmp_path, monkeypatch):
     verdicts = [m[0].verdict for m in result.clusters.values()]
     assert len(calls) == 2  # the second cluster was still investigated
     assert verdicts[0].category == Category.unknown and "RuntimeError" in verdicts[0].root_cause
+
+
+def _junit(tmp_path, *failures: tuple[str, str]) -> Settings:
+    """Settings reading a JUnit report with one failing test per (name, message), with the store
+    and audit log in the test's folder."""
+    cases = "".join(f'<testcase classname="c" name="{name}"><failure message="{message}"/></testcase>'
+                    for name, message in failures)
+    report = tmp_path / "junit.xml"
+    report.write_text(f"<testsuite>{cases}</testsuite>")
+    s = Settings()
+    s.inputs.reports = [str(report)]
+    s.storage.path = str(tmp_path / "t.sqlite")
+    s.data_policy.audit_log = str(tmp_path / "calls.jsonl")
+    return s
+
+
+def test_a_verdict_citing_evidence_other_tests_lack_still_drafts_every_test(tmp_path, monkeypatch):
+    """Only a cluster's lead is investigated, so its verdict cites the lead's evidence numbers.
+    The other tests of the cluster still get a draft, cite nothing, and the run finishes (this
+    crashed a demo shop triage with an IndexError)."""
+    s = _junit(tmp_path, ("t1", "total is wrong"), ("t2", "total is wrong"))
+
+    def bug_citing_far_evidence(case):
+        """A product bug citing evidence number 7, beyond what any of these cases holds."""
+        return Verdict(category=Category.product_bug, confidence=0.9, root_cause="rc", evidence_used=[0, 7])
+
+    monkeypatch.setattr(agent, "heuristic", bug_citing_far_evidence)
+    [members] = triage(s, rerun=False, use_model=False).clusters.values()
+    lead, other = members
+    assert lead.verdict.evidence_used == [0, 7] and other.verdict.evidence_used == []
+    assert lead.draft and other.draft and lead.cited_evidence() == lead.evidence[:1]
+
+
+def test_a_cluster_whose_draft_fails_is_unknown_and_the_run_goes_on(tmp_path, monkeypatch):
+    """When writing one cluster's draft raises, that cluster is saved as unknown with the reason
+    and no draft, and the next cluster is still drafted."""
+    s = _junit(tmp_path, ("t1", "one"), ("t2", "two"))
+    monkeypatch.setattr(agent, "heuristic", lambda case: Verdict(category=Category.product_bug, confidence=0.9, root_cause="rc"))
+    drafted = []
+
+    def ticket_failing_once(case, duplicates=None):
+        """Raise for the first cluster's draft, draft the rest as usual."""
+        drafted.append(case.title)
+        if len(drafted) == 1:
+            raise ValueError("draft blew up")
+        return real_ticket(case, duplicates)
+
+    real_ticket = pipeline.ticket
+    monkeypatch.setattr(pipeline, "ticket", ticket_failing_once)
+    first, second = [members[0] for members in triage(s, rerun=False, use_model=False).clusters.values()]
+    assert first.verdict.category == Category.unknown and "draft blew up" in first.verdict.root_cause
+    assert first.draft is None and second.draft is not None
+    assert Store(s.storage.path).get_case(first.id).verdict.category == Category.unknown
 
 
 def test_timeout_is_passed_to_the_model_call():

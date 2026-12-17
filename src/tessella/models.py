@@ -208,6 +208,12 @@ class Case(BaseModel):
     reopened_from: str = ""
     recheck_fingerprint: str = ""
 
+    def cited_evidence(self) -> list[Evidence]:
+        """The evidence the verdict cites. A number outside this case's evidence is skipped: a
+        verdict is written for one case's numbered pack and can reach another case."""
+        cited = self.verdict.evidence_used if self.verdict else []
+        return [self.evidence[i] for i in cited if 0 <= i < len(self.evidence)]
+
     @staticmethod
     def make_id(*parts: str) -> str:
         """A short, stable id made from the parts that identify a failure (not for security)."""
