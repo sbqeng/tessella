@@ -91,12 +91,10 @@ def save(settings: Settings, case: Case, decision: Decision) -> None:
             entry[name] = str(value)
     if decision.pending:
         entry["pending"] = True
-    try:
+    with contextlib.suppress(OSError):  # a file that cannot be written never stops a decision
         kept = [e for e in (_read(path) if path.is_file() else [])
                 if (e["case_id"], e["signature"]) != (case.id, case.signature)]
         _write(path, [*kept, entry])
-    except OSError:
-        pass
 
 
 def remove(settings: Settings, signature: str) -> None:

@@ -153,7 +153,7 @@ def _issue_types(jira: Jira, base: str, c) -> list[str]:
         if r.status_code >= 400:
             return []
         return [t["name"] for t in r.json().get("issueTypes", [])]
-    except (ValueError, KeyError, OSError):
+    except (*net.NETWORK_ERRORS, ValueError, KeyError):
         return []
 
 
@@ -183,7 +183,7 @@ def find_by_signature(jira: Jira, signature: str, allow: list[str]) -> tuple[str
             if r.status_code >= 400:
                 return None
             issues = r.json().get("issues", [])
-    except (OSError, ValueError):
+    except (*net.NETWORK_ERRORS, ValueError):
         return None
     if not issues:
         return None
@@ -207,7 +207,7 @@ def ticket_status(jira: Jira, key: str, allow: list[str]) -> dict | None:
             if r.status_code >= 400:
                 return None
             fields = r.json().get("fields", {})
-    except (OSError, ValueError):
+    except (*net.NETWORK_ERRORS, ValueError):
         return None
     status = fields.get("status") or {}
     resolution = fields.get("resolution") or {}
@@ -248,7 +248,7 @@ def search(jira: Jira, clause: str, allow: list[str], limit: int = 20) -> list[d
             if r.status_code >= 400:
                 return []
             issues = r.json().get("issues", [])
-    except (OSError, ValueError, RuntimeError):
+    except (*net.NETWORK_ERRORS, ValueError):
         return []
     out = []
     for i in issues:

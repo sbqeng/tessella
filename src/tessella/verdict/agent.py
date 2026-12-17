@@ -46,7 +46,7 @@ def parse(raw: str, case: Case, min_confidence: float) -> Verdict:
     try:
         data = json.loads(llm.outermost_json(raw))
         verdict = Verdict.model_validate(prompts.coerce(data))
-    except (ValueError, TypeError):
+    except ValueError:  # not JSON, or not a verdict (a ValidationError is a ValueError)
         return Verdict(category=Category.unknown, confidence=0.0, root_cause="Unparseable model reply")
     return enforce(verdict, case, min_confidence)
 

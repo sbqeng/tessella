@@ -19,7 +19,7 @@ def _parsed_body(text: str | None, redact_keys: list[str] | None = None):
     text = redact_text(text, redact_keys or [])  # passwords in a login body, tokens in replies
     try:
         return json.loads(text)
-    except (ValueError, TypeError):
+    except ValueError:  # not JSON: keep the text
         return text
 
 

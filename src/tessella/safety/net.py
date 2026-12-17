@@ -17,7 +17,10 @@ log = logging.getLogger("tessella.net")
 class EgressBlocked(RuntimeError):
     """A connection to a host that is not on the network allowlist (or not allowed offline)."""
 
-    pass
+
+# What a request can raise when the host is down, slow, refused or not allowed. httpx's
+# errors are not OSErrors, so catching OSError alone misses every timeout and refused connection.
+NETWORK_ERRORS = (httpx.HTTPError, EgressBlocked, OSError)
 
 
 def _host_key(url: str) -> tuple[str, str]:

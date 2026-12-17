@@ -37,7 +37,7 @@ def _problem(client, url: str) -> str | None:
         return f"DNS failed for {host}"
     try:
         response = client.get(url)
-    except (httpx.HTTPError, net.EgressBlocked) as error:
+    except net.NETWORK_ERRORS as error:
         return f"{url} unreachable: {error}"
     return f"{url} returned {response.status_code}" if response.status_code >= 500 else None
 

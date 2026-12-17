@@ -386,7 +386,7 @@ def complete_json[T: BaseModel](role: str, settings: Settings, prompt: Prompt, r
         try:
             data = json.loads(outermost_json(raw))
             return reply_type.model_validate(coerce(data) if coerce else data), raw, total
-        except (ValueError, TypeError, AttributeError) as exc:  # ValidationError is a ValueError
+        except ValueError as exc:  # bad JSON; a ValidationError is a ValueError too
             attempt = replace(prompt, history=[
                 {"role": "assistant", "content": raw},
                 {"role": "user", "content": f"That reply was not valid: {str(exc)[:_ERROR_CHARS]}\n"

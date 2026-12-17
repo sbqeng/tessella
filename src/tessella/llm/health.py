@@ -114,7 +114,7 @@ def check_role(role: str, model: ModelSettings, settings: Settings) -> list[Chec
             if model.provider in OLLAMA:
                 return _check_ollama(role, model, client, base)
             return _check_openai_compatible(role, model, client, base)
-    except (httpx.HTTPError, net.EgressBlocked, ValueError) as exc:
+    except (*net.NETWORK_ERRORS, ValueError) as exc:
         return [Check(role, False, f"no answer from {base} ({type(exc).__name__}); is the "
                                    "model server running?")]
     except RuntimeError as exc:  # the API key variable is not set

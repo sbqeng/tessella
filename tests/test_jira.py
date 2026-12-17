@@ -50,6 +50,19 @@ def test_find_by_signature_hit_and_miss():
 
 
 @respx.mock
+def test_lookups_fail_open_when_jira_cannot_be_reached(monkeypatch):
+    """A refused connection or a timeout is not an OSError in httpx; the read-only lookups
+    still answer "nothing known" instead of stopping the triage."""
+    monkeypatch.setenv("JIRA_TOKEN", "faketoken")
+    respx.get(url__startswith="https://x.atlassian.net/").mock(side_effect=httpx.ConnectError("down"))
+    assert jira.find_by_signature(CFG, "sig123", ALLOW) is None
+    assert jira.ticket_status(CFG, "KAN-1", ALLOW) is None
+    assert jira.search_text(CFG, ["checkout"], ALLOW) == []
+    respx.get(url__startswith="https://x.atlassian.net/").mock(side_effect=httpx.ReadTimeout("slow"))
+    assert jira.search_tessella(CFG, ALLOW) == []
+
+
+@respx.mock
 def test_create_issue_links_to_existing_duplicate_instead_of_creating(monkeypatch):
     """Create issue links to existing duplicate instead of creating."""
     monkeypatch.setenv("JIRA_TOKEN", "faketoken")

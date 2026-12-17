@@ -80,7 +80,7 @@ def jira(settings: Settings) -> list[Check]:
         return [problem]
     try:
         out, reached = _sign_in_and_project(settings)
-    except (OSError, ValueError, RuntimeError) as exc:
+    except (*net.NETWORK_ERRORS, ValueError) as exc:
         return [Check("connection", False, str(exc)[:200])]
     if not reached:
         return out
@@ -108,7 +108,7 @@ def github(settings: Settings) -> list[Check]:
         if r.status_code >= 400:
             return [Check("repo", False, f"GitHub answered {r.status_code} for {github_settings.repo}")]
         repo = r.json()
-    except (OSError, ValueError, RuntimeError) as exc:
+    except (*net.NETWORK_ERRORS, ValueError) as exc:
         return [Check("connection", False, str(exc)[:200])]
     out = [Check("repo", True, repo.get("full_name", github_settings.repo))]
     if not repo.get("has_issues", True):
