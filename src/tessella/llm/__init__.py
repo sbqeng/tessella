@@ -5,7 +5,8 @@ Before each call, `authorize_call` checks, in order:
 1. the role (reader, vision, fixer, embedder) is configured;
 2. for a cloud model, the data policy lets every kind of data in the call leave the network;
 3. the model's host is on the network allowlist;
-4. if the role says approve_each_call, a person approved this call.
+4. if the role says approve_each_call, a person approved this call (PLANNED: nothing asks a
+   person yet, so such a call is always refused; TODO(approval): add the prompt).
 Then the call is written to the audit log: where it went, which kinds of data, its size and hash.
 
 Local models (Ollama, llama.cpp server, vLLM, LM Studio) are called directly through net.py
