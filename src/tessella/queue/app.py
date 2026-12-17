@@ -15,6 +15,7 @@ from dataclasses import dataclass
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.staticfiles import StaticFiles
 
 from tessella import report
@@ -135,10 +136,20 @@ class Listen:
     no_sign_in: bool = False
 
 
+def answer_only_to_this_machine(app: FastAPI) -> None:
+    """Refuse a request whose Host header is not this machine. Without sign-in, a web page
+    could otherwise point its own domain name at 127.0.0.1 (DNS rebinding), read the dashboard
+    with its form token and approve and file tickets."""
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=[*LOOPBACK_HOSTS, "[::1]"])
+
+
 def serve(settings: Settings, listen: Listen | None = None) -> None:
     """Serve on this machine only, or, for a team, on `listen.host` with every reviewer signed in."""
     listen = listen or Listen()
     if listen.host not in LOOPBACK_HOSTS and not listen.no_sign_in:
         _refuse_open_listening(settings, listen.host)
-    uvicorn.run(create_app(settings), host=listen.host, port=listen.port,
+    app = create_app(settings)
+    if not settings.team.reviewers:
+        answer_only_to_this_machine(app)
+    uvicorn.run(app, host=listen.host, port=listen.port,
                 ssl_certfile=listen.tls_cert, ssl_keyfile=listen.tls_key)

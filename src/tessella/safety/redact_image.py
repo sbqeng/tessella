@@ -19,6 +19,16 @@ from tessella.config import Settings
 from tessella.models import Draft
 from tessella.safety.redact import redact_text
 
+# The only files treated as screenshots. A path recorded on a case can come from another
+# machine's store (tessella review), so anything else (a key file, an HTML page) is refused.
+IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+
+
+def is_image_file(path: str | None) -> bool:
+    """Is this an existing file with a picture's extension?"""
+    return bool(path) and Path(path).suffix.lower() in IMAGE_SUFFIXES and Path(path).is_file()
+
+
 Box = tuple[int, int, int, int]
 Word = tuple[str, Box, tuple[int, int, int]]  # text, (x0, y0, x1, y1), (block, par, line)
 
@@ -91,12 +101,12 @@ def for_upload(draft: Draft, settings: Settings) -> Draft:
     """The draft as it may be filed: each screenshot replaced by its redacted copy, or
     left out when `screenshots.redact: required` and it could not be redacted."""
     policy = settings.screenshots.redact
-    if policy == "off" or not draft.images:
-        return draft
+    pictures = [p for p in draft.images if is_image_file(p)]
+    if policy == "off" or not pictures:
+        return draft.model_copy(update={"images": pictures})
     images = []
-    for p in draft.images:
-        redacted, _n = redact_image(p, settings.redact, settings.screenshots.path) \
-            if Path(p).is_file() else (None, 0)
+    for p in pictures:
+        redacted, _n = redact_image(p, settings.redact, settings.screenshots.path)
         if redacted:
             images.append(redacted)
         elif policy == "auto":

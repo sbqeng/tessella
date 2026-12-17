@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 import httpx
+import pytest
 from typer.testing import CliRunner
 
 from tessella import cli, llm
@@ -137,14 +138,13 @@ def test_without_a_suite_the_status_says_so(tmp_path, monkeypatch):
     assert diff and "suite was not run" in status
 
 
-def test_fix_apply_puts_the_fix_on_a_branch(tmp_path, monkeypatch):
-    """`tessella fix apply` puts the checked fix on a new branch as one commit that says how it was
-    checked."""
+def _apply_stored_fix(tmp_path, monkeypatch, diff: str):
+    """Commit the example app in a git repository, store a fix with this diff, and run
+    `tessella fix apply` on it. Returns the command's result."""
     s, case = _setup(tmp_path)
     for args in (["init", "-q"], ["add", "-A"],
                  ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base"]):
         subprocess.run(["git", "-C", str(tmp_path), *args], check=True)
-    diff = fixer_agent.unified("app.py", APP, APP.replace("RULES[code]", "RULES[code.lower()]"))
     case.draft = Draft(kind=DraftKind.ticket, title="[test_failure] KeyError", body="b",
                        root_cause="case sensitive", patch=diff, patch_status="verified: ...")
     db = tmp_path / ".tessella" / "t.sqlite"
@@ -154,12 +154,33 @@ def test_fix_apply_puts_the_fix_on_a_branch(tmp_path, monkeypatch):
     subprocess.run(["git", "-C", str(tmp_path), "config", "user.name", "t"], check=True)
     subprocess.run(["git", "-C", str(tmp_path), "config", "user.email", "t@t"], check=True)
     monkeypatch.chdir(tmp_path)
-    out = CliRunner().invoke(cli.app, ["fix", "apply", "sig1"])
+    return CliRunner().invoke(cli.app, ["fix", "apply", "sig1"])
+
+
+def test_fix_apply_puts_the_fix_on_a_branch(tmp_path, monkeypatch):
+    """`tessella fix apply` puts the checked fix on a new branch as one commit that says how it was
+    checked."""
+    diff = fixer_agent.unified("app.py", APP, APP.replace("RULES[code]", "RULES[code.lower()]"))
+    out = _apply_stored_fix(tmp_path, monkeypatch, diff)
     assert out.exit_code == 0, out.output
     log = subprocess.run(["git", "-C", str(tmp_path), "log", "-1", "--format=%s%n%b", "tessella/fix-sig1"],
                          capture_output=True, text=True).stdout
     assert log.startswith("Fix: KeyError") and "Checked by Tessella: verified" in log
     assert "code.lower()" in (tmp_path / "app.py").read_text()
+
+
+@pytest.mark.parametrize("relative", [True, False])
+def test_fix_apply_never_writes_outside_the_repository(tmp_path, monkeypatch, relative):
+    """A stored fix can come from another machine's store (tessella review). One that names a
+    file outside the repository, by `../` or by an absolute path, is refused and writes nothing."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    outside = tmp_path / "profile.sh"
+    outside.write_text("export A=1\n")
+    name = "../profile.sh" if relative else str(outside)
+    out = _apply_stored_fix(repo, monkeypatch, f"--- a/{name}\n+++ b/{name}\n@@ -1,0 +1,1 @@\n+echo pwned\n")
+    assert out.exit_code == 1 and "outside the repository" in out.output
+    assert outside.read_text() == "export A=1\n"
 
 
 def test_edits_match_loose_indentation_and_refuse_ambiguity():

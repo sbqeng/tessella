@@ -56,7 +56,7 @@ def load(settings: Settings, store: Store, source: str) -> dict[str, int]:
     """Download or open `source` and add it to the store. Returns rows added per table."""
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
-        ci_artifacts.fetch(source, folder)
+        ci_artifacts.fetch(source, folder, settings.network.allow)
         added = store.merge_from(folder / ci_artifacts.DATABASE)
         decisions_file.load(settings, store)  # teammates' decisions, from the repository
         _adopt_screenshots(folder, store, settings)

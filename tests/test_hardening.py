@@ -5,19 +5,21 @@ import json
 import sys
 
 import httpx
+import pytest
 import respx
 from starlette.testclient import TestClient
 
 from tessella import llm
+from tessella.ci import artifacts as ci_artifacts
 from tessella.collect.allure import READER as ALLURE
 from tessella.config import ModelSettings, Settings
 from tessella.investigate import rerun
 from tessella.llm import health as model_health
 from tessella.memory.store import Store
-from tessella.models import Case, Category, Evidence, EvidenceKind, Origin
+from tessella.models import Case, Category, Draft, DraftKind, Evidence, EvidenceKind, Origin
 from tessella.pipeline import triage
-from tessella.queue.app import create_app
-from tessella.safety import net
+from tessella.queue.app import answer_only_to_this_machine, create_app
+from tessella.safety import net, redact_image
 from tessella.verdict import agent
 
 
@@ -225,3 +227,69 @@ def test_doctor_models_flags_a_host_missing_from_the_allowlist():
     s = _ollama_settings(base_url="http://10.0.0.5:11434")
     [check, *_] = model_health.check(s)
     assert check.ok is False and "not in network.allow" in check.message
+
+
+# --- what a report, a CI artifact or a web page must not be able to do -----------------
+
+
+def test_a_test_id_is_one_argument_of_the_rerun_command():
+    """A test id comes from a report: spaces or dashes in it never add options to the re-run
+    command (pytest's --basetemp, for one, deletes the folder it is given)."""
+    cmd = rerun.command_line("pytest {test_id} -q", "tests/a.py::t[x --basetemp=/home/me]")
+    assert cmd == ["pytest", "tests/a.py::t[x --basetemp=/home/me]", "-q"]
+
+
+def test_the_dashboard_serves_pictures_only_and_never_as_a_page(tmp_path):
+    """A screenshot path stored on a case may come from another machine's store. Only a picture
+    is served, marked so a browser never runs it; a key file or an HTML page is not served."""
+    shot, page, key = tmp_path / "s.png", tmp_path / "x.html", tmp_path / "id_rsa"
+    for path in (shot, page, key):
+        path.write_bytes(b"data")
+    s = Settings()
+    s.storage.path = str(tmp_path / "t.sqlite")
+    case = _case()
+    case.screenshots = [str(shot), str(page), str(key)]
+    Store(s.storage.path).save_case(case)
+    client = TestClient(create_app(s))
+    first = client.get("/cases/c1/image/0")
+    assert first.status_code == 200 and first.headers["content-security-policy"] == "sandbox"
+    assert first.headers["x-content-type-options"] == "nosniff"
+    assert client.get("/cases/c1/image/1").status_code == 404
+    assert client.get("/cases/c1/image/2").status_code == 404
+
+
+def test_only_pictures_are_attached_to_a_ticket(tmp_path):
+    """Approving uploads the draft's images to the board: a path that is not a picture (a key
+    file named by a merged store) is never uploaded, whatever the redaction setting."""
+    shot, key = tmp_path / "s.png", tmp_path / "id_rsa"
+    shot.write_bytes(b"png")
+    key.write_bytes(b"secret")
+    s = Settings()
+    s.screenshots.redact = "off"
+    draft = Draft(kind=DraftKind.ticket, title="t", body="b", images=[str(shot), str(key)])
+    assert redact_image.for_upload(draft, s).images == [str(shot)]
+
+
+def test_a_run_link_sends_no_token_to_an_unknown_host(tmp_path, monkeypatch):
+    """The link decides where a CI token goes, so a link to a host that is neither a known CI
+    service nor in network.allow, or one that is not https, is refused before any request."""
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    with respx.mock:
+        route = respx.get(url__regex=".*")
+        with pytest.raises(net.EgressBlocked, match="not a known CI service"):
+            ci_artifacts.fetch("https://evil.example/o/r/actions/runs/9", tmp_path)
+        with pytest.raises(ValueError, match="only https"):
+            ci_artifacts.fetch("http://github.com/o/r/actions/runs/9", tmp_path)
+        assert not route.called
+
+
+def test_the_local_dashboard_answers_only_to_this_machine(tmp_path):
+    """Without sign-in, a request for another host name (a web page that pointed its own domain
+    at 127.0.0.1) is refused; this machine's names still work."""
+    s = Settings()
+    s.storage.path = str(tmp_path / "t.sqlite")
+    app = create_app(s)
+    answer_only_to_this_machine(app)
+    assert TestClient(app, base_url="http://evil.example:8484").get("/").status_code == 400
+    assert TestClient(app, base_url="http://127.0.0.1:8484").get("/").status_code == 200
+    assert TestClient(app, base_url="http://localhost:8484").get("/").status_code == 200

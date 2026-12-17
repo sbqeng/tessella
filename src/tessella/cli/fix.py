@@ -99,7 +99,9 @@ def fix_apply(which: str = typer.Argument(..., help="Ticket key (KAN-8) or signa
     repo = Path(s.inputs.repo).resolve()
     git = _Git(repo)
     path = target_of(case.draft.patch)
-    target = (repo / path) if path else None
+    target = (repo / path).resolve() if path else None
+    if target and not target.is_relative_to(repo):
+        raise _fail(f"[red]Refused:[/] the fix names {path}, which is outside the repository.")
     patched = apply_diff(target.read_text(), case.draft.patch) if target and target.is_file() else None
     if patched is None:
         raise _fail(f"[red]The fix no longer applies to {path or 'its file'}[/]: the code "

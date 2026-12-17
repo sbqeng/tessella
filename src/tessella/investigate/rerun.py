@@ -39,6 +39,12 @@ def test_id_for(case: Case, repo: str | Path = ".") -> str | None:
     return None
 
 
+def command_line(command: str, test_id: str) -> list[str]:
+    """The re-run command as arguments, with the test id as exactly one of them. The id comes
+    from a report, so a space or a leading dash in it must never add an option of its own."""
+    return shlex.split(command.format(test_id=shlex.quote(test_id)))
+
+
 def _never_ran(cmd: list[str], proc: subprocess.CompletedProcess) -> bool:
     """Did the command fail before running the test (no test matched, a usage error)? Then the
     result says nothing about the test."""
@@ -73,7 +79,7 @@ def run_once(case: Case, command: str, cwd: str | Path | None = None, repo: str 
     test_id = test_id_for(case, repo)
     if test_id is None:
         return None, "no runnable test id"
-    return _run_test(shlex.split(command.format(test_id=test_id)), cwd, env)
+    return _run_test(command_line(command, test_id), cwd, env)
 
 
 def _rerun_summary(results: list[bool]) -> str:
@@ -95,7 +101,7 @@ def rerun(case: Case, command: str, attempts: int = 2, repo: str | Path = ".") -
         return Evidence(kind=EvidenceKind.rerun,
                         summary="Not re-run: the report gives no runnable test id",
                         excerpt=case.title)
-    cmd = shlex.split(command.format(test_id=test_id))
+    cmd = command_line(command, test_id)
     outcomes = [_run_test(cmd) for _ in range(attempts)]
     results = [passed for passed, _ in outcomes if passed is not None]
     if not results:

@@ -148,7 +148,7 @@ def test_gitlab_finds_the_job_with_artifacts(tmp_path, artifact, monkeypatch):
     respx.get(f"{base}/pipelines/5/jobs").respond(json=[{"id": 1, "artifacts": []},
                                                         {"id": 2, "artifacts": [{"file_type": "archive"}]}])
     route = respx.get(f"{base}/jobs/2/artifacts").respond(content=artifact)
-    ci_artifacts.fetch("https://gl.example/g/p/-/pipelines/5", tmp_path)
+    ci_artifacts.fetch("https://gl.example/g/p/-/pipelines/5", tmp_path, ["gl.example"])
     assert route.calls[0].request.headers["private-token"] == "t" and (tmp_path / "tessella.sqlite").is_file()
 
 
@@ -173,7 +173,7 @@ def test_jenkins_including_folders(tmp_path, artifact, monkeypatch):
     monkeypatch.setenv("JENKINS_USER", "u")
     monkeypatch.setenv("JENKINS_TOKEN", "t")
     route = respx.get("https://ci.example/job/team/job/app/12/artifact/*zip*/archive.zip").respond(content=artifact)
-    ci_artifacts.fetch("https://ci.example/job/team/job/app/12/console", tmp_path)
+    ci_artifacts.fetch("https://ci.example/job/team/job/app/12/console", tmp_path, ["ci.example"])
     assert route.called and (tmp_path / "tessella.sqlite").is_file()
 
 

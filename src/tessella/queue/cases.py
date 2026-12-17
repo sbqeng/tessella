@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import FileResponse, PlainTextResponse
 
@@ -11,8 +9,11 @@ from tessella.draft import ticket as tickets
 from tessella.models import Category, Verdict
 from tessella.queue.deciding import NO_BOARD
 from tessella.queue.forms import checked_form, home, require_token, signed_in_or, to_case
+from tessella.safety.redact_image import is_image_file
 
 router = APIRouter(prefix="/cases/{case_id}")
+# A picture is shown as a picture: never sniffed as another type, never run as a page.
+_IMAGE_HEADERS = {"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox"}
 
 
 @router.get("/image/{n}")
@@ -21,9 +22,9 @@ def image(request: Request, case_id: str, n: int):
     Only paths recorded on the case can be served; nothing else on disk is reachable."""
     case = request.app.state.store.get_case(case_id)
     images = (case.screenshots + [e.image for e in case.evidence if e.image]) if case else []
-    if n < 0 or n >= len(images) or not Path(images[n]).is_file():
+    if n < 0 or n >= len(images) or not is_image_file(images[n]):
         raise HTTPException(status_code=404)
-    return FileResponse(images[n])
+    return FileResponse(images[n], headers=_IMAGE_HEADERS)
 
 
 @router.post("/decide")
