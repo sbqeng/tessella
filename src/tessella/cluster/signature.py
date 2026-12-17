@@ -26,8 +26,10 @@ _RULES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\s+"), " "),
 ]
 
-# Python frames: File "x.py", line 42, in fn  |  JS/Java frames: at fn (x.ts:42:7)
-_FRAME = re.compile(r'(?:File "([^"]+)", line (\d+))|(?:at .*?\(?([\w./\\-]+\.(?:ts|js|java|py)):(\d+))')
+# Python frames: File "x.py", line 42, in fn  |  JS/Java frames: at fn (x.ts:42:7)  |
+# pytest's own traceback: tests/test_x.py:42: in fn  (or `: AssertionError` on the last line)
+_FRAME = re.compile(r'(?:File "([^"]+)", line (\d+))|(?:at .*?\(?([\w./\\-]+\.(?:ts|js|java|py)):(\d+))'
+                    r'|(?:^\s*([\w./\\-]+\.py):(\d+): )', re.MULTILINE)
 _LIBRARY = ("site-packages", "node_modules", "/usr/lib", "<frozen")
 
 
@@ -44,8 +46,8 @@ def top_project_frame(stack: str) -> str:
     """File and line of the first project frame. The function name is left out on purpose:
     parametrized or copied tests have different names but fail on the same line."""
     for m in _FRAME.finditer(stack or ""):
-        path = m.group(1) or m.group(3) or ""
-        line = m.group(2) or m.group(4) or ""
+        path = m.group(1) or m.group(3) or m.group(5) or ""
+        line = m.group(2) or m.group(4) or m.group(6) or ""
         if path and not any(lib in path for lib in _LIBRARY):
             return f"{path.split('/')[-1]}:{line}"
     return ""
