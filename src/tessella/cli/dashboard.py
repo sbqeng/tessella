@@ -30,7 +30,7 @@ def _serve(s: config.Settings, port: int, **options) -> None:
 @app.command()
 def queue(config_file: Path | None = CONFIG, port: int = PORT,  # noqa: PLR0913 - a Typer command: one parameter per option
           host: str = typer.Option("127.0.0.1", "--host", help="Listen address. Anything but "
-                                   "this machine (e.g. 0.0.0.0 for a team) needs team.reviewers."),
+                                   "this machine (e.g. 0.0.0.0 for a team) needs team.reviewers and HTTPS."),
           tls_cert: Path | None = typer.Option(None, "--tls-cert", help="Serve HTTPS with this certificate."),
           tls_key: Path | None = typer.Option(None, "--tls-key", help="... and this private key."),
           no_sign_in: bool = typer.Option(False, "--no-sign-in", help="Listen beyond loopback without reviewers. Only inside a container whose port is published to 127.0.0.1.")):

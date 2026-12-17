@@ -326,14 +326,24 @@ def test_team_queue_needs_a_signed_in_reviewer(tmp_path, monkeypatch):
 def test_queue_will_not_listen_beyond_this_machine_without_reviewers(tmp_path, monkeypatch):
     """The dashboard refuses to listen beyond this machine without reviewers, or when a reviewer's
     password variable is not set."""
+    team_address = Listen(host="0.0.0.0", tls_cert="cert.pem", tls_key="key.pem")
     s = Settings()
     s.storage.path = str(tmp_path / "t.sqlite")
     with pytest.raises(SystemExit, match="without reviewers"):
-        serve(s, Listen(host="0.0.0.0"))
+        serve(s, team_address)
     s = _team_settings(tmp_path, monkeypatch)
     monkeypatch.delenv("PW_BOB")
     with pytest.raises(SystemExit, match="bob"):
-        serve(s, Listen(host="0.0.0.0"))
+        serve(s, team_address)
+
+
+def test_a_team_dashboard_needs_https(tmp_path, monkeypatch):
+    """Reviewers sign in with a password, so the dashboard refuses to listen beyond this machine
+    without a certificate and its key; only a container published to loopback (--no-sign-in) may."""
+    s = _team_settings(tmp_path, monkeypatch)
+    for listen in (Listen(host="0.0.0.0"), Listen(host="0.0.0.0", tls_cert="cert.pem")):
+        with pytest.raises(SystemExit, match="without HTTPS"):
+            serve(s, listen)
 
 
 def test_a_missing_extra_says_which_extra_to_install():

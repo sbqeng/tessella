@@ -112,8 +112,13 @@ def create_app(settings: Settings) -> FastAPI:
     return app
 
 
-def _refuse_open_listening(settings: Settings, host: str) -> None:
-    """Anyone who can reach the port could otherwise approve and file tickets."""
+def _refuse_open_listening(settings: Settings, listen: Listen) -> None:
+    """Anyone who can reach the port could otherwise approve and file tickets, and without
+    HTTPS every reviewer's password crosses the network in clear text."""
+    host = listen.host
+    if not (listen.tls_cert and listen.tls_key):
+        raise SystemExit(f"Refusing to serve the queue on {host} without HTTPS: reviewers sign "
+                         "in with a password. Pass --tls-cert and --tls-key.")
     if not settings.team.reviewers:
         raise SystemExit(f"Refusing to serve the queue on {host} without reviewers: add "
                          "team.reviewers to the config (name: PASSWORD_ENV_VAR).")
@@ -147,7 +152,7 @@ def serve(settings: Settings, listen: Listen | None = None) -> None:
     """Serve on this machine only, or, for a team, on `listen.host` with every reviewer signed in."""
     listen = listen or Listen()
     if listen.host not in LOOPBACK_HOSTS and not listen.no_sign_in:
-        _refuse_open_listening(settings, listen.host)
+        _refuse_open_listening(settings, listen)
     app = create_app(settings)
     if not settings.team.reviewers:
         answer_only_to_this_machine(app)
