@@ -1,5 +1,5 @@
-"""The interfaces the core depends on. Adapters in `integrations/` implement them, so the
-pipeline and the dashboard ask "the board" and never which board it is."""
+"""The interface the core files tickets through. `board/jira.py` and `board/github.py`
+implement it, so the pipeline and the dashboard ask "the board", never which board it is."""
 
 from __future__ import annotations
 

@@ -1,4 +1,9 @@
-"""Jira: duplicate search before drafting, issue creation only on SDET approval."""
+"""Jira as the board: the calls Tessella makes to Jira's REST API.
+
+Filing an approved draft (linking the ticket already labelled for its failure instead of
+filing it twice), checking whether a ticket still exists, reading a ticket's status, and
+searching the project for possible duplicates. Read calls fail open: when Jira cannot be
+reached they answer "nothing known" and the run goes on."""
 
 from __future__ import annotations
 
@@ -7,10 +12,11 @@ import mimetypes
 import re
 from pathlib import Path
 
-from tessella import net
+from tessella.board.port import Filed
 from tessella.config import Jira
 from tessella.models import Draft
-from tessella.ports import Filed
+from tessella.safety import net
+from tessella.safety.fail_open import quietly
 
 
 def _error_detail(r) -> str:
@@ -51,7 +57,7 @@ def auth_header(jira: Jira) -> str:
     return f"Bearer {jira.token}"
 
 
-def _label(signature: str) -> str:
+def label(signature: str) -> str:
     """The label every ticket for this failure carries, so it can be found again."""
     return f"tessella-{signature}"
 
@@ -65,52 +71,65 @@ def create_issue(jira: Jira, draft: Draft, allow: list[str]) -> tuple[str, str]:
     return key, url
 
 
-def create_or_link(jira: Jira, draft: Draft, allow: list[str]) -> tuple[str, str, bool]:
-    """Like create_issue, but also says whether it linked to an existing ticket
-    (True: a duplicate was avoided) or filed a new one (False)."""
+def _require_settings(jira: Jira) -> None:
+    """Raise RuntimeError, saying what to set, when the site, project or token is missing."""
     missing = [n for n, v in (("jira.url", jira.url), ("jira.project", jira.project)) if not v]
     if missing:
         raise RuntimeError(f"Set {' and '.join(missing)} in tessella.yaml (project must be the "
                            "project KEY, e.g. KAN — not its display name).")
-    if not jira.token:
-        hint = ""
-        if len(jira.token_env) > 40 or jira.token_env.startswith("ATATT"):
-            hint = (" It looks like the API token itself was pasted into jira.token_env; "
-                    "token_env must be the NAME of an env var (e.g. JIRA_TOKEN).")
-        raise RuntimeError(
-            f"No Jira token: the environment variable named by jira.token_env "
-            f"('{jira.token_env[:12]}…') is not set.{hint} "
-            f"Set token_env to a name like JIRA_TOKEN, then `export JIRA_TOKEN=<your-api-token>`."
-        )
-    existing = find_by_signature(jira, draft.signature, allow)
-    if existing:
-        return existing[0], existing[1], True
-    labels = ["tessella"] + ([_label(draft.signature)] if draft.signature else [])
+    if jira.token:
+        return
+    hint = ""
+    if len(jira.token_env) > 40 or jira.token_env.startswith("ATATT"):
+        hint = (" It looks like the API token itself was pasted into jira.token_env; "
+                "token_env must be the NAME of an env var (e.g. JIRA_TOKEN).")
+    raise RuntimeError(
+        f"No Jira token: the environment variable named by jira.token_env "
+        f"('{jira.token_env[:12]}…') is not set.{hint} "
+        f"Set token_env to a name like JIRA_TOKEN, then `export JIRA_TOKEN=<your-api-token>`.")
+
+
+def _rejection(jira: Jira, base: str, client, response) -> RuntimeError:
+    """Why Jira refused the issue, with the project's issue types when the type was wrong."""
+    detail = _error_detail(response)
+    if "issuetype" in detail.lower():
+        types = _issue_types(jira, base, client)
+        if types:
+            detail += (f". Project {jira.project}'s issue types are: {', '.join(types)}"
+                       f" — set jira.issue_type to one of these (currently '{jira.issue_type}').")
+    return RuntimeError(f"Jira rejected the issue ({response.status_code}): {detail}")
+
+
+def _new_issue_key(jira: Jira, base: str, draft: Draft, allow: list[str]) -> str:
+    """Create the issue, labelled for its failure, and return its key."""
+    labels = ["tessella"] + ([label(draft.signature)] if draft.signature else [])
     payload = {"fields": {"project": {"key": jira.project}, "summary": draft.title,
                           "description": wiki(draft.body), "issuetype": {"name": jira.issue_type},
                           "labels": labels}}
-    base = jira.url.rstrip("/")
     headers = {"Authorization": auth_header(jira), "Content-Type": "application/json",
                "Accept": "application/json"}
-    with net.client(allow, timeout=20, headers=headers, follow_redirects=True) as c:
-        r = c.post(f"{base}/rest/api/2/issue", json=payload)
-        if r.status_code >= 400:
-            detail = _error_detail(r)
-            if "issuetype" in detail.lower():
-                types = _issue_types(jira, base, c)
-                if types:
-                    detail += (f". Project {jira.project}'s issue types are: {', '.join(types)}"
-                               f" — set jira.issue_type to one of these (currently '{jira.issue_type}').")
-            raise RuntimeError(f"Jira rejected the issue ({r.status_code}): {detail}")
-        try:
-            data = r.json()
-        except ValueError:
-            raise RuntimeError(
-                f"Jira returned {r.status_code} but not JSON — jira.url is probably wrong. "
-                f"It must be the site base only (https://your-site.atlassian.net), with no "
-                f"/jira/... path. Body starts: {r.text[:200]!r}"
-            )
-        key = data["key"]
+    with net.client(allow, timeout=20, headers=headers, follow_redirects=True) as client:
+        response = client.post(f"{base}/rest/api/2/issue", json=payload)
+        if response.status_code >= 400:
+            raise _rejection(jira, base, client, response)
+    try:
+        return response.json()["key"]
+    except ValueError:
+        raise RuntimeError(
+            f"Jira returned {response.status_code} but not JSON — jira.url is probably wrong. "
+            f"It must be the site base only (https://your-site.atlassian.net), with no "
+            f"/jira/... path. Body starts: {response.text[:200]!r}") from None
+
+
+def create_or_link(jira: Jira, draft: Draft, allow: list[str]) -> tuple[str, str, bool]:
+    """Like create_issue, but also says whether it linked to an existing ticket
+    (True: a duplicate was avoided) or filed a new one (False)."""
+    _require_settings(jira)
+    existing = find_by_signature(jira, draft.signature, allow)
+    if existing:
+        return existing[0], existing[1], True
+    base = jira.url.rstrip("/")
+    key = _new_issue_key(jira, base, draft, allow)
     _attach(jira, base, key, draft.images, allow)
     return key, f"{base}/browse/{key}", False
 
@@ -125,12 +144,17 @@ def _attach(jira: Jira, base: str, key: str, images: list[str], allow: list[str]
     # Multipart upload needs its own client: no application/json Content-Type, and Jira
     # requires the X-Atlassian-Token: no-check header for attachment endpoints.
     headers = {"Authorization": auth_header(jira), "X-Atlassian-Token": "no-check"}
-    with net.client(allow, timeout=30, headers=headers) as c:
-        for p in files:
-            ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
-            with p.open("rb") as fh:
-                c.post(f"{base}/rest/api/2/issue/{key}/attachments",
-                       files={"file": (p.name, fh, ctype)})
+    with net.client(allow, timeout=30, headers=headers) as client:
+        for path in files:
+            quietly(f"attaching {path.name} to {key}",
+                    lambda path=path: _upload(client, f"{base}/rest/api/2/issue/{key}/attachments", path), None)
+
+
+def _upload(client, url: str, path: Path) -> None:
+    """Upload one file as an attachment; raises when Jira refuses it or cannot be reached."""
+    content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    with path.open("rb") as file:
+        client.post(url, files={"file": (path.name, file, content_type)}).raise_for_status()
 
 
 def _issue_types(jira: Jira, base: str, c) -> list[str]:
@@ -140,7 +164,7 @@ def _issue_types(jira: Jira, base: str, c) -> list[str]:
         if r.status_code >= 400:
             return []
         return [t["name"] for t in r.json().get("issueTypes", [])]
-    except (ValueError, KeyError, OSError):
+    except (*net.NETWORK_ERRORS, ValueError, KeyError):
         return []
 
 
@@ -161,7 +185,7 @@ def find_by_signature(jira: Jira, signature: str, allow: list[str]) -> tuple[str
         return None
     base = jira.url.rstrip("/")
     headers = {"Authorization": auth_header(jira), "Accept": "application/json"}
-    jql = f'project = "{jira.project}" AND labels = "{_label(signature)}"'
+    jql = f'project = "{jira.project}" AND labels = "{label(signature)}"'
     try:
         with net.client(allow, timeout=15, headers=headers, follow_redirects=True) as c:
             # /rest/api/3/search/jql is the current endpoint; /rest/api/2/search is deprecated.
@@ -170,7 +194,7 @@ def find_by_signature(jira: Jira, signature: str, allow: list[str]) -> tuple[str
             if r.status_code >= 400:
                 return None
             issues = r.json().get("issues", [])
-    except (OSError, ValueError):
+    except (*net.NETWORK_ERRORS, ValueError):
         return None
     if not issues:
         return None
@@ -194,7 +218,7 @@ def ticket_status(jira: Jira, key: str, allow: list[str]) -> dict | None:
             if r.status_code >= 400:
                 return None
             fields = r.json().get("fields", {})
-    except (OSError, ValueError):
+    except (*net.NETWORK_ERRORS, ValueError):
         return None
     status = fields.get("status") or {}
     resolution = fields.get("resolution") or {}
@@ -235,7 +259,7 @@ def search(jira: Jira, clause: str, allow: list[str], limit: int = 20) -> list[d
             if r.status_code >= 400:
                 return []
             issues = r.json().get("issues", [])
-    except (OSError, ValueError, RuntimeError):
+    except (*net.NETWORK_ERRORS, ValueError):
         return []
     out = []
     for i in issues:

@@ -14,8 +14,9 @@ from pathlib import Path
 
 import httpx
 
-from tessella import net
 from tessella.config import ModelSettings, Settings
+from tessella.llm.local import headers
+from tessella.safety import net
 
 OLLAMA = {"ollama", "ollama_chat"}
 
@@ -90,25 +91,30 @@ def _check_openai_compatible(role: str, model: ModelSettings, client: httpx.Clie
     return [Check(role, True, f"{model.name} is served at {url}")]
 
 
-def check_role(role: str, model: ModelSettings, settings: Settings) -> list[Check]:
-    """Every check for one role. A cloud model is not called, only noted."""
+def _setup_problem(role: str, model: ModelSettings, settings: Settings) -> Check | None:
+    """Why the role's server cannot be asked at all (a cloud model is only noted), or None."""
     if model.is_cloud:
-        return [Check(role, None,
-                      f"cloud model {model.provider}/{model.name}: not checked, no call made")]
+        return Check(role, None, f"cloud model {model.provider}/{model.name}: not checked, no call made")
     if not model.base_url:
-        return [Check(role, False, "local model has no base_url")]
+        return Check(role, False, "local model has no base_url")
     base = model.base_url.rstrip("/")
     if not net.is_allowed(base, settings.network.allow):
-        return [Check(role, False,
-                      f"{base} is not in network.allow, so every call would be refused")]
-    try:
-        from tessella.integrations.local_llm import headers
+        return Check(role, False, f"{base} is not in network.allow, so every call would be refused")
+    return None
 
+
+def check_role(role: str, model: ModelSettings, settings: Settings) -> list[Check]:
+    """Every check for one role. A cloud model is not called, only noted."""
+    problem = _setup_problem(role, model, settings)
+    if problem:
+        return [problem]
+    base = model.base_url.rstrip("/")
+    try:
         with net.client(settings.network.allow, timeout=5, headers=headers(model)) as client:
             if model.provider in OLLAMA:
                 return _check_ollama(role, model, client, base)
             return _check_openai_compatible(role, model, client, base)
-    except (httpx.HTTPError, net.EgressBlocked, ValueError) as exc:
+    except (*net.NETWORK_ERRORS, ValueError) as exc:
         return [Check(role, False, f"no answer from {base} ({type(exc).__name__}); is the "
                                    "model server running?")]
     except RuntimeError as exc:  # the API key variable is not set

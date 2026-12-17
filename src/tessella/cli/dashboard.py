@@ -6,29 +6,32 @@ import socket
 import threading
 import webbrowser
 from pathlib import Path
+from typing import NoReturn
 
 import typer
 
 from tessella import config
+from tessella import extras
 from tessella import report as report_page
-from tessella import review as loader
+from tessella.ci import review as loader
 from tessella.cli.common import CONFIG, app, console, settings
 from tessella.memory.store import Store
+from tessella.safety.fail_open import contained
 
 PORT = 8484
+PORT_OPTION = typer.Option(PORT, "--port", help="The dashboard's port; the test reports are served on the next one.")
 
 
 def _serve(s: config.Settings, port: int, **options) -> None:
-    """Start the dashboard server; the queue extra is imported only here."""
-    from tessella.queue.app import serve  # noqa: PLC0415 - the queue extra (fastapi, uvicorn)
-
-    serve(s, port, **options)
+    """Start the dashboard server on `port`; `options` are the other Listen fields."""
+    web = extras.dashboard()
+    web.serve(s, web.Listen(port=port, **options))
 
 
 @app.command()
-def queue(config_file: Path | None = CONFIG, port: int = PORT,  # noqa: PLR0913 - a Typer command: one parameter per option
+def queue(config_file: Path | None = CONFIG, port: int = PORT_OPTION,  # noqa: PLR0913 - a Typer command: one parameter per option
           host: str = typer.Option("127.0.0.1", "--host", help="Listen address. Anything but "
-                                   "this machine (e.g. 0.0.0.0 for a team) needs team.reviewers."),
+                                   "this machine (e.g. 0.0.0.0 for a team) needs team.reviewers and HTTPS."),
           tls_cert: Path | None = typer.Option(None, "--tls-cert", help="Serve HTTPS with this certificate."),
           tls_key: Path | None = typer.Option(None, "--tls-key", help="... and this private key."),
           no_sign_in: bool = typer.Option(False, "--no-sign-in", help="Listen beyond loopback without reviewers. Only inside a container whose port is published to 127.0.0.1.")):
@@ -58,6 +61,12 @@ def report(
         webbrowser.open(path.resolve().as_uri())
 
 
+def _could_not_load(error: Exception) -> NoReturn:
+    """Say in one line why a CI run could not be loaded (no traceback) and stop."""
+    console.print(f"[red]Could not load that run:[/] {error}")
+    raise typer.Exit(1)
+
+
 def _running(port: int) -> bool:
     """Is something already listening on this port on this machine?"""
     with socket.socket() as probe:
@@ -68,16 +77,12 @@ def _running(port: int) -> bool:
 def review(source: str | None = typer.Argument(None, help="Link to a CI run (GitHub, GitLab, Azure DevOps, Jenkins, CircleCI), or the downloaded tessella-db artifact. Omit to review what is already here."),
            case: str | None = typer.Option(None, "--case", help="Open this failure's card."),
            config_file: Path | None = CONFIG,
-           port: int = PORT,
+           port: int = PORT_OPTION,
            no_open: bool = typer.Option(False, "--no-open", help="Do not open the browser.")):
     """Bring a CI run's results here and open the review queue. After the download, everything works offline."""
     s = settings(config_file, models=False)
     if source:
-        try:
-            added = loader.load(s, Store(s.storage.path), source)
-        except Exception as exc:  # noqa: BLE001 - a plain reason, not a traceback
-            console.print(f"[red]Could not load that run:[/] {exc}")
-            raise typer.Exit(1)
+        added = contained(lambda: loader.load(s, Store(s.storage.path), source), _could_not_load)
         console.print(f"Loaded: {added['cases']} new failure(s), {added['decisions']} decision(s).")
     url = f"http://127.0.0.1:{port}/" + (f"#case-{case}" if case else "")
     running = _running(port)

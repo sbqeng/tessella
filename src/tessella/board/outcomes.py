@@ -12,8 +12,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Callable
 
+from tessella.board import jira
 from tessella.config import Settings
-from tessella.memory.store import Store
+from tessella.memory.store import Store, TicketOutcome
 
 OUTCOMES = ("fixed", "not_a_bug", "duplicate", "other", "open")
 LABELS = {"fixed": "Fixed", "not_a_bug": "Closed as not a bug", "duplicate": "Closed as duplicate",
@@ -48,8 +49,6 @@ def sync(settings: Settings, store: Store,
 
     `fetch(key)` is injectable for tests; by default it asks Jira. A ticket Jira cannot
     answer for keeps its last recorded outcome and is counted as skipped."""
-    from tessella.integrations import jira  # lazy: the report imports this module for its labels
-
     allow = settings.network.allow
     fetch = fetch or (lambda key: jira.ticket_status(settings.jira, key, allow))
     out = {"checked": 0, "skipped": 0, "changed": 0}
@@ -60,9 +59,9 @@ def sync(settings: Settings, store: Store,
             out["skipped"] += 1
             continue
         outcome = classify(info.get("category"), info.get("resolution"))
-        store.save_outcome(ticket["key"], outcome, ticket["signature"], info.get("status"),
+        store.save_outcome(TicketOutcome(ticket["key"], outcome, ticket["signature"], info.get("status"),
                            info.get("resolution"), info.get("created"), info.get("resolved"),
-                           at=datetime.now())
+                           at=datetime.now()))
         out["checked"] += 1
         if known.get(ticket["key"]) != outcome:
             out["changed"] += 1

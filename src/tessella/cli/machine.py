@@ -7,12 +7,15 @@ from pathlib import Path
 
 import typer
 
-from tessella import __version__, board_check, config, egress, mcp_server, net
+from tessella import __version__, config, mcp_server
 from tessella import bundle as b
+from tessella.board import check as board_check
 from tessella.cli.common import CONFIG, app, console, local_models, print_checks, settings
-from tessella.integrations import model_health, ollama_runtime
-from tessella.integrations.llm import describe_roles
 from tessella.investigate.visual import save_baseline
+from tessella.llm import describe_roles
+from tessella.llm import health as model_health
+from tessella.llm import ollama as ollama_runtime
+from tessella.safety import egress, net
 from tessella.setup import wizard
 
 _PROBE_HOSTS = ("example.com", "1.1.1.1")
@@ -55,8 +58,9 @@ def bundle(  # noqa: PLR0913 - a Typer command: one parameter per option
     if models_dir is None and s.ollama.enabled:
         models_dir = ollama_runtime.models_dir(s.ollama, s.inputs.repo)
     try:
-        manifest = b.build(out, project.resolve(), [e for e in extras.split(",") if e], names,
-                           models_dir, python_version, platform, ollama)
+        contents = b.Contents([e for e in extras.split(",") if e], names, models_dir, ollama,
+                              python_version, platform)
+        manifest = b.build(out, project.resolve(), contents)
     except b.BundleError as exc:
         console.print(f"[red]{exc}[/]")
         raise typer.Exit(1)
@@ -82,8 +86,7 @@ def install_(
     if models_dir is None:
         models_dir = ollama_runtime.models_dir(config.OllamaLocal())
     try:
-        b.install(source, venv=venv, models_dir=models_dir, ollama_dir=ollama_dir,
-                  say=console.print)
+        b.install(source, b.Destination(venv, models_dir, ollama_dir), say=console.print)
     except b.BundleError as exc:
         console.print(f"[red]{exc}[/]")
         raise typer.Exit(1)

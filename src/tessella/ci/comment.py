@@ -6,15 +6,18 @@ comment instead of adding another. Posting is best-effort: it never fails the bu
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 from urllib.parse import quote, urlsplit
 
-from tessella import net
+from tessella import board
 from tessella.models import Case, Category
+from tessella.safety import net
 
 # Hidden in the rendered comment; finds Tessella's own comment on the next run.
 MARKER = "<!-- tessella-ci-summary -->"
@@ -58,59 +61,90 @@ def _seen(history: tuple[int, int] | None) -> str:
     return f"{seen} of last {runs} runs" if seen else "new"
 
 
+@dataclass
+class _BoardView:
+    """What the board says about the run's clusters: each one's note, which are already
+    filed, which are decided, and the headline and note above the table."""
+
+    notes: dict[str, str] = field(default_factory=dict)
+    on_board: set[str] = field(default_factory=set)
+    decided: set[str] = field(default_factory=set)
+    headline: str | None = None
+    note: str | None = None
+
+
+def _board_view(result, cases: list[Case]) -> _BoardView:
+    """The board's view of a finished triage, or an empty one when there is no result."""
+    if result is None:
+        return _BoardView()
+    rows = board.classify(result)
+    view = _BoardView(notes={r.signature: r.note for r in rows},
+                      on_board={r.signature for r in rows if r.status == board.Status.on_board},
+                      decided={r.signature for r in rows if r.status == board.Status.decided},
+                      headline=board.headline(result, rows))
+    if result.out_of_time:
+        view.note = f"Time limit reached: {result.out_of_time} failure(s) were not judged."
+    elif not result.used_model and cases:
+        view.note = "This runner has no model, so failures are grouped but not judged."
+    return view
+
+
+def _verdict_cell(lead: Case, filed: bool) -> tuple[str, str]:
+    """The verdict column and the category for one cluster."""
+    if filed:
+        return "already filed", "filed"
+    if lead.verdict:
+        return f"{lead.verdict.category} ({lead.verdict.confidence:.0%})", str(lead.verdict.category)
+    return f"{kind(lead.message)}, not judged", "none"
+
+
+def _board_note(lead: Case, view: _BoardView, result) -> str:
+    """What the board column says for one cluster."""
+    note = view.notes.get(lead.signature, "new draft" if lead.draft else "not filed")
+    if not lead.verdict and result is not None and lead.signature not in view.on_board:
+        checked = getattr(result, "board_checked", False)
+        return "no ticket for this failure yet" if checked else "board not checked"
+    return note
+
+
+def _row(members: list[Case], view: _BoardView, result) -> dict:
+    """One cluster as a row of the digest: its verdict, cause, board status and ticket fields."""
+    lead, draft = members[0], members[0].draft
+    past = getattr(result, "decisions", {}).get(lead.signature) if result is not None else None
+    history = getattr(result, "history", {}) if result is not None else {}
+    verdict, category = _verdict_cell(lead, lead.signature in view.on_board)
+    cause = lead.verdict.root_cause if lead.verdict else lead.message
+    if draft and draft.possible_duplicates:
+        cause += f" Possible duplicate of {', '.join(draft.possible_duplicates)}."
+    return {
+        "ticket_key": getattr(past, "ticket_key", None), "ticket_url": getattr(past, "ticket_url", None),
+        "allure_uid": allure_uid(lead), "case_id": lead.id,
+        "open": lead.signature not in view.on_board and lead.signature not in view.decided,
+        "title": lead.title, "tests": [c.title for c in members], "verdict": verdict,
+        "category": category, "cause": cause, "board": _board_note(lead, view, result),
+        "seen": _seen(history.get(lead.signature)),
+        "actual": draft.actual_result if draft else "", "expected": draft.expected_result if draft else "",
+        "fix": draft.suggested_fix if draft else "", "checked_fix": draft.patch_status if draft else ""}
+
+
 def digest(cases: list[Case], queue_url: str | None = None, result=None) -> dict:
     """What the run found, as plain data: the comment and the email are both drawn from it,
     and it can be saved so they can be sent after the reports are uploaded."""
-    out: dict = {"headline": None, "note": None, "queue_url": queue_url, "rows": [], "more": 0,
-                 "counts": dict(Counter(str(c.verdict.category) if c.verdict else "not judged"
-                                        for c in cases).most_common())}
-    status, on_board, decided = {}, set(), set()
-    if result is not None:
-        from tessella import board
-
-        rows = board.classify(result)
-        decided = {r.signature for r in rows if r.status == board.Status.decided}
-        status = {r.signature: r.note for r in rows}
-        on_board = {r.signature for r in rows if r.status == board.Status.on_board}
-        out["headline"] = board.headline(result, rows)
-        if result.out_of_time:
-            out["note"] = f"Time limit reached: {result.out_of_time} failure(s) were not judged."
-        elif not result.used_model and cases:
-            out["note"] = "This runner has no model, so failures are grouped but not judged."
+    view = _board_view(result, cases)
     clusters: dict[str, list[Case]] = {}
-    for c in cases:
-        clusters.setdefault(c.signature or c.id, []).append(c)
+    for case in cases:
+        clusters.setdefault(case.signature or case.id, []).append(case)
     history = getattr(result, "history", {}) if result is not None else {}
-    checked = getattr(result, "board_checked", False)
-    out["show_seen"] = any(runs for _, runs in history.values())
-    out["more"] = max(0, len(clusters) - _ROWS)
-    out["drafted"] = sum(1 for m in clusters.values() if m[0].draft and m[0].verdict
-                         and m[0].verdict.category in _ACTIONABLE)
-    for members in list(clusters.values())[:_ROWS]:
-        lead, v, draft = members[0], members[0].verdict, members[0].draft
-        past = getattr(result, "decisions", {}).get(lead.signature) if result is not None else None
-        if lead.signature in on_board:
-            verdict, category = "already filed", "filed"
-        elif v:
-            verdict, category = f"{v.category} ({v.confidence:.0%})", str(v.category)
-        else:
-            verdict, category = f"{kind(lead.message)}, not judged", "none"
-        cause = v.root_cause if v else lead.message
-        if draft and draft.possible_duplicates:
-            cause += f" Possible duplicate of {', '.join(draft.possible_duplicates)}."
-        board_note = status.get(lead.signature, "new draft" if draft else "not filed")
-        if not v and result is not None and lead.signature not in on_board:
-            board_note = "no ticket for this failure yet" if checked else "board not checked"
-        out["rows"].append({
-            "ticket_key": getattr(past, "ticket_key", None), "ticket_url": getattr(past, "ticket_url", None),
-            "allure_uid": allure_uid(lead),
-            "case_id": lead.id, "open": lead.signature not in on_board and lead.signature not in decided,
-            "title": lead.title, "tests": [c.title for c in members], "verdict": verdict,
-            "category": category, "cause": cause, "board": board_note,
-            "seen": _seen(history.get(lead.signature)),
-            "actual": draft.actual_result if draft else "", "expected": draft.expected_result if draft else "",
-            "fix": draft.suggested_fix if draft else "", "checked_fix": draft.patch_status if draft else ""})
-    return out
+    return {
+        "headline": view.headline, "note": view.note, "queue_url": queue_url,
+        "counts": dict(Counter(str(c.verdict.category) if c.verdict else "not judged"
+                               for c in cases).most_common()),
+        "show_seen": any(runs for _, runs in history.values()),
+        "more": max(0, len(clusters) - _ROWS),
+        "drafted": sum(1 for m in clusters.values()
+                       if m[0].draft and m[0].verdict and m[0].verdict.category in _ACTIONABLE),
+        "rows": [_row(members, view, result) for members in list(clusters.values())[:_ROWS]],
+    }
 
 
 def allure_uid(case: Case) -> str | None:
@@ -123,17 +157,14 @@ def allure_uid(case: Case) -> str | None:
 
 
 def allure_uids(single_file: str | None) -> dict[str, str]:
-    """Test name -> its id inside a single-file Allure report. Allure gives every test a new id
-    each time it generates a report, so the id has to come from the very file being linked."""
-    import base64
-    import re as _re
-    from pathlib import Path
-
+    """Each test's name with its id inside a single-file Allure report. Allure gives every test a
+    new id each time it generates a report, so the id has to come from the very file being
+    linked."""
     if not single_file or not Path(single_file).is_file():
         return {}
     out: dict[str, str] = {}
     text = Path(single_file).read_text(encoding="utf-8", errors="replace")
-    for uid, blob in _re.findall(r"d\('data/test-cases/([0-9a-f]+)\.json','([A-Za-z0-9+/=]+)'\)", text):
+    for uid, blob in re.findall(r"d\('data/test-cases/([0-9a-f]+)\.json','([A-Za-z0-9+/=]+)'\)", text):
         try:
             data = json.loads(base64.b64decode(blob))
         except ValueError:
@@ -182,43 +213,59 @@ def _detail(row: dict, drafts: str | None = None) -> list[str]:
     return [*out, "</details>", ""]
 
 
-def markdown(findings: dict, run_link: str | None = None, links: list[tuple[str, str]] | None = None,
-             drafts: str | None = None) -> str:
-    """The digest as the comment GitHub or GitLab shows, and as the CI run's summary page."""
+def _intro(findings: dict, run_link: str | None, links: list[tuple[str, str]]) -> list[str]:
+    """The comment's opening: the headline, a note, the report links and how to review."""
     lines = [MARKER, "### Tessella run summary", ""]
     if findings["headline"]:
         lines += [f"**{findings['headline']}**", ""]
     if findings["note"]:
         more = f" [Add a model to CI]({_HOW_TO_ADD_A_MODEL})." if "no model" in findings["note"] else ""
         lines += [f"_{findings['note']}{more}_", ""]
-    reports = [*(links or []), *([("CI run", run_link)] if run_link else [])]
+    reports = [*links, *([("CI run", run_link)] if run_link else [])]
     if reports:
         lines += ["**Reports:** " + " · ".join(f"[{name}]({url})" for name, url in reports), ""]
     if run_link and any(r.get("open") for r in findings["rows"]):
         lines += [f"**Review on your machine:** `tessella review {run_link}`", ""]
     if not findings["rows"]:
         lines += ["No failures in the reports.", ""]
-    lines += [f"- **{cat}**: {n}" for cat, n in findings["counts"].items()]
-    if findings["rows"]:
-        head, rule = "| Failure | Tests | Verdict | Suspected cause | Board |", "| --- | --- | --- | --- | --- |"
-        if findings["show_seen"]:
-            head, rule = head + " Seen before |", rule + " --- |"
-        lines += ["", head, rule]
-        for r in findings["rows"]:
-            row = (f"| {_one_line(r['title'], 80)} | {len(r['tests'])} | {r['verdict']} "
-                   f"| {_one_line(r['cause'])} | {_one_line(r['board'], 100)} |")
-            lines.append(row + (f" {r['seen']} |" if findings["show_seen"] else ""))
-        if findings["more"]:
-            lines.append(f"\n_And {findings['more']} more failures: see the full report._")
-        details = [line for r in findings["rows"][:_DETAILS] for line in _detail(r, drafts)]
-        if details:
-            lines += ["", *details]
+    return lines
+
+
+def _table(findings: dict, drafts: str | None) -> list[str]:
+    """The table of failures, then the details of the first few."""
+    if not findings["rows"]:
+        return []
+    seen = findings["show_seen"]
+    head = "| Failure | Tests | Verdict | Suspected cause | Board |" + (" Seen before |" if seen else "")
+    rule = "| --- | --- | --- | --- | --- |" + (" --- |" if seen else "")
+    lines = ["", head, rule]
+    for r in findings["rows"]:
+        row = (f"| {_one_line(r['title'], 80)} | {len(r['tests'])} | {r['verdict']} "
+               f"| {_one_line(r['cause'])} | {_one_line(r['board'], 100)} |")
+        lines.append(row + (f" {r['seen']} |" if seen else ""))
+    if findings["more"]:
+        lines.append(f"\n_And {findings['more']} more failures: see the full report._")
+    details = [line for r in findings["rows"][:_DETAILS] for line in _detail(r, drafts)]
+    return lines + (["", *details] if details else [])
+
+
+def _closing(findings: dict, run_link: str | None) -> list[str]:
+    """Where the drafts wait for review, and that nothing is filed without approval."""
+    lines = []
     if findings["queue_url"]:
-        lines += ["", f"Drafts are waiting for review: {findings['queue_url']}"]
+        lines = ["", f"Drafts are waiting for review: {findings['queue_url']}"]
     elif findings["drafted"]:
         where = f"`tessella review {run_link}`" if run_link else "`tessella dashboard`"
-        lines += ["", f"{findings['drafted']} ticket draft(s) are waiting for review: {where}."]
-    lines += ["", "_Nothing is filed to Jira without SDET approval._"]
+        lines = ["", f"{findings['drafted']} ticket draft(s) are waiting for review: {where}."]
+    return [*lines, "", "_Nothing is filed to Jira without SDET approval._"]
+
+
+def markdown(findings: dict, run_link: str | None = None, links: list[tuple[str, str]] | None = None,
+             drafts: str | None = None) -> str:
+    """The digest as the comment GitHub or GitLab shows, and as the CI run's summary page."""
+    counts = [f"- **{category}**: {n}" for category, n in findings["counts"].items()]
+    lines = [*_intro(findings, run_link, links or []), *counts, *_table(findings, drafts),
+             *_closing(findings, run_link)]
     return "\n".join(lines)
 
 
@@ -269,8 +316,6 @@ def repo_url(env: dict[str, str] | None = None) -> str | None:
 
 def repo_folder(repo: str, env: dict[str, str] | None = None) -> str:
     """Where `inputs.repo` sits inside the checkout, as a path prefix ("" at its root)."""
-    from pathlib import Path
-
     env = dict(os.environ if env is None else env)
     top = env.get("GITHUB_WORKSPACE")
     if not top:
@@ -380,18 +425,21 @@ def host_of(target: Target) -> str:
 def post(target: Target, body: str, allow: list[str]) -> str:
     """Create Tessella's comment, or edit the one an earlier run left. Returns 'created' or
     'updated'. Raises on an HTTP error or a host outside network.allow; the caller reports it."""
-    with net.client(allow, timeout=20, headers=target.headers, follow_redirects=True) as c:
-        existing = None
-        r = c.get(target.list_url, params={"per_page": 100})
-        if r.status_code < 400:
-            for item in r.json():
-                if MARKER in (item.get("body") or ""):
-                    existing = item["id"]
-                    break
+    with net.client(allow, timeout=20, headers=target.headers, follow_redirects=True) as client:
+        existing = _existing_comment(client, target)
         if existing is not None:
-            r = c.request(target.edit_method, target.item_url.format(id=existing), json={"body": body})
-            r.raise_for_status()
+            response = client.request(target.edit_method, target.item_url.format(id=existing),
+                                      json={"body": body})
+            response.raise_for_status()
             return "updated"
-        r = c.post(target.list_url, json={"body": body})
-        r.raise_for_status()
+        response = client.post(target.list_url, json={"body": body})
+        response.raise_for_status()
         return "created"
+
+
+def _existing_comment(client, target: Target):
+    """The id of the comment an earlier run left (it carries MARKER), or None."""
+    response = client.get(target.list_url, params={"per_page": 100})
+    if response.status_code >= 400:
+        return None
+    return next((item["id"] for item in response.json() if MARKER in (item.get("body") or "")), None)

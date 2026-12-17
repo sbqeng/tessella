@@ -8,19 +8,33 @@ import sqlite3
 from datetime import datetime, timedelta
 
 import pytest
+from starlette.testclient import TestClient
+from typer import testing as typer_testing
 
-from tessella import outcomes, report
-from tessella.report import data
+from tessella import report
+from tessella.board import outcomes
+from tessella.cli import app
 from tessella.config import Settings
-from tessella.memory.store import Store
-from tessella.models import (Action, Case, Category, Decision, Draft, DraftKind, Origin,
-                             RejectReason, Verdict)
+from tessella.memory.store import ManualSample, RunRecord, Store, TicketOutcome
+from tessella.models import (
+    Action,
+    Case,
+    Category,
+    Decision,
+    Draft,
+    DraftKind,
+    Origin,
+    Verdict,
+)
+from tessella.queue.app import create_app
+from tessella.report import data
 
 T0 = datetime(2026, 10, 24, 9, 0, 0)
 NOW = datetime(2026, 10, 24, 12, 0, 0)
 
 
 def _case(cid="c1", sig="s1", verdict=True, title=None):
+    """A judged product bug with a draft (or an unjudged failure when verdict is False)."""
     return Case(id=cid, origin=Origin.test_failure, title=title or cid, message="boom", signature=sig,
                 verdict=Verdict(category=Category.product_bug, confidence=0.9, root_cause="r")
                 if verdict else None,
@@ -28,12 +42,14 @@ def _case(cid="c1", sig="s1", verdict=True, title=None):
 
 
 def _approve(store, case, key="KAN-1", board="jira", seconds=120):
+    """Save the case and approve it as filed to `key`, `seconds` after T0."""
     store.save_case(case)
     store.record(case, Decision(action=Action.approve, by="sdet", at=T0 + timedelta(seconds=seconds),
                                 board=board, ticket_key=key))
 
 
 def _settings(tmp_path):
+    """Settings whose store and audit log live in the test's folder."""
     s = Settings()
     s.storage.path = str(tmp_path / "t.sqlite")
     s.data_policy.audit_log = str(tmp_path / "calls.jsonl")
@@ -50,10 +66,14 @@ def _settings(tmp_path):
     ("done", "Cannot Do", "other"), ("done", None, "other"),
 ])
 def test_a_resolution_is_never_guessed_into_fixed(category, resolution, expected):
+    """A Jira resolution counts as fixed, not a bug or duplicate only when Tessella knows its name;
+    anything else is 'other', never guessed into fixed."""
     assert outcomes.classify(category, resolution) == expected
 
 
 def test_filed_tickets_are_distinct_jira_approvals_only():
+    """The list of filed tickets has each Jira ticket once, and leaves out GitHub issues and
+    approvals that filed nothing."""
     store = Store(":memory:")
     _approve(store, _case("a", "s1"), "KAN-1")
     _approve(store, _case("b", "s1"), "KAN-1")  # a second test linked to the same ticket
@@ -64,6 +84,8 @@ def test_filed_tickets_are_distinct_jira_approvals_only():
 
 
 def test_sync_stores_outcomes_and_a_failed_lookup_keeps_the_last_one():
+    """`tessella sync` stores what Jira says about each filed ticket; when one lookup fails, that
+    ticket keeps its last known outcome."""
     store = Store(":memory:")
     _approve(store, _case("a", "s1"), "KAN-1")
     _approve(store, _case("b", "s2"), "KAN-2")
@@ -79,27 +101,32 @@ def test_sync_stores_outcomes_and_a_failed_lookup_keeps_the_last_one():
 
 
 def test_forgetting_a_decision_drops_its_ticket_outcome():
+    """Forgetting a decision also forgets its ticket's outcome."""
     store = Store(":memory:")
     _approve(store, _case("a", "s1"), "KAN-1")
-    store.save_outcome("KAN-1", "fixed", "s1")
+    store.save_outcome(TicketOutcome("KAN-1", "fixed", "s1"))
     store.forget("s1")
     assert store.outcomes() == []
 
 
 def _filed(store, n):
+    """`n` approved cases, filed as KAN-1 to KAN-n."""
     for i in range(1, n + 1):
         _approve(store, _case(f"c{i}", f"s{i}"), f"KAN-{i}")
 
 
 def test_the_outcome_summary_counts_closed_tickets_and_says_when_it_is_too_early():
+    """The outcome summary counts filed, checked and closed tickets, the share fixed and the median
+    days to a fix, ignores tickets Tessella did not file, and says when there are too few to
+    trust."""
     store = Store(":memory:")
     _filed(store, 6)  # KAN-6 is never checked
     made, done = "2026-10-01T09:00:00.000+0400", "2026-10-03T09:00:00.000+0400"
     for key in ("KAN-1", "KAN-2", "KAN-3"):
-        store.save_outcome(key, "fixed", None, "Done", "Done", made, done)
-    store.save_outcome("KAN-4", "not_a_bug", None, "Done", "Won't Do", made, done)
-    store.save_outcome("KAN-5", "open", None, "In Progress")
-    store.save_outcome("KAN-99", "fixed")  # not a ticket Tessella filed: ignored
+        store.save_outcome(TicketOutcome(key, "fixed", None, "Done", "Done", made, done))
+    store.save_outcome(TicketOutcome("KAN-4", "not_a_bug", None, "Done", "Won't Do", made, done))
+    store.save_outcome(TicketOutcome("KAN-5", "open", None, "In Progress"))
+    store.save_outcome(TicketOutcome("KAN-99", "fixed"))  # not a ticket Tessella filed: ignored
     o = data._outcome_summary(store)
     assert (o["filed"], o["checked"], o["closed"]) == (6, 5, 4)
     assert o["counts"] == {"fixed": 3, "not_a_bug": 1, "open": 1}
@@ -108,6 +135,7 @@ def test_the_outcome_summary_counts_closed_tickets_and_says_when_it_is_too_early
 
 
 def _page(tmp_path, build_store, view="full"):
+    """The report page for a store `build_store` fills."""
     s = _settings(tmp_path)
     store = Store(s.storage.path)
     build_store(store)
@@ -115,10 +143,13 @@ def _page(tmp_path, build_store, view="full"):
 
 
 def test_the_outcomes_panel_shows_the_rate_and_what_is_still_unchecked(tmp_path):
+    """The outcomes panel shows how many closed tickets were fixed, warns when there are fewer than
+    five, and counts the tickets not checked yet."""
     def setup(store):
+        """Three filed tickets, two of them checked: one fixed, one not a bug."""
         _filed(store, 3)
-        store.save_outcome("KAN-1", "fixed", None, "Done", "Done")
-        store.save_outcome("KAN-2", "not_a_bug", None, "Done", "Won't Do")
+        store.save_outcome(TicketOutcome("KAN-1", "fixed", None, "Done", "Done"))
+        store.save_outcome(TicketOutcome("KAN-2", "not_a_bug", None, "Done", "Won't Do"))
 
     page = _page(tmp_path, setup)
     assert "1 of 2</p>" in page and "closed tickets were fixed" in page
@@ -127,6 +158,8 @@ def test_the_outcomes_panel_shows_the_rate_and_what_is_still_unchecked(tmp_path)
 
 
 def test_the_outcomes_panel_explains_what_to_do_before_any_check(tmp_path):
+    """Before anything is filed, or before any ticket is checked, the outcomes panel says so and
+    names `tessella sync`."""
     assert "No ticket filed yet" in _page(tmp_path, lambda store: None)
     page = _page(tmp_path, lambda store: _filed(store, 2))
     assert "2 tickets filed, none checked yet" in page and "tessella sync" in page
@@ -135,11 +168,14 @@ def test_the_outcomes_panel_explains_what_to_do_before_any_check(tmp_path):
 # ---- the latest run against the one before it
 
 def _run(at_day, detail):
+    """A stored run on day `at_day` with the given clusters."""
     return {"at": f"2026-10-0{at_day}T09:00:00", "failures": sum(detail.values()),
             "detail": detail, "clusters": len(detail)}
 
 
 def test_new_returned_recurring_and_gone_are_told_apart():
+    """Comparing runs tells apart failures that are new, back after a missing run, still failing,
+    and no longer seen."""
     runs = [_run(1, {"a": 1, "b": 2}), _run(2, {"a": 1}), _run(3, {"a": 1, "b": 2, "c": 1})]
     titles = {"a": "A", "b": "B", "c": "C"}
     c = data._compare(runs, titles, {})
@@ -154,6 +190,7 @@ def test_new_returned_recurring_and_gone_are_told_apart():
 
 
 def test_a_single_run_has_nothing_to_compare():
+    """With one run or none there is nothing to compare."""
     assert data._compare([_run(1, {"a": 1})], {}, {}) == {"has": False, "runs": 1}
     assert data._compare([], {}, {})["has"] is False
 
@@ -162,6 +199,7 @@ def test_a_single_run_has_nothing_to_compare():
 # ---- merging another database
 
 def _seeded(path, shown_at=T0, with_probe=True):
+    """A store with one unjudged case, shown at `shown_at`."""
     store = Store(path)
     case = _case("shared", "s1", verdict=False)
     store.save_case(case)
@@ -170,17 +208,20 @@ def _seeded(path, shown_at=T0, with_probe=True):
 
 
 def _digest(path):
+    """The SHA-256 of a file, to prove it did not change."""
     return hashlib.sha256(open(path, "rb").read()).hexdigest()
 
 
 def test_merging_adds_what_is_missing_and_a_second_merge_adds_nothing(tmp_path):
+    """Merging another store adds every kind of row it has and this one lacks; merging it again adds
+    nothing, and the other file is never changed."""
     mine = _seeded(str(tmp_path / "mine.sqlite"))
     theirs = _seeded(str(tmp_path / "ci.sqlite"))
     new = _case("only-in-ci", "s2")
     _approve(theirs, new, "KAN-5")
-    theirs.record_run(3, 2, 0, 1, {"s1": 1, "s2": 2}, at=T0, duration_s=90.0, model_s=60.0)
-    theirs.add_manual_sample(600, True, signature="s2", at=T0)
-    theirs.save_outcome("KAN-5", "fixed", "s2", at=T0)
+    theirs.record_run(RunRecord(3, 2, 0, 1, {"s1": 1, "s2": 2}, at=T0, duration_s=90.0, model_s=60.0))
+    theirs.add_manual_sample(ManualSample(600, True, signature="s2", at=T0))
+    theirs.save_outcome(TicketOutcome("KAN-5", "fixed", "s2", at=T0))
     theirs.record_probe("flow", 4, 2, {"x": 3}, at=T0)
     theirs.db.close()
     before = _digest(tmp_path / "ci.sqlite")
@@ -196,6 +237,8 @@ def test_merging_adds_what_is_missing_and_a_second_merge_adds_nothing(tmp_path):
 
 
 def test_merge_keeps_the_better_copy_and_the_earlier_first_display(tmp_path):
+    """When both stores have a failure, the merge keeps the judged copy and the earlier time it was
+    first shown, and never replaces a judged copy with an unjudged one."""
     mine = _seeded(str(tmp_path / "mine.sqlite"), shown_at=T0 + timedelta(minutes=5))
     theirs = Store(str(tmp_path / "ci.sqlite"))
     theirs.save_case(_case("shared", "s1", verdict=True))  # CI judged it; mine has no verdict
@@ -215,6 +258,7 @@ def test_merge_keeps_the_better_copy_and_the_earlier_first_display(tmp_path):
 
 
 def test_merge_refuses_itself_and_a_missing_file(tmp_path):
+    """Merging a store into itself, or merging a file that does not exist, is refused."""
     store = Store(str(tmp_path / "mine.sqlite"))
     with pytest.raises(ValueError):
         store.merge_from(tmp_path / "mine.sqlite")
@@ -223,6 +267,7 @@ def test_merge_refuses_itself_and_a_missing_file(tmp_path):
 
 
 def test_merge_accepts_a_database_from_before_review_timing_existed(tmp_path):
+    """A store from a version before review timing can still be merged in."""
     old = sqlite3.connect(str(tmp_path / "old.sqlite"))
     old.executescript("""
         CREATE TABLE cases (id TEXT PRIMARY KEY, signature TEXT NOT NULL, origin TEXT NOT NULL,
@@ -243,6 +288,8 @@ def test_merge_accepts_a_database_from_before_review_timing_existed(tmp_path):
 
 
 def test_a_store_from_before_generic_boards_opens_and_keeps_its_jira_keys(tmp_path):
+    """A store from the Jira-only version opens: its ticket keys become Jira tickets, missing
+    columns are added, and opening it again changes nothing."""
     case = _case("c1", "s1")
     old = sqlite3.connect(str(tmp_path / "old.sqlite"))
     old.executescript("""
@@ -277,6 +324,8 @@ def test_a_store_from_before_generic_boards_opens_and_keeps_its_jira_keys(tmp_pa
 # ---- what the tile drawer is given
 
 def test_drawer_data_carries_review_time_ticket_and_outcome(tmp_path):
+    """The details shown for a failure in the report include who decided, how long the review took,
+    the ticket and its outcome."""
     s = _settings(tmp_path)
     store = Store(s.storage.path)
     case = _case("c1", "s1")
@@ -284,7 +333,7 @@ def test_drawer_data_carries_review_time_ticket_and_outcome(tmp_path):
     store.mark_shown([case.id], at=T0)
     store.record(case, Decision(action=Action.approve, by="anna", at=T0 + timedelta(seconds=150),
                                 board="jira", ticket_key="KAN-3", ticket_url="https://x/KAN-3"))
-    store.save_outcome("KAN-3", "fixed", "s1", "Done", "Done")
+    store.save_outcome(TicketOutcome("KAN-3", "fixed", "s1", "Done", "Done"))
     d = report.build(s, store, now=NOW)["details"]["c1"]
     assert (d["state"], d["by"], d["review_s"], d["ticket"]) == ("approved", "anna", 150.0, "KAN-3")
     assert d["url"] == "https://x/KAN-3" and d["outcome"] == "Fixed (Done)"
@@ -292,6 +341,8 @@ def test_drawer_data_carries_review_time_ticket_and_outcome(tmp_path):
 
 
 def test_hostile_text_cannot_break_out_of_the_data_block(tmp_path):
+    """A failure title containing HTML and a closing script tag stays inside the page's data block,
+    survives exactly, and is never run as HTML."""
     evil = '</script><img src=x onerror=alert(1)> {{cases}} &amp; <!--'
     page = _page(tmp_path, lambda store: store.save_case(_case("c1", "s1", title=evil)))
     block = re.search(r'<script type="application/json" id="case-data">(.*?)</script>', page, re.S)
@@ -301,6 +352,8 @@ def test_hostile_text_cannot_break_out_of_the_data_block(tmp_path):
 
 
 def test_the_drawer_data_is_capped_for_large_suites(tmp_path, monkeypatch):
+    """The report embeds details for at most a fixed number of failures, so a large suite keeps the
+    page small."""
     monkeypatch.setattr(data, "MAX_CASE_ROWS", 2)
     s = _settings(tmp_path)
     store = Store(s.storage.path)
@@ -313,7 +366,10 @@ def test_the_drawer_data_is_capped_for_large_suites(tmp_path, monkeypatch):
 # ---- the short page
 
 def test_the_management_view_keeps_the_summary_panels_and_drops_the_detail(tmp_path):
+    """The management view shows only the summary panels, in its own order, and carries no failure
+    details."""
     def setup(store):
+        """One approved, filed case."""
         _approve(store, _case("c1", "s1"), "KAN-1")
 
     full = _page(tmp_path, setup)
@@ -329,10 +385,13 @@ def test_the_management_view_keeps_the_summary_panels_and_drops_the_detail(tmp_p
 
 
 def test_an_unknown_view_falls_back_to_the_full_page(tmp_path):
+    """An unknown view name shows the full report."""
     assert 'data-panel="cases"' in _page(tmp_path, lambda store: None, view="nonsense")
 
 
 def test_every_panel_has_a_row_in_the_customize_drawer_and_a_summary_preset(tmp_path):
+    """Every summary panel exists on the page, and the customize drawer has a summary preset and an
+    all-panels preset."""
     page = _page(tmp_path, lambda store: None)
     assert 'data-summary="saved,outcomes,funnel,trust,runs,models"' in page
     assert 'id="preset-summary"' in page and 'id="preset-all"' in page
@@ -345,9 +404,8 @@ def test_every_panel_has_a_row_in_the_customize_drawer_and_a_summary_preset(tmp_
 # ---- the commands
 
 def test_sync_and_merge_commands(tmp_path):
-    typer_testing = pytest.importorskip("typer.testing")
-    from tessella.cli import app
-
+    """The sync and merge commands report what they did, say 'nothing new' on a repeated merge, fail
+    on a missing file, and refuse to sync tickets when Jira is not set up."""
     cfg = tmp_path / "t.yaml"
     cfg.write_text(f"storage:\n  path: {tmp_path}/db.sqlite\n"
                    f"data_policy:\n  audit_log: {tmp_path}/audit.jsonl\n")
@@ -366,9 +424,7 @@ def test_sync_and_merge_commands(tmp_path):
 
 
 def test_report_command_writes_the_short_page_and_rejects_an_unknown_view(tmp_path):
-    typer_testing = pytest.importorskip("typer.testing")
-    from tessella.cli import app
-
+    """`tessella report --view management` writes the summary page, and an unknown view is refused."""
     cfg = tmp_path / "t.yaml"
     cfg.write_text(f"storage:\n  path: {tmp_path}/db.sqlite\n"
                    f"data_policy:\n  audit_log: {tmp_path}/audit.jsonl\n")
@@ -380,12 +436,7 @@ def test_report_command_writes_the_short_page_and_rejects_an_unknown_view(tmp_pa
 
 
 def test_the_live_report_serves_the_short_page_too(tmp_path):
-    pytest.importorskip("fastapi")
-    pytest.importorskip("jinja2")
-    from starlette.testclient import TestClient
-
-    from tessella.queue.app import create_app
-
+    """The dashboard serves the full report and the management view."""
     s = _settings(tmp_path)
     Store(s.storage.path).save_case(_case("c1", "s1"))
     client = TestClient(create_app(s))

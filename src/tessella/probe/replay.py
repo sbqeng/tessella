@@ -1,6 +1,7 @@
 """Replay: run steps 1..N-1 for real, then step N with a mutation, and collect a Result.
 
-TODO(v2) — the core of probe:
+PLANNED, not built yet: every function here raises NotImplementedError.
+TODO(probe) — the core of probe:
 1. resolve {{variables}} from live responses of earlier steps (flow.variables paths)
 2. apply the Mutation to step N (body field, identity, order, concurrency)
 3. read the resource back before/after when a matching GET exists (state check)

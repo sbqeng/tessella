@@ -41,10 +41,8 @@ class EvidenceKind(StrEnum):
     rerun = "rerun"
     git_diff = "git_diff"
     log = "log"
-    trace = "trace"
     probe_replay = "probe_replay"
     preflight = "preflight"
-    artifact = "artifact"
     screenshot = "screenshot"  # what a vision model saw on the failure screenshot
     visual_diff = "visual_diff"  # pixel difference against the last green screenshot
     test_source = "test_source"  # the failing test's own lines, around where it failed

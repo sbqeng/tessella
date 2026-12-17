@@ -8,8 +8,8 @@ import typer
 from rich.markup import escape
 from rich.table import Table
 
-from tessella import evaluate
 from tessella.cli.common import CONFIG, app, console, settings
+from tessella.measure import evaluate
 
 _COLUMNS = ("Model", "Accuracy", "Unknown", "Brier", "Fields", "Facts", "s/cluster")
 
@@ -61,9 +61,10 @@ def _print_results(results, golden_count: int, runs: int, show_prompts: bool) ->
     if results and results[0].missing:
         console.print(f"[yellow]No failure in these reports matches:[/] {', '.join(results[0].missing)}")
     console.print(_scores(results, golden_count, runs))
-    for r in results:
-        for (want, got), n in evaluate.confusion(r.results).most_common(5):
-            console.print(f"  {r.model}: expected {want}, got {got} ({n}x)")
+    mixups = [(result.model, pair, n) for result in results
+              for pair, n in evaluate.confusion(result.results).most_common(5)]
+    for model, (want, got), n in mixups:
+        console.print(f"  {model}: expected {want}, got {got} ({n}x)")
     for r in results:
         _each_failure(r, runs, show_prompts)
     console.print(f"Appended to {evaluate.HISTORY}. Brier: 0 is perfectly calibrated, lower is better.")
@@ -118,6 +119,16 @@ def _dim(text: str) -> None:
     console.print(text, style="dim", markup=False, highlight=False)
 
 
+def _print_messages(messages: list[dict]) -> None:
+    """Print each message of a call: its role, then its text (an image as its description)."""
+    for message in messages:
+        content = message["content"]
+        if isinstance(content, list):
+            content = "\n".join(part.get("text") or part.get("placeholder", "") for part in content)
+        _dim(f"  [{message['role']}]")
+        _dim(content)
+
+
 def _print_calls(calls: list[dict]) -> None:
     """Print each model call of a failure: what was sent, the thinking and the reply."""
     if not calls:
@@ -125,12 +136,7 @@ def _print_calls(calls: list[dict]) -> None:
     for i, c in enumerate(calls, 1):
         how = "cached reply" if c.get("cached") else f"{c.get('tokens', 0)} tokens, {c.get('seconds', 0)}s"
         console.print(f"[dim]call {i}: {c['role']} {c['model']} schema {c.get('schema') or '—'} ({how})[/]")
-        for m in c["messages"]:
-            content = m["content"]
-            if isinstance(content, list):
-                content = "\n".join(p.get("text") or p.get("placeholder", "") for p in content)
-            _dim(f"  [{m['role']}]")
-            _dim(content)
+        _print_messages(c["messages"])
         if c.get("thinking"):
             _dim("  [thinking]")
             _dim(c["thinking"])

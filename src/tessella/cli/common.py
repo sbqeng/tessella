@@ -8,9 +8,11 @@ from urllib.parse import urlsplit
 import typer
 from rich.console import Console
 
-from tessella import config, egress, runlog
-from tessella.integrations import ollama_runtime, thinking
-from tessella.integrations.local_llm import OLLAMA_PROVIDERS
+from tessella import config, runlog
+from tessella.llm import ollama as ollama_runtime
+from tessella.llm import thinking
+from tessella.llm.local import OLLAMA_PROVIDERS
+from tessella.safety import egress
 
 app = typer.Typer(help="Tessella: your local quality investigator.", no_args_is_help=True)
 console = Console()

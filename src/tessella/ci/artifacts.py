@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import os
 import re
 import shutil
@@ -17,7 +18,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qs, quote, urljoin, urlsplit
 
-from tessella import net
+from tessella.safety import net
 
 ARTIFACT = "tessella-db"  # the name CI publishes it under
 DATABASE = "tessella.sqlite"
@@ -25,6 +26,12 @@ _LIMIT = 1024 * 1024 * 1024  # a run's results are megabytes; this stops a wrong
 # Where providers keep the bytes. A redirect anywhere else is refused.
 _STORAGE = (".blob.core.windows.net", ".githubusercontent.com", ".visualstudio.com", ".amazonaws.com",
             ".storage.googleapis.com", ".circle-artifacts.com")
+
+
+# The CI services everyone uses. A run link on any other host (GitHub Enterprise, a self-hosted
+# GitLab, Jenkins) gets a token only when that host is in network.allow: otherwise a link from
+# an email could send your token to whoever made the link.
+_KNOWN_HOSTS = ("github.com", "gitlab.com", "dev.azure.com", "app.circleci.com")
 
 
 class NoAccess(RuntimeError):
@@ -76,19 +83,22 @@ def _get(url: str, headers: dict[str, str], own_hosts: tuple[str, ...]) -> bytes
             if r.status_code == 404:
                 raise FileNotFoundError(f"not found on {host}; the artifact may have expired.")
             r.raise_for_status()
-            body = bytearray()
-            for chunk in r.iter_bytes():
-                body += chunk
-                if len(body) > _LIMIT:
-                    raise ValueError("that download is too large to be a Tessella run")
-            return bytes(body)
+            return _read_limited(r)
     raise ValueError("too many redirects")
+
+
+def _read_limited(response) -> bytes:
+    """The response body, refusing one larger than a Tessella run can be."""
+    body = bytearray()
+    for chunk in response.iter_bytes():
+        body += chunk
+        if len(body) > _LIMIT:
+            raise ValueError("that download is too large to be a Tessella run")
+    return bytes(body)
 
 
 def _get_json(url: str, headers: dict[str, str], own_hosts: tuple[str, ...]):
     """A download parsed as JSON."""
-    import json
-
     return json.loads(_get(url, headers, own_hosts))
 
 
@@ -139,7 +149,7 @@ def _from_jenkins(url, link_parts) -> list[bytes]:
     return [_get(f"{parts.scheme}://{parts.netloc}{link_parts['build']}/artifact/*zip*/archive.zip", headers, (parts.hostname, ))]
 
 
-def _from_circleci(url, link_parts) -> list[tuple[str, bytes]]:
+def _from_circleci(_url, link_parts) -> list[tuple[str, bytes]]:
     """The database and screenshots of a CircleCI job, as (path, bytes) pairs."""
     vcs = {"github": "gh", "bitbucket": "bb"}.get(link_parts["vcs"], link_parts["vcs"])
     headers = {"Circle-Token": _env_secret("CIRCLE_TOKEN")}
@@ -227,8 +237,20 @@ def _from_disk(path: Path, folder: Path) -> bool:
     return _save_files([(DATABASE, path.read_bytes())], folder)
 
 
-def fetch(source: str, folder: Path) -> None:
-    """Put the run's database and screenshots in `folder`. Raises with a plain reason."""
+def _check_link(link: str, allow: list[str]) -> None:
+    """Refuse a run link that is not https, or whose host is neither a known CI service nor in
+    network.allow (`allow`): the link decides where a CI token is sent."""
+    parts = urlsplit(link)
+    host = parts.hostname or ""
+    if parts.scheme != "https":
+        raise ValueError(f"only https run links are downloaded, not {parts.scheme}://")
+    if host not in _KNOWN_HOSTS and not host.endswith(".visualstudio.com") and not net.is_allowed(link, allow):
+        raise net.EgressBlocked(f"{host} is not a known CI service: add it to network.allow to download from it")
+
+
+def fetch(source: str, folder: Path, allow: list[str] = ()) -> None:
+    """Put the run's database and screenshots in `folder`. `allow` (network.allow) names the
+    self-hosted CI servers a link may point at. Raises with a plain reason."""
     path = Path(source)
     if "://" not in source:
         if not path.exists():
@@ -236,6 +258,7 @@ def fetch(source: str, folder: Path) -> None:
         found = _from_disk(path, folder)
     else:
         provider, link_parts = _provider_for(source)
+        _check_link(source, list(allow))
         got = provider(source, link_parts)
         files = got if got and isinstance(got[0], tuple) else [f for blob in got for f in _unzip(blob)]
         found = _save_files(files, folder)

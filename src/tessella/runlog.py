@@ -13,7 +13,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from tessella.redact import redact_text
+from tessella.safety.redact import redact_text
 
 LOG_DIR = Path(".tessella/logs")
 KEEP = 20

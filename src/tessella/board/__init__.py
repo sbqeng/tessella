@@ -40,54 +40,71 @@ class Row:
     category: str = ""  # your_call rows: flaky, environment, test_data or unknown
 
 
+def _decided_row(sig: str, past) -> Row:
+    """A cluster with a decision that stands: on the board when it has a ticket, else decided,
+    with who decided what, when, and what happens next."""
+    if past.ticket_key and past.action == Action.approve:
+        return Row(sig, Status.on_board, [past.ticket_key],
+                   f"already filed as {past.ticket_key}: no new ticket needed")
+    what = _PAST.get(past.action, str(past.action))
+    if past.reason:
+        what += f" as {str(past.reason).replace('_', ' ')}"
+    when = f" by {past.by} on {past.at:%d %b %Y}" if past.by else f" on {past.at:%d %b %Y}"
+    if past.action == Action.reject:
+        tail = "; it stays closed (tessella forget " + sig[:8] + " to review it again)"
+    elif past.pending:
+        tail = "; it will be filed when the board can be reached"
+    else:
+        tail = ("; no ticket was filed because no board was set up then. If it fails this "
+                "way again with a board set up, triage judges it afresh")
+    return Row(sig, Status.decided, note=f"{what}{when}{tail}")
+
+
+def _reopened_note(reopened) -> str:
+    """Why a decided failure is back for review, said before its note: new evidence changed a
+    rejection, or an approval that filed nothing is judged again."""
+    if reopened is None:
+        return ""
+    if reopened.action == Action.reject:
+        return (f"rejected as {str(reopened.reason).replace('_', ' ')} on {reopened.at:%d %b %Y}, "
+                "but new evidence changed the verdict: ")
+    return (f"approved by {reopened.by} on {reopened.at:%d %b %Y} with no board, so nothing "
+            "was filed; judged again now: ")
+
+
+def _open_row(sig: str, lead: Case, matches: list[dict], before: str) -> Row:
+    """A cluster waiting for a person: probably on the board, a new draft (bug or flaky), a
+    person's call, or not analysed yet."""
+    verdict = lead.verdict
+    if lead.draft and matches:
+        best = matches[0]
+        return Row(sig, Status.likely_on_board, [m["key"] for m in matches],
+                   before + f"probably already {best['key']} ({best['summary'][:60]}, "
+                   f"score {best['score']}): mark it duplicate unless it differs")
+    if lead.draft and verdict and verdict.category == Category.flaky:
+        return Row(sig, Status.new, category="flaky", note=before + (
+            f"{verdict.root_cause[:120].rstrip('.')}. A draft is ready: approve it to track this test, "
+            "or mark it flaky to close it"))
+    if lead.draft:
+        return Row(sig, Status.new, note=before + "new bug: draft ready, approve to file it")
+    if verdict and verdict.category not in (Category.product_bug, Category.test_bug):
+        return Row(sig, Status.your_call, note=before + _call(verdict), category=str(verdict.category))
+    return Row(sig, Status.pending, note="not analysed yet")
+
+
 def classify(result) -> list[Row]:
-    """One Row per cluster. `result` needs `clusters`, `decisions` (signature -> the decision
+    """One Row per cluster. `result` needs `clusters`, `decisions` (for each signature, the decision
     that stands) and `jira_matches`: a RunResult, or the report's view of the store."""
     rows = []
     for sig, members in result.clusters.items():
         lead: Case = members[0]
         past = result.decisions.get(sig)
         if past is not None:
-            if past.ticket_key and past.action == Action.approve:
-                rows.append(Row(sig, Status.on_board, [past.ticket_key],
-                                f"already filed as {past.ticket_key}: no new ticket needed"))
-            else:
-                what = _PAST.get(past.action, str(past.action))
-                if past.reason:
-                    what += f" as {str(past.reason).replace('_', ' ')}"
-                when = f" by {past.by} on {past.at:%d %b %Y}" if past.by else f" on {past.at:%d %b %Y}"
-                tail = ("; it stays closed (tessella forget " + sig[:8] + " to review it again)"
-                        if past.action == Action.reject else
-                        "; it will be filed when the board can be reached" if past.pending else
-                        "; no ticket was filed because no board was set up then. If it fails this "
-                        "way again with a board set up, triage judges it afresh")
-                rows.append(Row(sig, Status.decided, note=f"{what}{when}{tail}"))
+            rows.append(_decided_row(sig, past))
             continue
-        reopened = getattr(result, "reopened", {}).get(sig)
-        before = ""
-        if reopened and reopened.action == Action.reject:
-            before = (f"rejected as {str(reopened.reason).replace('_', ' ')} on {reopened.at:%d %b %Y}, "
-                      "but new evidence changed the verdict: ")
-        elif reopened:
-            before = (f"approved by {reopened.by} on {reopened.at:%d %b %Y} with no board, so nothing "
-                      "was filed; judged again now: ")
-        v = lead.verdict
+        before = _reopened_note(getattr(result, "reopened", {}).get(sig))
         matches = result.jira_matches.get(sig) or (lead.draft.jira_matches if lead.draft else [])
-        if lead.draft and matches:
-            best = matches[0]
-            rows.append(Row(sig, Status.likely_on_board, [m["key"] for m in matches],
-                            before + f"probably already {best['key']} ({best['summary'][:60]}, "
-                            f"score {best['score']}): mark it duplicate unless it differs"))
-        elif lead.draft and v and v.category == Category.flaky:
-            rows.append(Row(sig, Status.new, category="flaky", note=before + (
-                f"{v.root_cause[:120].rstrip('.')}. A draft is ready: approve it to track this test, "
-                "or mark it flaky to close it")))
-        elif lead.draft:
-            rows.append(Row(sig, Status.new, note=before + "new bug: draft ready, approve to file it"))
-        elif v and v.category not in (Category.product_bug, Category.test_bug):
-            rows.append(Row(sig, Status.your_call, note=before + _call(v), category=str(v.category)))
-        else:
-            rows.append(Row(sig, Status.pending, note="not analysed yet"))
+        rows.append(_open_row(sig, lead, matches, before))
     return rows
 
 
@@ -106,11 +123,8 @@ def _call(v) -> str:
     return f"{_CALL.get(v.category, str(v.category))} ({v.confidence:.0%} sure)"
 
 
-def headline(result, rows: list[Row] | None = None) -> str:
-    """One plain sentence a reviewer can act on, e.g. '5 bugs: 3 already on the board
-    (KAN-7, KAN-8, KAN-9), no new tickets needed; 2 new, drafted and waiting for review.'"""
-    rows = classify(result) if rows is None else rows
-    by = {s: [r for r in rows if r.status == s] for s in Status}
+def _on_board_parts(by: dict) -> list[str]:
+    """The headline's parts about failures already, or probably, on the board."""
     parts = []
     known = by[Status.on_board]
     if known:
@@ -122,6 +136,13 @@ def headline(result, rows: list[Row] | None = None) -> str:
         keys = ", ".join(r.tickets[0] for r in likely)
         parts.append(f"{len(likely)} probably already on the board ({keys}): "
                      "check the draft before filing")
+    return parts
+
+
+def _waiting_parts(by: dict) -> list[str]:
+    """The headline's parts about what waits for a person: new drafts, flaky drafts, calls
+    to make, earlier decisions, and what is not analysed."""
+    parts = []
     bugs = [r for r in by[Status.new] if r.category != "flaky"]
     if bugs:
         parts.append(f"{len(bugs)} new, drafted with all details and waiting for review")
@@ -135,6 +156,15 @@ def headline(result, rows: list[Row] | None = None) -> str:
         parts.append(f"{len(by[Status.decided])} decided earlier without a ticket")
     if by[Status.pending]:
         parts.append(f"{len(by[Status.pending])} not analysed yet")
+    return parts
+
+
+def headline(result, rows: list[Row] | None = None) -> str:
+    """One plain sentence a reviewer can act on, e.g. '5 bugs: 3 already on the board
+    (KAN-7, KAN-8, KAN-9), no new tickets needed; 2 new, drafted and waiting for review.'"""
+    rows = classify(result) if rows is None else rows
+    by = {s: [r for r in rows if r.status == s] for s in Status}
+    parts = _on_board_parts(by) + _waiting_parts(by)
     total = plural(len(rows), "failure cluster")
     if not parts:
         return f"{total}."

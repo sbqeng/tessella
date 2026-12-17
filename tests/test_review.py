@@ -1,30 +1,54 @@
 """CI's results reach a laptop, decisions travel back, and rejected failures get a second look."""
 
 import base64
+import html as h
 import io
 import json
 import sqlite3
 import zipfile
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
 import respx
+from PIL import Image
+from starlette.testclient import TestClient
 
-from tessella import review
+from tessella import board, pipeline
+from tessella.board import jira
+from tessella.board.recall import filed_nothing
+from tessella.ci import artifacts as ci_artifacts
+from tessella.ci import comment as ci_comment
+from tessella.ci import drafts_page as drafts
+from tessella.ci import email as ci_email
+from tessella.ci import review
 from tessella.config import Settings
-from tessella.integrations import ci_artifacts
+from tessella.draft.ticket import edit, ticket
 from tessella.investigate import gather as evidence
 from tessella.memory import decisions_file
 from tessella.memory.store import Store
-from tessella.models import Action, Case, Category, Decision, Evidence, EvidenceKind, Origin, RejectReason, Verdict
+from tessella.models import (
+    Action,
+    Case,
+    Category,
+    Decision,
+    Evidence,
+    EvidenceKind,
+    Origin,
+    RejectReason,
+    Verdict,
+)
+from tessella.queue import housekeeping
+from tessella.queue.app import create_app
 from tessella.verdict import judging
 
 NOW = datetime(2026, 11, 9, 10, 0)
 
 
 def _case(cid="c1", sig="sig", verdict=True):
+    """A failure, judged as a product bug unless verdict is False."""
     c = Case(id=cid, origin=Origin.test_failure, title="test_total", message="1 != 2", signature=sig)
     if verdict:
         c.verdict = Verdict(category=Category.product_bug, confidence=0.9, root_cause="rounding")
@@ -32,6 +56,7 @@ def _case(cid="c1", sig="sig", verdict=True):
 
 
 def _settings(tmp_path):
+    """Settings with the store in the test's folder, which is also the repository."""
     s = Settings()
     s.storage.path = str(tmp_path / "local" / "tessella.sqlite")
     s.inputs.repo = str(tmp_path)
@@ -39,10 +64,12 @@ def _settings(tmp_path):
 
 
 def _rejected(reason=RejectReason.not_a_bug, at=NOW):
+    """A rejection with this reason, at this time."""
     return Decision(action=Action.reject, reason=reason, by="", at=at)
 
 
 def _database(tmp_path, *cases):
+    """A CI database holding these cases, exported as the tessella-db artifact holds it."""
     path = tmp_path / "ci.sqlite"
     store = Store(path)
     for c in cases:
@@ -55,6 +82,7 @@ def _database(tmp_path, *cases):
 
 
 def _zip(files):
+    """A zip archive with these files."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         for name, data in files.items():
@@ -66,6 +94,8 @@ def _zip(files):
 
 
 def test_snapshot_is_one_complete_file(tmp_path):
+    """The CI snapshot is a single SQLite file that already holds the saved failure, so one download
+    is enough."""
     db = _database(tmp_path, _case())
     assert sqlite3.connect(db).execute("select count(*) from cases").fetchone() == (1,)
 
@@ -75,12 +105,15 @@ def test_snapshot_is_one_complete_file(tmp_path):
 
 @pytest.fixture
 def artifact(tmp_path):
+    """A tessella-db artifact: the database, a screenshot and a file that must be ignored."""
     return _zip({"tessella.sqlite": _database(tmp_path, _case()).read_bytes(),
                  "screenshots/c1/shot.png": b"png", "notes/other.txt": b"ignored"})
 
 
 @respx.mock
 def test_github_follows_the_redirect_without_the_token(tmp_path, artifact, monkeypatch):
+    """A GitHub artifact download follows GitHub's redirect to its storage host, keeps only
+    Tessella's files, and never sends the GitHub token to that storage host."""
     monkeypatch.setenv("GITHUB_TOKEN", "t")
     respx.get("https://api.github.com/repos/o/r/actions/runs/9/artifacts").respond(
         json={"artifacts": [{"expired": False, "archive_download_url": "https://api.github.com/zip/1"}]})
@@ -96,6 +129,8 @@ def test_github_follows_the_redirect_without_the_token(tmp_path, artifact, monke
 
 @respx.mock
 def test_a_redirect_to_an_unknown_host_is_refused(tmp_path, monkeypatch):
+    """A download that redirects to a host that is not GitHub's known storage is refused, so a link
+    cannot send Tessella anywhere it likes."""
     monkeypatch.setenv("GITHUB_TOKEN", "t")
     respx.get("https://api.github.com/repos/o/r/actions/runs/9/artifacts").respond(
         json={"artifacts": [{"expired": False, "archive_download_url": "https://api.github.com/zip/1"}]})
@@ -106,17 +141,21 @@ def test_a_redirect_to_an_unknown_host_is_refused(tmp_path, monkeypatch):
 
 @respx.mock
 def test_gitlab_finds_the_job_with_artifacts(tmp_path, artifact, monkeypatch):
+    """For a GitLab pipeline link, Tessella finds the job that has artifacts and downloads them with
+    the GitLab token header."""
     monkeypatch.setenv("GITLAB_TOKEN", "t")
     base = "https://gl.example/api/v4/projects/g%2Fp"
     respx.get(f"{base}/pipelines/5/jobs").respond(json=[{"id": 1, "artifacts": []},
                                                         {"id": 2, "artifacts": [{"file_type": "archive"}]}])
     route = respx.get(f"{base}/jobs/2/artifacts").respond(content=artifact)
-    ci_artifacts.fetch("https://gl.example/g/p/-/pipelines/5", tmp_path)
+    ci_artifacts.fetch("https://gl.example/g/p/-/pipelines/5", tmp_path, ["gl.example"])
     assert route.calls[0].request.headers["private-token"] == "t" and (tmp_path / "tessella.sqlite").is_file()
 
 
 @respx.mock
 def test_azure_devops(tmp_path, artifact, monkeypatch):
+    """For an Azure DevOps build link, Tessella downloads the build's artifact with the personal
+    access token as Basic authentication."""
     monkeypatch.setenv("AZURE_DEVOPS_PAT", "pat")
     respx.get("https://dev.azure.com/org/proj/_apis/build/builds/7/artifacts").respond(
         json={"resource": {"downloadUrl": "https://a1.artifacts.visualstudio.com/x?format=zip"}})
@@ -129,15 +168,19 @@ def test_azure_devops(tmp_path, artifact, monkeypatch):
 
 @respx.mock
 def test_jenkins_including_folders(tmp_path, artifact, monkeypatch):
+    """For a Jenkins build link, including jobs inside folders, Tessella downloads the build's
+    archived artifacts."""
     monkeypatch.setenv("JENKINS_USER", "u")
     monkeypatch.setenv("JENKINS_TOKEN", "t")
     route = respx.get("https://ci.example/job/team/job/app/12/artifact/*zip*/archive.zip").respond(content=artifact)
-    ci_artifacts.fetch("https://ci.example/job/team/job/app/12/console", tmp_path)
+    ci_artifacts.fetch("https://ci.example/job/team/job/app/12/console", tmp_path, ["ci.example"])
     assert route.called and (tmp_path / "tessella.sqlite").is_file()
 
 
 @respx.mock
 def test_circleci(tmp_path, monkeypatch):
+    """For a CircleCI job link, Tessella downloads only the snapshot file from the job's artifacts
+    and skips the others."""
     monkeypatch.setenv("CIRCLE_TOKEN", "t")
     db = _database(tmp_path, _case()).read_bytes()
     respx.get("https://circleci.com/api/v2/project/gh/o/r/44/artifacts").respond(json={"items": [
@@ -149,6 +192,7 @@ def test_circleci(tmp_path, monkeypatch):
 
 
 def test_any_other_ci_by_file(tmp_path):
+    """For any other CI, a path to the downloaded snapshot file is enough."""
     db = _database(tmp_path, _case())
     out = tmp_path / "out"
     out.mkdir()
@@ -157,6 +201,7 @@ def test_any_other_ci_by_file(tmp_path):
 
 
 def test_missing_token_says_which_one(tmp_path, monkeypatch):
+    """When the token a provider needs is not set, the error names the environment variable to set."""
     for name in ("AZURE_DEVOPS_PAT", "AZURE_DEVOPS_EXT_PAT"):
         monkeypatch.delenv(name, raising=False)
     with pytest.raises(ci_artifacts.NoAccess, match="AZURE_DEVOPS_PAT"):
@@ -164,6 +209,8 @@ def test_missing_token_says_which_one(tmp_path, monkeypatch):
 
 
 def test_unknown_link_and_a_file_that_is_not_a_database(tmp_path):
+    """A link from an unknown CI explains how to download the snapshot by hand, and a file that is
+    not SQLite is refused."""
     with pytest.raises(ValueError, match="Download the"):
         ci_artifacts.fetch("https://example.com/whatever", tmp_path)
     bad = tmp_path / "bad.sqlite"
@@ -175,6 +222,8 @@ def test_unknown_link_and_a_file_that_is_not_a_database(tmp_path):
 
 
 def test_archive_cannot_write_outside_the_folder(tmp_path):
+    """Files in a downloaded archive whose names climb out of the target folder (`../`) are never
+    written."""
     out = tmp_path / "o"
     out.mkdir()
     db = _database(tmp_path, _case()).read_bytes()
@@ -188,6 +237,8 @@ def test_archive_cannot_write_outside_the_folder(tmp_path):
 
 
 def test_load_merges_and_moves_screenshots_here(tmp_path):
+    """Loading a CI run merges its failures into the local store and copies their screenshots next
+    to it, so the paths work on this laptop."""
     shot = "/home/runner/work/.tessella/screenshots/c1/shot.png"
     case = _case()
     case.screenshots = [shot]
@@ -203,8 +254,8 @@ def test_load_merges_and_moves_screenshots_here(tmp_path):
 
 
 def test_a_newer_run_updates_an_undecided_case_but_not_an_edited_one(tmp_path):
-    from tessella.draft.ticket import edit, ticket
-
+    """A newer CI run replaces the verdict of a failure nobody decided yet, but never overwrites a
+    draft a reviewer edited; merging twice changes nothing."""
     s = _settings(tmp_path)
     store = Store(s.storage.path)
     old = _case()
@@ -233,10 +284,13 @@ def test_a_newer_run_updates_an_undecided_case_but_not_an_edited_one(tmp_path):
 
 @pytest.fixture
 def real_file(monkeypatch):
+    """Turn the decisions file on for this test (tests run with it off)."""
     monkeypatch.setattr(decisions_file, "ENABLED", True)
 
 
 def test_file_holds_ids_and_decisions_only(tmp_path, real_file):
+    """The decisions file keeps only ids, the decision and the ticket: no log lines and no reviewer
+    names."""
     s = _settings(tmp_path)
     case = _case()
     case.message = "secret log line"
@@ -248,6 +302,8 @@ def test_file_holds_ids_and_decisions_only(tmp_path, real_file):
 
 
 def test_a_new_decision_replaces_the_line_and_forget_removes_it(tmp_path, real_file):
+    """A failure keeps one line in the decisions file: a new decision replaces it, and forgetting
+    the failure removes it."""
     s = _settings(tmp_path)
     decisions_file.save(s, _case(), _rejected())
     decisions_file.save(s, _case(), Decision(action=Action.approve, by="a", at=NOW, ticket_key="KAN-1"))
@@ -259,6 +315,8 @@ def test_a_new_decision_replaces_the_line_and_forget_removes_it(tmp_path, real_f
 
 
 def test_ci_reads_the_file_and_local_decisions_stand(tmp_path, real_file):
+    """Triage imports decisions from the file once, skips a merge-conflict line, and a second import
+    adds nothing."""
     s = _settings(tmp_path)
     decisions_file.save(s, _case(), Decision(action=Action.approve, by="a", at=NOW, board="jira", ticket_key="KAN-1"))
     (tmp_path / "tessella-decisions.jsonl").open("a").write("<<<<<<< a merge conflict\n")
@@ -268,6 +326,8 @@ def test_ci_reads_the_file_and_local_decisions_stand(tmp_path, real_file):
 
 
 def test_a_rejection_the_recheck_undid_is_not_imported_again(tmp_path, real_file):
+    """A rejection that was reopened because of new evidence is not brought back by reading the
+    decisions file again."""
     s = _settings(tmp_path)
     decisions_file.save(s, _case(), _rejected())
     store = Store(s.storage.path)
@@ -278,6 +338,7 @@ def test_a_rejection_the_recheck_undid_is_not_imported_again(tmp_path, real_file
 
 
 def test_merge_carries_a_reopened_rejection_to_the_laptop(tmp_path):
+    """When CI reopened a rejected failure, merging CI's store on the laptop reopens it there too."""
     mine = Store(tmp_path / "mine.sqlite")
     mine.save_case(_case())
     mine.record(_case(), _rejected())
@@ -298,8 +359,6 @@ JUNIT = """<testsuite tests="1" failures="1"><testcase classname="t" name="test_
 @pytest.fixture
 def rejected(tmp_path, monkeypatch):
     """A failure rejected as not a bug, and a triage whose evidence and model the test controls."""
-    from tessella import pipeline
-
     report = tmp_path / "junit.xml"
     report.write_text(JUNIT)
     s = _settings(tmp_path)
@@ -308,9 +367,12 @@ def rejected(tmp_path, monkeypatch):
     state = {"verdict": Verdict(category=Category.flaky, confidence=0.9, root_cause="timing"), "calls": 0, "source": "v1"}
 
     def gather(lead, *a, **k):
+        """Stand in for evidence gathering: the test source as the test set it."""
         lead.evidence.append(Evidence(kind=EvidenceKind.test_source, summary="test", excerpt=state["source"]))
 
     def judge(lead, *a, **k):
+        """Stand in for the reader: count the call, remember the evidence and give the set
+        verdict."""
         state["calls"] += 1
         state["seen"] = [e.summary for e in lead.evidence]
         return state["verdict"]
@@ -328,16 +390,16 @@ def rejected(tmp_path, monkeypatch):
 
 
 def test_nothing_new_means_no_model_call(rejected):
-    from tessella import pipeline
-
+    """A rejected failure that comes back with the same evidence keeps its rejection without asking
+    the model."""
     s, store, state, _ = rejected
     result = pipeline.triage(s, rerun=False)
     assert state["calls"] == 0 and result.recalled == 1 and store.last_decision(result.cases[0].signature)
 
 
 def test_new_evidence_that_changes_the_verdict_reopens_it_with_the_history(rejected):
-    from tessella import board, pipeline
-
+    """A rejected failure with new evidence is judged again; when the verdict becomes a bug, it
+    returns to the queue with a draft and a note saying it was rejected before."""
     s, store, state, first = rejected
     state["source"], state["verdict"] = "v2", Verdict(category=Category.product_bug, confidence=0.9, root_cause="now clear")
     result = pipeline.triage(s, rerun=False)
@@ -350,8 +412,8 @@ def test_new_evidence_that_changes_the_verdict_reopens_it_with_the_history(rejec
 
 
 def test_new_evidence_that_changes_nothing_stands_and_is_not_asked_twice(rejected):
-    from tessella import pipeline
-
+    """When new evidence does not change the verdict, the rejection stands, and the same evidence is
+    not sent to the model a second time."""
     s, store, state, first = rejected
     state["source"] = "v2"
     pipeline.triage(s, rerun=False)
@@ -361,8 +423,7 @@ def test_new_evidence_that_changes_nothing_stands_and_is_not_asked_twice(rejecte
 
 
 def test_a_duplicate_rejection_is_not_rechecked(rejected):
-    from tessella import pipeline
-
+    """A failure rejected as a duplicate is never judged again, whatever evidence comes back."""
     s, store, state, first = rejected
     store.forget(first.signature)
     store.record(first, Decision(action=Action.reject, reason=RejectReason.duplicate, by="a", at=NOW))
@@ -372,8 +433,7 @@ def test_a_duplicate_rejection_is_not_rechecked(rejected):
 
 
 def test_without_a_model_a_rejection_simply_stands(rejected):
-    from tessella import pipeline
-
+    """Without a model, a rejected failure with new evidence keeps its rejection."""
     s, _, state, _ = rejected
     state["source"] = "v2"
     assert pipeline.triage(s, rerun=False, use_model=False).recalled == 1 and state["calls"] == 0
@@ -384,12 +444,7 @@ def test_without_a_model_a_rejection_simply_stands(rejected):
 
 @pytest.fixture
 def queue(tmp_path, monkeypatch):
-    from starlette.testclient import TestClient
-
-    from tessella.draft.ticket import ticket
-    from tessella.integrations import jira
-    from tessella.queue.app import create_app
-
+    """A dashboard app filing to Jira, with a client and its form token."""
     s = Settings(board="jira")
     s.storage.path = str(tmp_path / "s.sqlite")
     store = Store(s.storage.path)
@@ -402,9 +457,12 @@ def queue(tmp_path, monkeypatch):
 
 
 def test_approving_offline_records_it_and_files_when_back(queue):
+    """Approving while the board is unreachable records a pending approval; opening the page files
+    nothing, and housekeeping files it once the board answers."""
     client, app, store, jira, calls, patch = queue
 
     def down(*a):
+        """Stand in for a board that cannot be reached."""
         raise httpx.ConnectError("no network")
 
     patch.setattr(jira, "create_or_link", down)
@@ -423,9 +481,12 @@ def test_approving_offline_records_it_and_files_when_back(queue):
 
 
 def test_a_refusal_from_the_board_is_still_an_error(queue):
+    """When the board refuses the ticket (not just unreachable), approving fails with an error and
+    records nothing."""
     client, app, store, jira, _, patch = queue
 
     def refuse(*a):
+        """Stand in for Jira refusing the project."""
         raise RuntimeError("bad project")
 
     patch.setattr(jira, "create_or_link", refuse)
@@ -434,8 +495,8 @@ def test_a_refusal_from_the_board_is_still_an_error(queue):
 
 
 def test_a_pending_approval_is_not_reopened_by_triage():
-    from tessella.board_recall import filed_nothing
-
+    """A pending approval is waiting to be filed, so triage does not treat it as an approval that
+    filed nothing."""
     s = Settings(board="jira")
     s.jira.url, s.jira.project = "https://j", "KAN"
     assert not filed_nothing(s, Decision(action=Action.approve, by="a", at=NOW, pending=True))
@@ -443,11 +504,14 @@ def test_a_pending_approval_is_not_reopened_by_triage():
 
 
 def test_review_link_opens_a_known_card_and_never_downloads_by_itself(queue, monkeypatch):
+    """A review link opens the failure's card when it is already here; for a new run it only shows a
+    page with a download button, and never downloads on a GET."""
     client, app, _store, *_ = queue
     r = client.get("/review?case=c1", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/#case-c1"
 
     def boom(*a):
+        """Fail the test if anything downloads."""
         raise AssertionError("downloaded on a GET")
 
     monkeypatch.setattr(review, "load", boom)
@@ -457,6 +521,8 @@ def test_review_link_opens_a_known_card_and_never_downloads_by_itself(queue, mon
 
 
 def test_review_post_needs_the_token_then_loads(queue, monkeypatch):
+    """Loading a run from the review page needs the form token; with it, the run is loaded and the
+    page opens the failure."""
     client, app, *_ = queue
     loaded = []
     monkeypatch.setattr(review, "load", lambda s, st, run: loaded.append(run))
@@ -467,6 +533,7 @@ def test_review_post_needs_the_token_then_loads(queue, monkeypatch):
 
 
 def _email_rows():
+    """A digest with one open failure and one already filed, and the open row."""
     row = {"title": "t", "tests": ["t"], "verdict": "v", "category": "product_bug", "cause": "c", "board": "b",
            "actual": "", "expected": "", "fix": "", "checked_fix": "", "case_id": "c1", "open": True,
            "ticket_key": None, "ticket_url": None}
@@ -475,8 +542,8 @@ def _email_rows():
 
 
 def test_email_links_each_failure_to_its_draft_and_never_to_localhost():
-    from tessella.integrations import ci_email
-
+    """The email links each failure to its draft on the published page and to its ticket, and never
+    to this machine."""
     d, row = _email_rows()
     run, drafts = "https://github.com/o/r/actions/runs/9", "https://github.com/o/r/actions/runs/9/artifacts/5"
     html = ci_email.html_body(d, {}, [], run, drafts)
@@ -490,9 +557,8 @@ def test_email_links_each_failure_to_its_draft_and_never_to_localhost():
 
 
 def test_drafts_page_is_complete_escaped_and_has_no_scripts(tmp_path):
-    from tessella.draft.ticket import ticket
-    from tessella.report import drafts
-
+    """The drafts page shows every required ticket field for each open failure, escapes the text,
+    and has no scripts."""
     store = Store(tmp_path / "s.sqlite")
     case = _case()
     case.verdict.root_cause = "<script>alert(1)</script>"
@@ -505,7 +571,7 @@ def test_drafts_page_is_complete_escaped_and_has_no_scripts(tmp_path):
     store.save_case(filed)
     d = {"headline": "h", "rows": [{"case_id": "c1", "open": True}, {"case_id": "c9", "open": True}, {"case_id": "c8", "open": False}]}
     run = "https://github.com/o/r/actions/runs/9"
-    page = drafts.render(d, store, {"repo": "o/r"}, run, [("Allure report", "https://x/a")])
+    page = drafts.render(d, store, drafts.RunPage(run, {"repo": "o/r"}, [("Allure report", "https://x/a")]))
     assert 'id="case-c1"' in page and 'id="case-c9"' in page and 'id="case-c8"' not in page
     for label in ("Description", "Steps to reproduce", "Actual result", "Expected result", "Environment",
                   "Root cause (suspected)", "Suggested fix"):
@@ -515,11 +581,8 @@ def test_drafts_page_is_complete_escaped_and_has_no_scripts(tmp_path):
 
 
 def test_drafts_page_embeds_screenshots(tmp_path):
-    from PIL import Image
-
-    from tessella.draft.ticket import ticket
-    from tessella.report import drafts
-
+    """The drafts page embeds a failure's screenshot as a small JPEG and skips a screenshot file
+    that is missing."""
     shot = tmp_path / "s.png"
     Image.new("RGB", (2000, 1000), "white").save(shot)
     store = Store(tmp_path / "s.sqlite")
@@ -527,13 +590,13 @@ def test_drafts_page_embeds_screenshots(tmp_path):
     case.screenshots = [str(tmp_path / "missing.png"), str(shot)]
     case.draft = ticket(case)
     store.save_case(case)
-    page = drafts.render({"headline": "", "rows": [{"case_id": "c1", "open": True}]}, store, {}, None, [])
+    page = drafts.render({"headline": "", "rows": [{"case_id": "c1", "open": True}]}, store, drafts.RunPage())
     assert page.count('src="data:image/jpeg;base64,') == 1 and "tessella review --case c1" in page
 
 
 def test_each_ci_gives_its_run_link():
-    from tessella.integrations import ci_comment
-
+    """Each supported CI's environment variables give the link to the current run, and each such
+    link is recognised for downloading."""
     assert ci_comment.run_url({"TF_BUILD": "True", "SYSTEM_COLLECTIONURI": "https://dev.azure.com/org/",
                                "SYSTEM_TEAMPROJECT": "my proj", "BUILD_BUILDID": "7"}) == \
         "https://dev.azure.com/org/my%20proj/_build/results?buildId=7"
@@ -546,6 +609,8 @@ def test_each_ci_gives_its_run_link():
 
 
 def test_a_test_failing_a_new_way_on_ci_reaches_the_laptop_despite_an_old_decision(tmp_path):
+    """When a test that was already decided fails in a new way on CI, the merge brings the new
+    failure into the laptop's queue."""
     mine = Store(tmp_path / "mine.sqlite")
     old = _case("slow", "old-failure")
     mine.save_case(old)
@@ -559,6 +624,8 @@ def test_a_test_failing_a_new_way_on_ci_reaches_the_laptop_despite_an_old_decisi
 
 
 def test_a_decision_from_a_link_is_confirmed_before_anything_happens(queue):
+    """A decision link only shows a confirmation; the decision is recorded by the POST with the form
+    token, and an unknown decision is refused."""
     client, app, store, *_ = queue
     page = client.get("/review?case=c1&decide=reject:already_fixed")
     assert page.status_code == 200 and "Mark as already fixed" in page.text and store.last_decision("sig") is None
@@ -575,11 +642,14 @@ def test_a_decision_from_a_link_is_confirmed_before_anything_happens(queue):
 
 
 def test_a_decision_link_can_load_the_run_first(queue, monkeypatch):
+    """A decision link for a failure from a run not loaded yet loads the run on POST and then
+    records the decision."""
     client, app, store, *_ = queue
     page = client.get("/review?run=https://github.com/o/r/actions/runs/9&case=new1&decide=reject:flaky")
     assert "Mark as flaky" in page.text and "github.com" in page.text
 
     def load(settings, st, run):
+        """Stand in for loading a CI run: it adds one new failure."""
         st.save_case(_case("new1", "sig-new"))
 
     monkeypatch.setattr(review, "load", load)
@@ -589,12 +659,8 @@ def test_a_decision_link_can_load_the_run_first(queue, monkeypatch):
 
 
 def test_an_approval_with_no_board_can_be_filed_later_or_taken_back(tmp_path, monkeypatch):
-    from starlette.testclient import TestClient
-
-    from tessella.draft.ticket import ticket
-    from tessella.integrations import jira
-    from tessella.queue.app import create_app
-
+    """An approval made before a board was set up shows as approved, not filed; once a board is set
+    up it can be filed, or reopened back into the queue."""
     s = Settings()
     s.storage.path = str(tmp_path / "s.sqlite")
     store = Store(s.storage.path)
@@ -617,15 +683,14 @@ def test_an_approval_with_no_board_can_be_filed_later_or_taken_back(tmp_path, mo
 
 
 def test_each_draft_link_shows_that_draft_alone_with_its_decisions(tmp_path):
-    from tessella.draft.ticket import ticket
-    from tessella.report import drafts
-
+    """Opening one draft's link on the drafts page shows only that draft, with links to decide it on
+    the team's queue and no scripts."""
     store = Store(tmp_path / "s.sqlite")
     case = _case()
     case.draft = ticket(case)
     store.save_case(case)
-    page = drafts.render({"headline": "", "rows": [{"case_id": "c1", "open": True}]}, store, {},
-                         "https://github.com/o/r/actions/runs/9", [], "https://tessella.lan:8484/")
+    page = drafts.render({"headline": "", "rows": [{"case_id": "c1", "open": True}]}, store,
+                         drafts.RunPage("https://github.com/o/r/actions/runs/9", queue_url="https://tessella.lan:8484/"))
     assert "body:has(section:target) section:not(:target)" in page and "<script" not in page
     assert 'href="https://tessella.lan:8484/review?run=https%3A%2F%2Fgithub.com%2Fo%2Fr%2Factions%2Fruns%2F9&amp;case=c1&amp;decide=reject:no_action"' in page
     for label in ("Approve and file", "Flaky test", "Test or setup problem", "No action needed"):
@@ -634,20 +699,16 @@ def test_each_draft_link_shows_that_draft_alone_with_its_decisions(tmp_path):
 
 
 def test_draft_buttons_go_to_jira_and_github_when_set_up(tmp_path):
-    from urllib.parse import parse_qs, urlsplit
-
-    from tessella.draft.ticket import ticket
-    from tessella.report import drafts
-
+    """With Jira and GitHub set up, Approve opens Jira's prefilled create page with the signature
+    label, and other decisions open GitHub's new-file page for one decision file."""
     store = Store(tmp_path / "s.sqlite")
     case = _case()
     case.draft = ticket(case)
     store.save_case(case)
     online = drafts.Online(jira_url="https://acme.atlassian.net", project_id="10000", issue_type_id="10003",
                            github="https://github.com/o/r", branch="main", folder="app/", at="2026-11-15T10:00:00")
-    page = drafts.render({"headline": "", "rows": [{"case_id": "c1", "open": True}]}, store, {}, None, [],
+    page = drafts.render({"headline": "", "rows": [{"case_id": "c1", "open": True}]}, store, drafts.RunPage(),
                          online=online)
-    import html as h
     hrefs = [h.unescape(x) for x in __import__("re").findall(r'href="([^"]+)"', page)]
     jira = next(x for x in hrefs if "CreateIssueDetails" in x)
     q = parse_qs(urlsplit(jira).query)
@@ -664,28 +725,26 @@ def test_draft_buttons_go_to_jira_and_github_when_set_up(tmp_path):
 
 
 def test_without_jira_an_approval_is_committed_as_pending_and_nothing_links_here(tmp_path):
-    import html as h
-    from urllib.parse import parse_qs, urlsplit
-
-    from tessella.draft.ticket import ticket
-    from tessella.report import drafts
-
+    """Without Jira, Approve commits a pending approval file on GitHub; with neither set up, the
+    page shows only the command to review locally."""
     store = Store(tmp_path / "s.sqlite")
     case = _case()
     case.draft = ticket(case)
     store.save_case(case)
     rows = {"headline": "", "rows": [{"case_id": "c1", "open": True}]}
     github = drafts.Online(github="https://github.com/o/r", branch="main", at="2026-11-15T10:00:00")
-    page = drafts.render(rows, store, {}, None, [], online=github)
+    page = drafts.render(rows, store, drafts.RunPage(), online=github)
     hrefs = [h.unescape(x) for x in __import__("re").findall(r'href="([^"]+)"', page)]
     approve = next(x for x in hrefs if "approve.json" in x)
     assert json.loads(parse_qs(urlsplit(approve).query)["value"][0])["pending"] is True
     assert not any("127.0.0.1" in x for x in hrefs)
-    bare = drafts.render(rows, store, {}, None, [])
+    bare = drafts.render(rows, store, drafts.RunPage())
     assert 'class="act"' not in bare and "127.0.0.1" not in bare and "tessella review" in bare
 
 
 def test_decision_files_committed_on_github_are_read_and_forgotten(tmp_path, real_file):
+    """Decision files committed from the drafts page are imported (a broken one is skipped) and
+    deleted when the decision is forgotten."""
     s = _settings(tmp_path)
     folder = tmp_path / "tessella-decisions"
     folder.mkdir()
@@ -700,12 +759,8 @@ def test_decision_files_committed_on_github_are_read_and_forgotten(tmp_path, rea
 
 
 def test_the_dashboard_marks_a_ticket_created_in_jira_as_filed(tmp_path, monkeypatch):
-    from starlette.testclient import TestClient
-
-    from tessella.queue import housekeeping
-    from tessella.draft.ticket import ticket
-    from tessella.queue.app import create_app
-
+    """A ticket someone created in Jira from the drafts page is found by its label during
+    housekeeping and recorded as filed."""
     s = Settings()
     s.storage.path = str(tmp_path / "s.sqlite")
     store = Store(s.storage.path)
@@ -719,8 +774,8 @@ def test_the_dashboard_marks_a_ticket_created_in_jira_as_filed(tmp_path, monkeyp
 
 
 def test_repo_folder_and_url():
-    from tessella.integrations import ci_comment
-
+    """On GitHub Actions, the repository link and the project's folder inside the repository are
+    read from the environment."""
     env = {"GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "o/r", "GITHUB_WORKSPACE": "/w"}
     assert ci_comment.repo_url(env) == "https://github.com/o/r"
     assert ci_comment.repo_folder("/w/examples/demo", env) == "examples/demo/"
@@ -728,12 +783,8 @@ def test_repo_folder_and_url():
 
 
 def test_five_buttons_show_the_duplicate_ticket_and_file_a_test_fix(tmp_path):
-    import html as h
-    from urllib.parse import parse_qs, urlsplit
-
-    from tessella.draft.ticket import ticket
-    from tessella.report import drafts
-
+    """Each draft has five buttons; a possible duplicate is shown with its ticket, and a test
+    problem is filed as a labelled test fix."""
     store = Store(tmp_path / "s.sqlite")
     case = _case()
     case.draft = ticket(case)
@@ -746,7 +797,7 @@ def test_five_buttons_show_the_duplicate_ticket_and_file_a_test_fix(tmp_path):
     online = drafts.Online(jira_url="https://acme.atlassian.net", project_id="10000", issue_type_id="10003",
                            github="https://github.com/o/r", branch="main", at="2026-11-15T10:00:00")
     page = drafts.render({"headline": "", "rows": [{"case_id": "c1", "open": True}, {"case_id": "c2", "open": True}]},
-                         store, {}, None, [], online=online)
+                         store, drafts.RunPage(), online=online)
     one = page[page.index('id="case-c1"'):page.index('id="case-c2"')]
     assert "Possibly already on the board" in one and 'href="https://acme.atlassian.net/browse/KAN-7"' in one
     assert ">Duplicate of KAN-7<" in one
@@ -764,13 +815,8 @@ def test_five_buttons_show_the_duplicate_ticket_and_file_a_test_fix(tmp_path):
 
 
 def test_each_draft_links_to_its_test_in_the_allure_report(tmp_path):
-    import html as h
-    from urllib.parse import parse_qs, urlsplit
-
-    from tessella.draft.ticket import ticket
-    from tessella.integrations import ci_comment, ci_email
-    from tessella.report import drafts
-
+    """Each draft, the Jira description, the email and the PR comment link to the failing test
+    inside the Allure report."""
     store = Store(tmp_path / "s.sqlite")
     case = _case()
     case.evidence = [Evidence(kind=EvidenceKind.report, summary="Allure status: failed",
@@ -780,7 +826,7 @@ def test_each_draft_links_to_its_test_in_the_allure_report(tmp_path):
     allure = "https://github.com/o/r/actions/runs/9/artifacts/7"
     online = drafts.Online(jira_url="https://acme.atlassian.net", project_id="1", issue_type_id="2",
                            allure_url=allure)
-    page = drafts.render({"headline": "", "rows": [{"case_id": "c1", "open": True}]}, store, {}, None, [],
+    page = drafts.render({"headline": "", "rows": [{"case_id": "c1", "open": True}]}, store, drafts.RunPage(),
                          online=online)
     assert f'href="{allure}#testresult/abc123"' in page and "Open this test in the Allure report" in page
     jira = next(h.unescape(x) for x in __import__("re").findall(r'href="([^"]+)"', page) if "CreateIssueDetails" in x)

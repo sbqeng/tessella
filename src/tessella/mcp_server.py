@@ -11,6 +11,7 @@ in the review queue. Everything served was redacted when it was collected; set
 
 from __future__ import annotations
 
+from tessella import extras
 from tessella.config import Settings
 from tessella.memory.store import Store
 from tessella.models import Case
@@ -123,22 +124,10 @@ class Tools:
                 for r in runs[-max(1, min(limit, 100)):]][::-1]
 
 
-def _server_class():
-    """The MCP server class of whichever mcp version is installed."""
-    try:
-        from mcp.server.mcpserver import MCPServer  # mcp 2.x
-
-        return MCPServer
-    except ImportError:
-        from mcp.server.fastmcp import FastMCP  # mcp 1.x
-
-        return FastMCP
-
-
 def build(settings: Settings, store: Store | None = None):
     """The MCP server with Tessella's read-only tools on it."""
     tools = Tools(settings, store)
-    server = _server_class()("tessella", instructions=INSTRUCTIONS)
+    server = extras.mcp_server_class()("tessella", instructions=INSTRUCTIONS)
     for fn in (tools.list_cases, tools.get_case, tools.find_cases, tools.cases_for_file,
                tools.recent_runs):
         server.tool(name=fn.__name__, description=fn.__doc__)(fn)

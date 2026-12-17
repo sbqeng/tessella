@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from tessella.models import Flow, Step
-from tessella.redact import redact_headers, redact_text
+from tessella.safety.redact import redact_headers, redact_text
 
 _SKIP_TYPES = ("image/", "font/", "text/css", "javascript")
 
@@ -19,7 +19,7 @@ def _parsed_body(text: str | None, redact_keys: list[str] | None = None):
     text = redact_text(text, redact_keys or [])  # passwords in a login body, tokens in replies
     try:
         return json.loads(text)
-    except (ValueError, TypeError):
+    except ValueError:  # not JSON: keep the text
         return text
 
 

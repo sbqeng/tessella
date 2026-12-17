@@ -12,7 +12,7 @@ from pathlib import Path
 
 from tessella.collect import attachments
 from tessella.models import Case, Evidence, EvidenceKind, Origin
-from tessella.redact import redact_text
+from tessella.safety.redact import redact_text
 
 _FAILED = {"failed", "broken"}
 

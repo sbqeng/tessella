@@ -10,7 +10,7 @@ import json
 import re
 from typing import Any
 
-from tessella.models import Flow
+from tessella.models import Flow, Step
 
 _ID_KEY = re.compile(r"(^id$|_id$|Id$|token|ref$|uuid)", re.I)
 
@@ -51,25 +51,36 @@ def _var_name(path: str, used: set[str]) -> str:
     return name
 
 
+def _uses(step: Step, literal: str) -> bool:
+    """Does this step send the literal value, in its URL or its body?"""
+    return literal in step.url or literal in json.dumps(step.body, default=str)
+
+
+def _replace(step: Step, literal: str, placeholder: str) -> None:
+    """Put the placeholder where the step sends the literal value."""
+    step.url = step.url.replace(literal, placeholder)
+    if step.body is not None:
+        step.body = json.loads(json.dumps(step.body, default=str).replace(literal, placeholder))
+
+
+def _link_value(flow: Flow, producer: Step, path: str, value, used: set[str]) -> None:
+    """If later steps send this response value, name it as a variable and put {{name}} there."""
+    literal = str(value)
+    consumers = [step for step in flow.steps[producer.index + 1:] if _uses(step, literal)]
+    if not consumers:
+        return
+    name = _var_name(path, used)
+    used.add(name)
+    flow.variables[name] = f"step{producer.index}:{path}"
+    for step in consumers:
+        _replace(step, literal, "{{" + name + "}}")
+
+
 def link(flow: Flow) -> Flow:
     """Fill flow.variables and replace literal values in later steps with {{name}}."""
     used: set[str] = set()
-    for producer in flow.steps:
-        for path, value in _walk(producer.response):
-            if not _is_candidate(path, value):
-                continue
-            literal = str(value)
-            consumers = [
-                s for s in flow.steps[producer.index + 1:]
-                if literal in s.url or literal in json.dumps(s.body, default=str)
-            ]
-            if not consumers:
-                continue
-            name = _var_name(path, used)
-            used.add(name)
-            flow.variables[name] = f"step{producer.index}:{path}"
-            for s in consumers:
-                s.url = s.url.replace(literal, "{{" + name + "}}")
-                if s.body is not None:
-                    s.body = json.loads(json.dumps(s.body, default=str).replace(literal, "{{" + name + "}}"))
+    candidates = [(producer, path, value) for producer in flow.steps
+                  for path, value in _walk(producer.response) if _is_candidate(path, value)]
+    for producer, path, value in candidates:
+        _link_value(flow, producer, path, value, used)
     return flow

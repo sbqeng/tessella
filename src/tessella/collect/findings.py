@@ -22,7 +22,7 @@ from pathlib import Path
 import defusedxml.ElementTree as SafeET
 
 from tessella.models import Case, Evidence, EvidenceKind, Origin
-from tessella.redact import MASK, redact_text
+from tessella.safety.redact import MASK, redact_text
 
 # Schemathesis check codes (`st explain <code>`) -> the probe oracle they correspond to and
 # a severity. Codes not listed are schema conformance problems: medium.
@@ -81,6 +81,14 @@ def _text(value) -> str:
     return re.sub(r"\n\s*\n+", "\n", html.unescape(out)).strip()
 
 
+def _entries(text: str) -> list[str]:
+    """A testcase's failure text split into its numbered entries, one per distinct failing
+    example (the whole text when it has no numbers)."""
+    starts = [match.start() for match in _ENTRY.finditer(text)] or [0]
+    ends = [*starts[1:], None]
+    return [text[start:end] for start, end in zip(starts, ends)]
+
+
 class SchemathesisReader:
     """Reads a Schemathesis JUnit report into Cases, one per API check that failed."""
 
@@ -104,13 +112,8 @@ class SchemathesisReader:
                 continue
             operation = tc.get("name", "")
             text = failure.text or failure.get("message") or ""
-            # A testcase holds one numbered entry per distinct failing example.
-            starts = [m.start() for m in _ENTRY.finditer(text)] or [0]
-            for i, start in enumerate(starts):
-                chunk = text[start:starts[i + 1] if i + 1 < len(starts) else None]
-                case = self._case(path, operation, chunk, redact_keys)
-                if case:
-                    cases.append(case)
+            found = (self._case(path, operation, chunk, redact_keys) for chunk in _entries(text))
+            cases.extend(case for case in found if case)
         return cases
 
     def _case(self, path: Path, operation: str, chunk: str,
@@ -171,10 +174,9 @@ class ZapReader:
         cases: list[Case] = []
         for site in data.get("site", []):
             host = site.get("@name", "")
-            for alert in site.get("alerts", []):
-                if str(alert.get("confidence", "")) == "0":  # marked false positive in ZAP
-                    continue
-                cases.append(self._case(path, host, alert, redact_keys))
+            # Confidence 0 is an alert marked as a false positive in ZAP.
+            cases.extend(self._case(path, host, alert, redact_keys)
+                         for alert in site.get("alerts", []) if str(alert.get("confidence", "")) != "0")
         return cases
 
     def _case(self, path: Path, host: str, alert: dict, redact_keys: list[str]) -> Case:
@@ -183,13 +185,7 @@ class ZapReader:
         risk = ZAP_RISK.get(str(alert.get("riskcode", "")), "low")
         confidence = str(alert.get("confidence", ""))
         instances = alert.get("instances", [])
-        lines = []
-        for inst in instances[:5]:
-            bits = [f"{inst.get('method', 'GET')} {inst.get('uri', '')}"]
-            for field in ("param", "attack", "evidence"):
-                if inst.get(field):
-                    bits.append(f"{field}: {inst[field]}")
-            lines.append("  ".join(bits))
+        lines = [_instance_line(instance) for instance in instances[:5]]
         if len(instances) > 5:
             lines.append(f"... and {len(instances) - 5} more")
         excerpt = "\n".join([
@@ -199,13 +195,7 @@ class ZapReader:
             _text(alert.get("desc")), "", "Instances:", *lines, "",
             "Solution: " + _text(alert.get("solution")),
         ])
-        first = instances[0] if instances else {}
-        reproduce = ""
-        if first.get("uri"):
-            reproduce = f"{first.get('method', 'GET')} {first['uri']}"
-            if first.get("param"):
-                reproduce += f" (parameter {first['param']}"
-                reproduce += f", value {first['attack']})" if first.get("attack") else ")"
+        reproduce = _reproduce(instances[0] if instances else {})
         plugin = str(alert.get("alertRef") or alert.get("pluginid") or name)
         return Case(
             id=f"zap:{host}:{plugin}",
@@ -223,6 +213,24 @@ class ZapReader:
                 excerpt=redact_text(excerpt, redact_keys)[:3000],
                 ref=f"zap:{plugin}:confidence={confidence}")],
         )
+
+
+def _instance_line(instance: dict) -> str:
+    """One place ZAP saw the alert: the request, and the parameter, attack and evidence."""
+    parts = [f"{instance.get('method', 'GET')} {instance.get('uri', '')}"]
+    parts += [f"{field}: {instance[field]}" for field in ("param", "attack", "evidence") if instance.get(field)]
+    return "  ".join(parts)
+
+
+def _reproduce(instance: dict) -> str:
+    """How to see the alert again: the first instance's request and its attacked parameter."""
+    if not instance.get("uri"):
+        return ""
+    request = f"{instance.get('method', 'GET')} {instance['uri']}"
+    if not instance.get("param"):
+        return request
+    value = f", value {instance['attack']}" if instance.get("attack") else ""
+    return f"{request} (parameter {instance['param']}{value})"
 
 
 SCHEMATHESIS = SchemathesisReader()

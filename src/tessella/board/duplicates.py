@@ -9,17 +9,24 @@ from __future__ import annotations
 
 import re
 
+from tessella import llm
+from tessella.board import jira
 from tessella.cluster.signature import normalize
 from tessella.config import Settings
+from tessella.memory.vectors import cosine
 from tessella.models import Case
+from tessella.safety import egress
+from tessella.safety.fail_open import quietly
 
 _WORD = re.compile(r"[A-Za-z][A-Za-z0-9]{2,}")
 # Words every failure has; searching or scoring on them only adds noise.
-_COMMON = frozenset("""
-the and for with from that this was were not but are has have had into when then than
-test tests failed failure fails error errors assert assertion assertionerror expected
-actual got none true false null should would could product bug origin
-""".split())
+_COMMON = frozenset({
+    "the", "and", "for", "with", "from", "that", "this", "was", "were", "not", "but", "are",
+    "has", "have", "had", "into", "when", "then", "than", "test", "tests", "failed", "failure",
+    "fails", "error", "errors", "assert", "assertion", "assertionerror", "expected", "actual",
+    "got", "none", "true", "false", "null", "should", "would", "could", "product", "bug",
+    "origin"
+})
 
 
 def words(text: str) -> list[str]:
@@ -61,12 +68,11 @@ def _embedding_scores(settings: Settings, failure: str, summaries: list[str]) ->
     """Cosine similarity with the embedder role, when one is configured. None: score by text."""
     if settings.models.embedder is None:
         return None
-    from tessella.integrations import llm
-    from tessella.memory.vectors import cosine
-
-    try:
-        vectors = llm.embed(settings, [failure, *summaries], [llm.DataClass.evidence_excerpts])
-    except Exception:  # noqa: BLE001 - embedder down or refused by policy: fall back to text
+    # An embedder that is down, or refused by the data policy, means scoring by text instead.
+    vectors = quietly("embedding for duplicate search",
+                      lambda: llm.embed(settings, [failure, *summaries], [llm.DataClass.evidence_excerpts]),
+                      None)
+    if vectors is None:
         return None
     return [cosine(vectors[0], v) for v in vectors[1:]]
 
@@ -75,14 +81,10 @@ def jira_duplicates(case: Case, settings: Settings, use_model: bool = True) -> l
     """Open or closed Jira issues that read like this failure, best first:
     [{key, summary, status, url, score}]. [] when Jira is not the board, not configured,
     offline, or unreachable (fails open, like every Jira call during triage)."""
-    from tessella import egress
-
     j = settings.jira
     if (settings.board != "jira" or not j.search_duplicates
             or not (j.url and j.project and j.token) or egress.active()):
         return []
-    from tessella.integrations import jira
-
     allow = settings.network.allow
     found = jira.search_text(j, _query_words(case), allow) + jira.search_tessella(j, allow)
     issues = list({i["key"]: i for i in found}.values())  # one entry per issue

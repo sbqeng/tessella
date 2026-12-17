@@ -5,11 +5,12 @@ Before each call, `authorize_call` checks, in order:
 1. the role (reader, vision, fixer, embedder) is configured;
 2. for a cloud model, the data policy lets every kind of data in the call leave the network;
 3. the model's host is on the network allowlist;
-4. if the role says approve_each_call, a person approved this call.
+4. if the role says approve_each_call, a person approved this call (PLANNED: nothing asks a
+   person yet, so such a call is always refused; TODO(approval): add the prompt).
 Then the call is written to the audit log: where it went, which kinds of data, its size and hash.
 
 Local models (Ollama, llama.cpp server, vLLM, LM Studio) are called directly through net.py
-(`integrations/local_llm.py`). LiteLLM is only used for cloud roles: `pip install tessella[llm]`.
+(`llm/local.py`). LiteLLM is only used for cloud roles: `pip install tessella[llm]`.
 LiteLLM makes its own HTTP calls, which do not go through net.client yet.
 
 Tests replace `_ask_model` and `_embed_texts`, so no test ever calls a model.
@@ -24,6 +25,7 @@ import mimetypes
 import threading
 import time
 from contextvars import ContextVar
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -32,9 +34,11 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel
 
-from tessella import net
+from tessella import extras
 from tessella.config import OLLAMA_PROVIDERS, ModelSettings, Settings
-from tessella.integrations import local_llm, reply_cache, thinking
+from tessella.llm import local as local_llm
+from tessella.llm import reply_cache, thinking
+from tessella.safety import net
 
 
 class DataClass(StrEnum):
@@ -59,6 +63,21 @@ class PolicyViolation(RuntimeError):
 
 # A function shown a one-line summary of a call; it returns True if a person approves it.
 Approver = Callable[[str], bool]
+
+
+@dataclass
+class Prompt:
+    """One request to a model: the instructions (`system`), the question (`user`), the kinds
+    of data it carries (for the data policy), and optionally images, earlier turns (a reply
+    and the correction asked for it), the temperature, and who approves the call."""
+
+    system: str
+    user: str
+    data_classes: list[DataClass]
+    images: list[str] = field(default_factory=list)
+    history: list[dict] = field(default_factory=list)
+    temperature: float = 0
+    approver: Approver | None = None
 
 # The host a cloud provider's API lives on, when the role gives no base_url.
 PROVIDER_HOSTS = {
@@ -104,10 +123,12 @@ def authorize_call(role: str, settings: Settings, data_classes: list[DataClass],
     return model
 
 
-def write_audit_record(settings: Settings, role: str, model: ModelSettings,
-                       data_classes: list[DataClass], payload: str, images: list[str]) -> None:
-    """Add one line to the audit log for a call about to be made. The payload itself is kept
-    only if data_policy.audit_payloads is on; otherwise only its size and hash."""
+def write_audit_record(settings: Settings, role: str, model: ModelSettings, prompt: Prompt) -> None:
+    """Add one line to the audit log for a call about to be made. The text sent is kept only
+    if data_policy.audit_payloads is on; otherwise only its size and hash."""
+    payload = "\n".join([prompt.system, prompt.user, *(str(m["content"]) for m in prompt.history)]
+                         if prompt.system else [prompt.user])
+    data_classes, images = prompt.data_classes, prompt.images
     record = {
         "at": datetime.now(UTC).isoformat(),
         "role": role,
@@ -243,18 +264,13 @@ def litellm_options(model: ModelSettings, temperature: float = 0) -> dict:
     return options
 
 
-def _send_to_server(model: ModelSettings, messages: list[dict], schema: dict | None,
-                    temperature: float, allow: list[str] | None,
+def _send_to_server(model: ModelSettings, request: local_llm.Chat, allow: list[str] | None,
                     watch: thinking.Call | _SilentThinking | None) -> tuple[str, int]:
     """Send the messages to a local server directly, or to a cloud model through LiteLLM.
     Returns (reply text with any thinking still in it, tokens used)."""
     if not model.is_cloud:
-        extra = {"watch": watch} if watch is not None else {}
-        return local_llm.chat(model, messages, allow or [], schema=schema,
-                              temperature=temperature, **extra)
-    import litellm  # noqa: PLC0415 - the llm extra, cloud roles only
-
-    response = litellm.completion(messages=messages, **litellm_options(model, temperature))
+        return local_llm.chat(model, request, allow or [], watch)
+    response = extras.litellm().completion(messages=request.messages, **litellm_options(model, request.temperature))
     usage = getattr(response, "usage", None)
     return response.choices[0].message.content or "", getattr(usage, "total_tokens", 0) or 0
 
@@ -266,7 +282,8 @@ def _ask_model(model: ModelSettings, messages: list[dict], schema: dict | None =
     watch = thinking.watch(model)
     silent = _SilentThinking() if watch is None and eval_recorder.get() is not None else None
     try:
-        text, tokens = _send_to_server(model, messages, schema, temperature, allow, watch or silent)
+        text, tokens = _send_to_server(model, local_llm.Chat(messages, schema, temperature), allow,
+                                       watch or silent)
     except Exception as exc:
         if watch is not None:
             watch.fail(exc)
@@ -325,31 +342,25 @@ def _timed_call(settings: Settings, call: dict, temperature: float) -> tuple[str
     return text, tokens
 
 
-def complete(role: str, settings: Settings, system: str, user: str,
-             data_classes: list[DataClass], images: list[str] | None = None,
-             approver: Approver | None = None, schema: dict | None = None,
-             temperature: float = 0, history: list[dict] | None = None) -> tuple[str, int]:
+def complete(role: str, settings: Settings, prompt: Prompt, schema: dict | None = None) -> tuple[str, int]:
     """Ask the role's model and return (reply text, tokens used), after the policy check and
     the audit record.
 
-    `schema` asks the server to keep the reply to that JSON schema (local servers). `history`
-    adds earlier turns, e.g. a reply and the correction asked for it. A temperature-0 call
-    whose exact prompt was answered before comes from the reply cache: no model is asked,
-    nothing is audited and no tokens are spent."""
-    images, history = images or [], history or []
-    if images and DataClass.screenshots not in data_classes:
-        data_classes = [*data_classes, DataClass.screenshots]
-    model = thinking.effective(authorize_call(role, settings, data_classes, approver), role)
-    call = {"role": role, "model": model, "schema": schema, "images": images,
-            "messages": _chat_messages(system, user, images, history)}
-    cache_key, cached = _cached_reply(settings, call, temperature)
+    `schema` asks the server to keep the reply to that JSON schema (local servers). A
+    temperature-0 call whose exact prompt was answered before comes from the reply cache:
+    no model is asked, nothing is audited and no tokens are spent."""
+    if prompt.images and DataClass.screenshots not in prompt.data_classes:
+        prompt = replace(prompt, data_classes=[*prompt.data_classes, DataClass.screenshots])
+    model = thinking.effective(authorize_call(role, settings, prompt.data_classes, prompt.approver), role)
+    call = {"role": role, "model": model, "schema": schema, "images": prompt.images,
+            "messages": _chat_messages(prompt.system, prompt.user, prompt.images, prompt.history)}
+    cache_key, cached = _cached_reply(settings, call, prompt.temperature)
     if cached is not None:
         thinking.cached(model)
         _record_for_eval(call, reply=cached, thinking="", tokens=0, seconds=0.0, cached=True)
         return cached, 0
-    sent = "\n".join([system, user, *(str(m["content"]) for m in history)])
-    write_audit_record(settings, role, model, data_classes, sent, images)
-    text, tokens = _timed_call(settings, call, temperature)
+    write_audit_record(settings, role, model, prompt)
+    text, tokens = _timed_call(settings, call, prompt.temperature)
     if cache_key is not None:
         reply_cache.put(settings.cache.path, cache_key, text, tokens)
     return text, tokens
@@ -360,30 +371,26 @@ def outermost_json(text: str) -> str:
     return text[text.find("{"): text.rfind("}") + 1]
 
 
-def complete_json[T: BaseModel](role: str, settings: Settings, system: str, user: str,
-                                data_classes: list[DataClass], reply_type: type[T],
-                                coerce: Callable[[dict], dict] | None = None,
-                                images: list[str] | None = None, approver: Approver | None = None,
-                                temperature: float = 0) -> tuple[T | None, str, int]:
+def complete_json[T: BaseModel](role: str, settings: Settings, prompt: Prompt, reply_type: type[T],
+                                coerce: Callable[[dict], dict] | None = None) -> tuple[T | None, str, int]:
     """Ask for a reply that validates as `reply_type`, with its JSON schema enforced by the
     server where it can be. A reply that still fails validation gets one retry that shows the
     model its own reply and the error. `coerce` repairs near-misses first (a list where a
     string belongs, 80 for 0.8). Returns (parsed reply or None, last raw reply, tokens)."""
     schema = reply_type.model_json_schema()
-    history: list[dict] = []
+    attempt = replace(prompt, history=[])
     raw, total = "", 0
     for _ in range(2):
-        raw, tokens = complete(role, settings, system, user, data_classes, images=images,
-                               approver=approver, schema=schema, temperature=temperature,
-                               history=history)
+        raw, tokens = complete(role, settings, attempt, schema)
         total += tokens
         try:
             data = json.loads(outermost_json(raw))
             return reply_type.model_validate(coerce(data) if coerce else data), raw, total
-        except (ValueError, TypeError, AttributeError) as exc:  # ValidationError is a ValueError
-            history = [{"role": "assistant", "content": raw},
-                       {"role": "user", "content": f"That reply was not valid: {str(exc)[:_ERROR_CHARS]}\n"
-                                                   + _RETRY_PROMPT}]
+        except ValueError as exc:  # bad JSON; a ValidationError is a ValueError too
+            attempt = replace(prompt, history=[
+                {"role": "assistant", "content": raw},
+                {"role": "user", "content": f"That reply was not valid: {str(exc)[:_ERROR_CHARS]}\n"
+                                            + _RETRY_PROMPT}])
     return None, raw, total
 
 
@@ -396,7 +403,7 @@ def embed(settings: Settings, texts: list[str], data_classes: list[DataClass],
     record. The failure text it embeds is evidence, so the default data policy refuses a
     cloud embedder."""
     model = authorize_call("embedder", settings, data_classes, approver)
-    write_audit_record(settings, "embedder", model, data_classes, "\n".join(texts), [])
+    write_audit_record(settings, "embedder", model, Prompt("", "\n".join(texts), data_classes))
     started = time.monotonic()
     try:
         return _embed_texts(model, texts, settings.network.allow)
@@ -408,8 +415,6 @@ def _embed_texts(model: ModelSettings, texts: list[str], allow: list[str]) -> li
     """One embedding call, with no policy check: `embed` does that first. Tests replace it."""
     if not model.is_cloud:
         return local_llm.embed(model, texts, allow)
-    import litellm  # noqa: PLC0415 - the llm extra, cloud roles only
-
-    response = litellm.embedding(model=f"{model.provider}/{model.name}", input=texts,
+    response = extras.litellm().embedding(model=f"{model.provider}/{model.name}", input=texts,
                                  api_base=model.base_url, timeout=model.timeout_s)
     return [d["embedding"] for d in response.data]

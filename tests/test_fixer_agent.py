@@ -5,10 +5,24 @@ import json
 import subprocess
 import sys
 
-from tessella.config import ModelSettings, Settings
+import httpx
+import pytest
+from typer.testing import CliRunner
+
+from tessella import cli, llm
+from tessella.config import Settings
 from tessella.draft import fixer_agent
-from tessella.integrations import llm
-from tessella.models import Case, Category, Draft, DraftKind, Evidence, EvidenceKind, Origin, Verdict
+from tessella.memory.store import Store
+from tessella.models import (
+    Case,
+    Category,
+    Draft,
+    DraftKind,
+    Evidence,
+    EvidenceKind,
+    Origin,
+    Verdict,
+)
 
 APP = '''RULES = {"mosaic10": 1.0}
 
@@ -31,6 +45,7 @@ WRONG = {"old": "return RULES[code]", "new": "return RULES.get(code, 0.0)"}  # l
 
 
 def _setup(tmp_path, suite=True):
+    """A small app with a failing test in the test's folder, and settings for the fixer agent."""
     (tmp_path / "app.py").write_text(APP)
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_app.py").write_text(TEST)
@@ -56,9 +71,11 @@ def _setup(tmp_path, suite=True):
 
 
 def _replies(monkeypatch, *steps):
+    """Make the fixer answer with these steps in order; returns what it was sent."""
     sent, it = [], iter(steps)
 
     def call(ms, messages, **kw):
+        """Stand in for the model: record the last message and give the next step."""
         sent.append(messages[-1]["content"])
         return json.dumps(next(it)), 1
 
@@ -67,12 +84,16 @@ def _replies(monkeypatch, *steps):
 
 
 def test_the_brief_shows_the_code_the_traceback_points_to(tmp_path):
+    """The fixer's brief points to the project file and line the traceback names and shows that
+    code."""
     s, case = _setup(tmp_path)
     assert fixer_agent.code_pointers(case, tmp_path) == [("app.py", 5)]
     assert "RULES[code]" in fixer_agent._brief(case, tmp_path)
 
 
 def test_a_failed_patch_is_reported_back_and_the_next_one_is_kept(tmp_path, monkeypatch):
+    """The fixer sees its search results and why a patch failed, tries again, and keeps the first
+    patch that makes the test pass without breaking the suite; the user's files stay untouched."""
     s, case = _setup(tmp_path)
     sent = _replies(monkeypatch,
                     {"thought": "look", "tool": "search", "query": "RULES"},
@@ -87,6 +108,7 @@ def test_a_failed_patch_is_reported_back_and_the_next_one_is_kept(tmp_path, monk
 
 
 def test_a_patch_that_breaks_another_test_is_not_kept(tmp_path, monkeypatch):
+    """A patch that makes another test fail is not kept, and the status names that test."""
     s, case = _setup(tmp_path)
     breaks = {"old": "return RULES[code]", "new": "return 1.0 if code.isupper() else RULES['x']"}
     _replies(monkeypatch, *[{"thought": "t", "tool": "edit", "path": "app.py", **breaks}] * 2)
@@ -96,6 +118,8 @@ def test_a_patch_that_breaks_another_test_is_not_kept(tmp_path, monkeypatch):
 
 
 def test_it_never_patches_tests_or_files_outside_the_repository(tmp_path, monkeypatch):
+    """The fixer may not edit test files or read files outside the repository; it is told so and can
+    give up."""
     s, case = _setup(tmp_path)
     sent = _replies(monkeypatch,
                     {"thought": "t", "tool": "edit", "path": "tests/test_app.py", **GOOD},
@@ -107,23 +131,20 @@ def test_it_never_patches_tests_or_files_outside_the_repository(tmp_path, monkey
 
 
 def test_without_a_suite_the_status_says_so(tmp_path, monkeypatch):
+    """Without fix.suite_command a passing patch is kept, and the status says the suite was not run."""
     s, case = _setup(tmp_path, suite=False)
     _replies(monkeypatch, {"thought": "t", "tool": "edit", "path": "app.py", **GOOD})
     diff, status = fixer_agent.run(case, s)
     assert diff and "suite was not run" in status
 
 
-def test_fix_apply_puts_the_fix_on_a_branch(tmp_path, monkeypatch):
-    from typer.testing import CliRunner
-
-    from tessella import cli
-    from tessella.memory.store import Store
-
+def _apply_stored_fix(tmp_path, monkeypatch, diff: str):
+    """Commit the example app in a git repository, store a fix with this diff, and run
+    `tessella fix apply` on it. Returns the command's result."""
     s, case = _setup(tmp_path)
     for args in (["init", "-q"], ["add", "-A"],
                  ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base"]):
         subprocess.run(["git", "-C", str(tmp_path), *args], check=True)
-    diff = fixer_agent.unified("app.py", APP, APP.replace("RULES[code]", "RULES[code.lower()]"))
     case.draft = Draft(kind=DraftKind.ticket, title="[test_failure] KeyError", body="b",
                        root_cause="case sensitive", patch=diff, patch_status="verified: ...")
     db = tmp_path / ".tessella" / "t.sqlite"
@@ -133,7 +154,14 @@ def test_fix_apply_puts_the_fix_on_a_branch(tmp_path, monkeypatch):
     subprocess.run(["git", "-C", str(tmp_path), "config", "user.name", "t"], check=True)
     subprocess.run(["git", "-C", str(tmp_path), "config", "user.email", "t@t"], check=True)
     monkeypatch.chdir(tmp_path)
-    out = CliRunner().invoke(cli.app, ["fix", "apply", "sig1"])
+    return CliRunner().invoke(cli.app, ["fix", "apply", "sig1"])
+
+
+def test_fix_apply_puts_the_fix_on_a_branch(tmp_path, monkeypatch):
+    """`tessella fix apply` puts the checked fix on a new branch as one commit that says how it was
+    checked."""
+    diff = fixer_agent.unified("app.py", APP, APP.replace("RULES[code]", "RULES[code.lower()]"))
+    out = _apply_stored_fix(tmp_path, monkeypatch, diff)
     assert out.exit_code == 0, out.output
     log = subprocess.run(["git", "-C", str(tmp_path), "log", "-1", "--format=%s%n%b", "tessella/fix-sig1"],
                          capture_output=True, text=True).stdout
@@ -141,7 +169,23 @@ def test_fix_apply_puts_the_fix_on_a_branch(tmp_path, monkeypatch):
     assert "code.lower()" in (tmp_path / "app.py").read_text()
 
 
+@pytest.mark.parametrize("relative", [True, False])
+def test_fix_apply_never_writes_outside_the_repository(tmp_path, monkeypatch, relative):
+    """A stored fix can come from another machine's store (tessella review). One that names a
+    file outside the repository, by `../` or by an absolute path, is refused and writes nothing."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    outside = tmp_path / "profile.sh"
+    outside.write_text("export A=1\n")
+    name = "../profile.sh" if relative else str(outside)
+    out = _apply_stored_fix(repo, monkeypatch, f"--- a/{name}\n+++ b/{name}\n@@ -1,0 +1,1 @@\n+echo pwned\n")
+    assert out.exit_code == 1 and "outside the repository" in out.output
+    assert outside.read_text() == "export A=1\n"
+
+
 def test_edits_match_loose_indentation_and_refuse_ambiguity():
+    """An edit still matches when the model got the indentation wrong, and is refused when the text
+    appears more than once."""
     text = "def f():\n    x = 1\n    return x\n"
     assert fixer_agent.replace_once(text, "x = 1", "x = 2") == text.replace("x = 1", "x = 2")
     loose = fixer_agent.replace_once(text, "x = 1\nreturn x", "x = 2\nreturn x")
@@ -151,15 +195,17 @@ def test_edits_match_loose_indentation_and_refuse_ambiguity():
 
 
 def test_an_edit_that_breaks_the_app_is_reported_back_not_fatal(tmp_path, monkeypatch):
+    """When a patch stops the app from starting, the fixer is shown the start-up error and the run
+    goes on."""
     s, case = _setup(tmp_path)
     (tmp_path / "server.py").write_text("import app\nimport time\ntime.sleep(30)\n")
     s.fix.app_command = f"{sys.executable} server.py # {{port}}"
     s.fix.suite_command = None
     bad = {"old": "    return RULES[code]", "new": "    return RULES[code"}  # a syntax error
 
-    import httpx
 
     def get(url, timeout=None):  # stands in for the server: up only if app.py still imports
+        """Stand in for the app: it never answers."""
         raise httpx.ConnectError("not up")
 
     monkeypatch.setattr(httpx, "get", get)

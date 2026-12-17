@@ -6,11 +6,12 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from tessella import egress
+from tessella.board.adapters import board_for
+from tessella.board.port import Board
 from tessella.config import Settings
-from tessella.integrations.boards import board_for
 from tessella.models import Action, Decision
-from tessella.ports import Board
+from tessella.safety import egress
+from tessella.safety.fail_open import quietly
 
 
 def can_ask_board(board: Board | None) -> bool:
@@ -25,10 +26,8 @@ def ticket_gone(settings: Settings, past: Decision) -> bool:
     board = board_for(settings)
     if not (board and past.ticket_key and past.board == board.name and board.can_read()):
         return False
-    try:
-        return not board.exists(past.ticket_key)
-    except Exception:  # noqa: BLE001 - never re-file or stop a run on doubt
-        return False
+    # Any doubt (no answer, an error) means the ticket stands: never re-file on doubt.
+    return quietly("asking the board about a ticket", lambda: not board.exists(past.ticket_key), False)
 
 
 def filed_on_board(settings: Settings, signature: str) -> Decision | None:
@@ -38,10 +37,7 @@ def filed_on_board(settings: Settings, signature: str) -> Decision | None:
     board = board_for(settings)
     if not can_ask_board(board):
         return None
-    try:
-        found = board.find(signature)
-    except Exception:  # noqa: BLE001 - never re-file or stop a run on doubt
-        return None
+    found = quietly("searching the board for a failure", lambda: board.find(signature), None)
     if not found:
         return None
     return Decision(action=Action.approve, by="", at=datetime.now(), board=board.name,

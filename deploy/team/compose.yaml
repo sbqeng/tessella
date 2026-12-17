@@ -44,6 +44,6 @@ services:
       - ${TESSELLA_PROJECT:-./project}:/work   # tessella.yaml with team.reviewers, .tessella/
       - ./tls:/tls:ro                          # cert.pem and key.pem for HTTPS
     env_file: [team.env]                       # one password variable per reviewer
-    ports: ["8484:8484"]
+    ports: ["8484:8484", "8485:8485"]   # dashboard, test reports
     command: ["queue", "--host", "0.0.0.0",
               "--tls-cert", "/tls/cert.pem", "--tls-key", "/tls/key.pem"]

@@ -9,8 +9,8 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from tessella.ci import artifacts as ci_artifacts
 from tessella.config import Settings
-from tessella.integrations import ci_artifacts
 from tessella.memory import decisions_file
 from tessella.memory.store import Store
 
@@ -28,29 +28,35 @@ def _adopt_screenshots(folder: Path, store: Store, settings: Settings) -> None:
     target = Path(settings.storage.path).parent / "screenshots"
     for case_dir in (d for d in source.iterdir() if d.is_dir()):
         case = store.get_case(case_dir.name)
-        if case is None:
-            continue
-        (target / case.id).mkdir(parents=True, exist_ok=True)
-        for image in case_dir.iterdir():
-            shutil.copy2(image, target / case.id / image.name)
+        if case is not None:
+            _adopt_case_screenshots(case, case_dir, target / case.id)
+            store.save_case(case)
 
-        def here(path: str | None, home: Path = target / case.id) -> str | None:
-            copy = home / Path(path).name if path else None
-            return str(copy) if copy and copy.is_file() else path
 
-        case.screenshots = [here(p) for p in case.screenshots]
-        for ev in case.evidence:
-            ev.image = here(ev.image)
-        if case.draft:
-            case.draft.images = [here(p) for p in case.draft.images]
-        store.save_case(case)
+def _adopt_case_screenshots(case, images: Path, home: Path) -> None:
+    """Copy one case's images into `home` and point the case, its evidence and its draft at
+    the copies."""
+    home.mkdir(parents=True, exist_ok=True)
+    for image in images.iterdir():
+        shutil.copy2(image, home / image.name)
+
+    def here(path: str | None) -> str | None:
+        """The copy in `home` of an image the case names, or the path as it was."""
+        copy = home / Path(path).name if path else None
+        return str(copy) if copy and copy.is_file() else path
+
+    case.screenshots = [here(p) for p in case.screenshots]
+    for evidence in case.evidence:
+        evidence.image = here(evidence.image)
+    if case.draft:
+        case.draft.images = [here(p) for p in case.draft.images]
 
 
 def load(settings: Settings, store: Store, source: str) -> dict[str, int]:
     """Download or open `source` and add it to the store. Returns rows added per table."""
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
-        ci_artifacts.fetch(source, folder)
+        ci_artifacts.fetch(source, folder, settings.network.allow)
         added = store.merge_from(folder / ci_artifacts.DATABASE)
         decisions_file.load(settings, store)  # teammates' decisions, from the repository
         _adopt_screenshots(folder, store, settings)

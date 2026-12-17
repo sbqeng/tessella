@@ -9,6 +9,7 @@ resources/ (`_file` in current Playwright, `_sha1` in older versions), read from
 
 from __future__ import annotations
 
+import contextlib
 import json
 import zipfile
 from pathlib import Path
@@ -24,10 +25,30 @@ def _resource(z: zipfile.ZipFile, holder: dict | None) -> None:
     name = holder.get("_file") or (f"resources/{holder['_sha1']}" if holder.get("_sha1") else None)
     if not name:
         return
-    try:
+    with contextlib.suppress(KeyError):  # a body the trace did not keep stays empty
         holder["text"] = z.read(name).decode(errors="ignore")
-    except KeyError:
-        pass
+
+
+def _event(line: str) -> dict | None:
+    """One JSON line of the network log, or None when it cannot be read."""
+    try:
+        return json.loads(line)
+    except ValueError:
+        return None
+
+
+def _network_entries(z: zipfile.ZipFile, name: str) -> list[dict]:
+    """The requests in one network log of the trace, HAR-like, with their bodies inlined."""
+    entries = []
+    for line in z.read(name).decode(errors="ignore").splitlines():
+        event = _event(line)
+        if not event or event.get("type") != "resource-snapshot" or "snapshot" not in event:
+            continue
+        entry = event["snapshot"]
+        _resource(z, (entry.get("request") or {}).get("postData"))
+        _resource(z, (entry.get("response") or {}).get("content"))
+        entries.append(entry)
+    return entries
 
 
 class TraceReader:
@@ -41,21 +62,9 @@ class TraceReader:
 
     def read(self, path: Path, redact_keys: list[str]) -> list[Flow]:
         """The trace as one Flow, with the values of `redact_keys` masked."""
-        entries: list[dict] = []
         with zipfile.ZipFile(path) as z:
-            for name in z.namelist():
-                if not name.endswith(".network"):
-                    continue
-                for line in z.read(name).decode(errors="ignore").splitlines():
-                    try:
-                        event = json.loads(line)
-                    except ValueError:
-                        continue
-                    if event.get("type") == "resource-snapshot" and "snapshot" in event:
-                        entry = event["snapshot"]  # HAR-like
-                        _resource(z, (entry.get("request") or {}).get("postData"))
-                        _resource(z, (entry.get("response") or {}).get("content"))
-                        entries.append(entry)
+            entries = [entry for name in z.namelist() if name.endswith(".network")
+                       for entry in _network_entries(z, name)]
         return [Flow(name=path.parent.name, steps=entries_to_steps(entries, redact_keys))]
 
 

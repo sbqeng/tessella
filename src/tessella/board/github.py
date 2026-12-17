@@ -1,11 +1,11 @@
-"""GitHub Issues: issue creation only on SDET approval."""
+"""GitHub Issues as the board: a draft becomes an issue only when a reviewer approves it."""
 
 from __future__ import annotations
 
-from tessella import net
+from tessella.board.port import Filed
 from tessella.config import GitHub
 from tessella.models import Draft
-from tessella.ports import Filed
+from tessella.safety import net
 
 
 def create_issue(github: GitHub, draft: Draft, allow: list[str]) -> tuple[str, str]:

@@ -10,12 +10,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from tessella import board
-from tessella import outcomes as outcomes_mod
+from tessella.board import outcomes as outcomes_mod
 from tessella.config import Settings
 from tessella.memory.store import Store
 from tessella.models import Action, Case, EvidenceKind
 from tessella.report import timevalue
-from tessella.report.text import safe_url, readable_time
+from tessella.report.text import readable_time, safe_url
 
 # Order is the colour order (see the CSS tokens); "none" means no verdict yet.
 CATEGORIES = ["product_bug", "test_bug", "flaky", "environment", "test_data", "unknown", "none"]
@@ -145,57 +145,90 @@ def _trend(runs: list[dict], clusters: list[dict], decisions: dict, last: int = 
     return out
 
 
+def _draft_for_drawer(draft) -> dict:
+    """The ticket approving would file, so the dashboard can show it before filing."""
+    return {"title": draft.title, "description": draft.description,
+            "steps": draft.steps_to_reproduce, "actual": draft.actual_result,
+            "expected": draft.expected_result, "environment": draft.environment,
+            "root_cause": draft.root_cause, "fix": draft.suggested_fix,
+            "screenshots": len(draft.images), "duplicates": draft.possible_duplicates,
+            "edited_by": draft.edited_by, "changed": sorted(draft.original),
+            "patch": draft.patch, "patch_status": draft.patch_status}
+
+
+def _outcome_text(outcome: dict | None) -> str | None:
+    """What became of the cluster's ticket, in words, with Jira's resolution when known."""
+    if not outcome:
+        return None
+    resolution = f" ({outcome['resolution']})" if outcome.get("resolution") else ""
+    return outcomes_mod.LABELS[outcome["outcome"]] + resolution
+
+
+def _cluster_drawer(cluster: dict, runs_seen: int, review_s: dict[str, float],
+                    outcome: dict | None) -> dict:
+    """What the drawer shows that is the same for every test of a cluster: verdict, cited
+    evidence, decision, ticket and how often it came back."""
+    lead, verdict = cluster["lead"], cluster["lead"].verdict
+    cited = set(verdict.evidence_used) if verdict else set()
+    return {
+        "verdict": LABELS[cluster["category"]], "confidence": cluster["confidence"],
+        "root_cause": verdict.root_cause if verdict else "",
+        "actual": verdict.actual_result if verdict else "",
+        "expected": verdict.expected_result if verdict else "",
+        "fix": verdict.suggested_fix if verdict else "",
+        "evidence": [{"kind": e.kind.value, "summary": e.summary[:200], "ref": e.ref or "",
+                      "cited": i in cited} for i, e in enumerate(lead.evidence[:8])],
+        "state": cluster["state"], "reason": cluster["reason"], "by": cluster["by"],
+        "decided": readable_time(cluster["decided_at"]) if cluster["decided_at"] else "",
+        "review_s": review_s.get(cluster["signature"]),
+        "ticket": cluster["ticket_key"], "url": safe_url(cluster["ticket_url"]),
+        "outcome": _outcome_text(outcome),
+        "cluster": cluster["signature"][:8], "size": len(cluster["tests"]),
+        "runs": runs_seen, "reopened": lead.reopened_from,
+    }
+
+
+def _test_drawer(test: Case, cluster: dict, shared: dict) -> dict:
+    """The drawer of one test: the cluster's shared part, plus its own message and stack, and
+    the images and draft when it is the lead."""
+    lead = cluster["lead"]
+    is_lead = test is lead
+    return {
+        "title": test.title, "message": test.message[:500],
+        "stack": "\n".join(test.stack.splitlines()[:8]), **shared,
+        "images": (len(lead.screenshots) + sum(1 for e in lead.evidence if e.image)) if is_lead else 0,
+        "draft": _draft_for_drawer(lead.draft) if lead.draft and is_lead else None,
+    }
+
+
 def _details(clusters: list[dict], runs: list[dict], review_s: dict[str, float],
              by_key: dict[str, dict]) -> dict[str, dict]:
-    """What the tile drawer shows for each failure. Trimmed: the page is a summary, and the
-    full text stays in the store."""
-    seen = Counter(sig for r in runs for sig in r["detail"])
-    out: dict[str, dict] = {}
-    for c in clusters:
-        lead, v = c["lead"], c["lead"].verdict
-        cited = set(v.evidence_used) if v else set()
-        outcome = by_key.get(c["ticket_key"] or "")
-        for m in c["members"]:
-            if len(out) >= MAX_CASE_ROWS:
-                return out
-            out[m.id] = {
-                "title": m.title, "message": m.message[:500],
-                "stack": "\n".join(m.stack.splitlines()[:8]),
-                "verdict": LABELS[c["category"]], "confidence": c["confidence"],
-                "root_cause": v.root_cause if v else "",
-                "actual": v.actual_result if v else "", "expected": v.expected_result if v else "",
-                "fix": v.suggested_fix if v else "",
-                "evidence": [{"kind": e.kind.value, "summary": e.summary[:200], "ref": e.ref or "",
-                              "cited": i in cited}
-                             for i, e in enumerate(lead.evidence[:8])],
-                "state": c["state"], "reason": c["reason"], "by": c["by"],
-                "decided": readable_time(c["decided_at"]) if c["decided_at"] else "",
-                "review_s": review_s.get(c["signature"]),
-                "ticket": c["ticket_key"], "url": safe_url(c["ticket_url"]),
-                "outcome": (outcomes_mod.LABELS[outcome["outcome"]] + (
-                    f" ({outcome['resolution']})" if outcome.get("resolution") else ""))
-                if outcome else None,
-                "cluster": c["signature"][:8], "size": len(c["tests"]),
-                "runs": seen.get(c["signature"], 0),
-                "reopened": lead.reopened_from,
-                "images": (len(lead.screenshots) + sum(1 for e in lead.evidence if e.image))
-                if m is lead else 0,
-                # The ticket approving would file, so the dashboard can show it before filing.
-                "draft": {"title": lead.draft.title, "description": lead.draft.description,
-                          "steps": lead.draft.steps_to_reproduce,
-                          "actual": lead.draft.actual_result,
-                          "expected": lead.draft.expected_result,
-                          "environment": lead.draft.environment,
-                          "root_cause": lead.draft.root_cause,
-                          "fix": lead.draft.suggested_fix,
-                          "screenshots": len(lead.draft.images),
-                          "duplicates": lead.draft.possible_duplicates,
-                          "edited_by": lead.draft.edited_by,
-                          "changed": sorted(lead.draft.original),
-                          "patch": lead.draft.patch, "patch_status": lead.draft.patch_status}
-                if lead.draft and m is lead else None,
-            }
-    return out
+    """What the tile drawer shows for each failure, for at most MAX_CASE_ROWS tests. Trimmed:
+    the page is a summary, and the full text stays in the store."""
+    seen = Counter(sig for run in runs for sig in run["detail"])
+    shared = {c["signature"]: _cluster_drawer(c, seen.get(c["signature"], 0), review_s,
+                                              by_key.get(c["ticket_key"] or ""))
+              for c in clusters}
+    tests = [(test, c) for c in clusters for test in c["members"]][:MAX_CASE_ROWS]
+    return {test.id: _test_drawer(test, c, shared[c["signature"]]) for test, c in tests}
+
+
+def _statuses(view, leads: dict[str, Case], in_latest: bool) -> dict[str, dict]:
+    """Each cluster's board status for the page: its status, note, ticket links, whether it
+    is in the latest run, its category, and whether it was approved without being filed."""
+    status = {}
+    for row in board.classify(view):
+        lead, decision = leads[row.signature], view.decisions.get(row.signature)
+        if row.status == board.Status.on_board and decision is not None:
+            links = [{"key": decision.ticket_key, "url": decision.ticket_url}]
+        else:
+            links = [{"key": m["key"], "url": m.get("url")}
+                     for m in (lead.draft.jira_matches if lead.draft else [])]
+        unfiled = bool(decision and decision.action == Action.approve and not decision.ticket_key
+                       and not decision.pending)
+        status[row.signature] = {"status": row.status.value, "note": row.note, "links": links,
+                                 "latest": in_latest, "category": row.category, "unfiled": unfiled}
+    return status
 
 
 def _board(runs: list[dict], by_sig: dict[str, list[Case]], decisions: dict) -> dict:
@@ -212,20 +245,7 @@ def _board(runs: list[dict], by_sig: dict[str, list[Case]], decisions: dict) -> 
         return SimpleNamespace(clusters={sig: [leads[sig]] for sig in sigs}, jira_matches={},
                                decisions={sig: decisions[sig] for sig in sigs if sig in decisions})
 
-    status = {}
-    for sigs, in_latest in ((latest, True), (older, False)):
-        v = view(sigs)
-        for r in board.classify(v):
-            lead, d = leads[r.signature], v.decisions.get(r.signature)
-            if r.status == board.Status.on_board and d is not None:
-                links = [{"key": d.ticket_key, "url": d.ticket_url}]
-            else:
-                links = [{"key": m["key"], "url": m.get("url")}
-                         for m in (lead.draft.jira_matches if lead.draft else [])]
-            status[r.signature] = {"status": r.status.value, "note": r.note, "links": links,
-                                   "latest": in_latest, "category": r.category,
-                                   "unfiled": bool(d and d.action == Action.approve and not d.ticket_key
-                                                   and not d.pending)}
+    status = {**_statuses(view(latest), leads, True), **_statuses(view(older), leads, False)}
     counts = Counter(status[sig]["status"] for sig in latest)
     return {"has": bool(latest), "at": runs[-1]["at"] if runs else None,
             "headline": board.headline(view(latest)) if latest else "",
@@ -310,19 +330,19 @@ def _totals(n_fail: int, clusters: list[dict], g: dict[str, list[dict]]) -> dict
     }
 
 
+_NOT_ANALYSED = ("Tessella has not analysed this failure yet. Run tessella triage with a "
+                 "model here, or decide it yourself below.")
+
+
 def _say_what_to_do(details: dict, clusters: list[dict], board_view: dict, decisions: dict) -> None:
     """The drawer says what to do, and offers the matching decision first."""
-    for c in clusters:
-        st = board_view["status"].get(c["signature"], {})
-        note = st.get("note", "")
-        if c["category"] == "none":
-            note = ("Tessella has not analysed this failure yet. Run tessella triage with a "
-                    "model here, or decide it yourself below.")
-        for m in c["members"]:
-            if m.id in details:
-                details[m.id].update(todo=note, category=c["category"], lead=c["lead"].id,
-                                     unfiled=st.get("unfiled", False),
-                                     pending=bool(getattr(decisions.get(c["signature"]), "pending", False)))
+    for cluster in clusters:
+        status = board_view["status"].get(cluster["signature"], {})
+        note = _NOT_ANALYSED if cluster["category"] == "none" else status.get("note", "")
+        todo = {"todo": note, "category": cluster["category"], "lead": cluster["lead"].id,
+                "unfiled": status.get("unfiled", False),
+                "pending": bool(getattr(decisions.get(cluster["signature"]), "pending", False))}
+        details.update({m.id: {**details[m.id], **todo} for m in cluster["members"] if m.id in details})
 
 
 def _time(store: Store, clusters: list[dict], runs: list[dict]) -> tuple[dict, dict]:
@@ -333,10 +353,30 @@ def _time(store: Store, clusters: list[dict], runs: list[dict]) -> tuple[dict, d
     time = timevalue.compute(
         clusters=[{"state": c["state"], "has_draft": c["has_draft"], "category": c["category"]}
                   for c in clusters],
-        recalled=sum(r["recalled"] for r in runs),
         timeline=timeline, samples=store.manual_samples(), runs=runs,
         duplicates=sum(1 for _, d in store.all_decisions() if d.linked_existing))
     return time, review_s
+
+
+def _recurring(runs: list[dict], titles: dict[str, str]) -> list[dict]:
+    """Clusters that showed up in more than one run, the most often first."""
+    seen = Counter(sig for run in runs for sig in run["detail"])
+    return [{"signature": sig, "runs": n, "title": titles.get(sig, "")}
+            for sig, n in seen.most_common() if n >= 2]
+
+
+def _categories(clusters: list[dict]) -> dict[str, int]:
+    """How many clusters each category has, in colour order, leaving out empty ones."""
+    counts = Counter(c["category"] for c in clusters)
+    return {category: counts[category] for category in CATEGORIES if counts[category]}
+
+
+def _trust(groups: dict[str, list[dict]]) -> dict:
+    """Reviewer agreement per category, why drafts were rejected, and whether there are
+    enough decisions to read a trend."""
+    return {"per_category": _agreement(groups["approved"], groups["rejected"]),
+            "reasons": dict(Counter(c["reason"] for c in groups["rejected"] if c["reason"])),
+            "enough": len(groups["decided"]) >= MIN_DECISIONS_FOR_TREND}
 
 
 def build(settings: Settings, store: Store, now: datetime | None = None,
@@ -351,13 +391,8 @@ def build(settings: Settings, store: Store, now: datetime | None = None,
         by_sig.setdefault(c.signature, []).append(c)
     clusters = sorted((_cluster(sig, members, decisions.get(sig)) for sig, members in by_sig.items()),
                       key=lambda c: (-len(c["tests"]), c["signature"]))
-
     g = _groups(clusters)
-    # Run history: which clusters showed up in more than one run.
-    seen = Counter(sig for r in runs for sig in r["detail"])
     titles = {c["signature"]: c["tests"][0]["title"] for c in clusters}
-    recurring = [{"signature": sig, "runs": n, "title": titles.get(sig, "")}
-                 for sig, n in seen.most_common() if n >= 2]
     time, review_s = _time(store, clusters, runs)
     outcome = _outcome_summary(store)
     board_view = _board(runs, by_sig, decisions)
@@ -371,14 +406,11 @@ def build(settings: Settings, store: Store, now: datetime | None = None,
         "folder": str(Path.cwd()),
         "board_name": settings.board,
         "totals": _totals(len(cases), clusters, g),
-        "categories": {cat: sum(1 for c in clusters if c["category"] == cat) for cat in CATEGORIES
-                       if any(c["category"] == cat for c in clusters)},
-        "trust": {"per_category": _agreement(g["approved"], g["rejected"]),
-                  "reasons": dict(Counter(c["reason"] for c in g["rejected"] if c["reason"])),
-                  "enough": len(g["decided"]) >= MIN_DECISIONS_FOR_TREND},
+        "categories": _categories(clusters),
+        "trust": _trust(g),
         "evidence": _evidence_stats(g["judged"]),
         "runs": runs,
-        "recurring": recurring,
+        "recurring": _recurring(runs, titles),
         "models": _models(_read_audit(Path(settings.data_policy.audit_log)), settings),
         "time": time,
         "outcomes": {k: v for k, v in outcome.items() if k != "by_key"},

@@ -67,7 +67,7 @@ services:
   queue:
     <<: *tessella
     networks: [edge]                 # files approved tickets: Jira/GitHub via network.allow
-    ports: ["127.0.0.1:8484:8484"]   # this machine only; see deploy/team for a shared queue
+    ports: ["127.0.0.1:8484:8484", "127.0.0.1:8485:8485"]   # dashboard, test reports; this machine only
     environment:
       HOME: /tmp
     command: ["queue", "--host", "0.0.0.0", "--no-sign-in"]

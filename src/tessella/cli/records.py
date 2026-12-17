@@ -8,11 +8,13 @@ from pathlib import Path
 import typer
 from rich.table import Table
 
-from tessella import calibrate as cal
-from tessella import config, dataset, outcomes
+from tessella import config
+from tessella.board import outcomes
 from tessella.cli.common import CONFIG, app, console, settings
+from tessella.measure import calibrate as cal
+from tessella.measure import dataset
 from tessella.memory import decisions_file, vectors
-from tessella.memory.store import Store
+from tessella.memory.store import ManualSample, Store
 
 
 def _store(config_file: Path | None) -> Store:
@@ -145,7 +147,7 @@ def _time_one(store: Store, signature: str | None) -> None:
         console.print("Cancelled, nothing recorded.")
         return
     seconds, filed, why = result
-    store.add_manual_sample(seconds, filed, signature=case.signature, note=why, source="timer")
+    store.add_manual_sample(ManualSample(seconds, filed, signature=case.signature, note=why, source="timer"))
     total = len(store.manual_samples())
     console.print(f"Recorded {seconds / 60:.1f} min ({'ended in a ticket' if filed else 'no ticket'}). "
                   f"{total} sample{'s' if total != 1 else ''} so far; five of each kind give a steady median.")
@@ -196,8 +198,8 @@ def forget(
 
 @app.command()
 def export(out: Path = typer.Option(Path("tests/tessella"), "-o")):
-    """Export regression tests from approved probe findings (v2)."""
-    console.print(f"[yellow]Not implemented yet (v2): would write tests to {out}[/]")
+    """PLANNED, not built yet: export regression tests from approved probe findings."""
+    console.print(f"[yellow]Planned, not built yet: would write tests to {out}[/]")
 
 
 @app.command()

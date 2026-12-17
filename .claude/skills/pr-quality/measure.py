@@ -1,73 +1,144 @@
-"""Ruff's quality rules on the files a change touched, at the base and at the head: prints
-only the findings the change added. Standard library only; needs ruff (the dev extra).
+"""Measure the quality rules of CLAUDE.md on Python files and print every finding.
 
-    python .claude/skills/pr-quality/measure.py [--base origin/master]
+By default it checks every Python file a change touched (against origin/master), in full: a
+touched file must be clean, not just no worse. `--all` checks the whole repository.
+Standard library only, plus ruff (the dev extra).
+
+    python .claude/skills/pr-quality/measure.py [--base origin/master | --all]
+
+Two kinds of check:
+- ruff rules, with the limits below (complexity, nesting, statements, arguments, try/except
+  shape, imports inside functions, commented-out code, unused arguments);
+- shape rules ruff has no rule for, checked here on the syntax tree: a docstring on every
+  module, class and function (tests included), no loop inside another loop in one function,
+  at most one try per function, no catch-all `except Exception` outside `safety/fail_open.py`,
+  and no function longer than MAX_LINES lines.
 """
 
 from __future__ import annotations
 import argparse
+import ast
 import json
-import re
 import shutil
 import subprocess
 import sys
-import tempfile
-from collections import Counter
 from pathlib import Path
 
-# D100-D104, D106: a public module, class, method or function with no docstring.
-RULES = "PLC0415,C901,PLR0911,PLR0912,PLR0913,PLR0915,SIM,ARG,ERA001,D100,D101,D102,D103,D104,D106"
+RUFF_RULES = ("PLC0415,C901,PLR0911,PLR0912,PLR0913,PLR0915,PLR1702,SIM,ARG,ERA001,"
+              "TRY300,TRY301,PERF401")
+# In tests a stand-in must accept the arguments the real function is called with, and a
+# fixture may be requested only for what it sets up, so unused arguments are allowed there.
+TEST_EXCEPTIONS = ("ARG",)
+RUFF_LIMITS = ["--config", "lint.mccabe.max-complexity=8",
+               "--config", "lint.pylint.max-nested-blocks=3",
+               "--config", "lint.pylint.max-statements=30"]
+MAX_LINES = 40  # a function longer than this is split into named steps
+CATCH_ALL_HOME = "src/tessella/safety/fail_open.py"  # the one place allowed to catch everything
+# examples/ holds the demo app Tessella is tested against, not Tessella itself.
+SKIPPED = (".venv", "venv", "node_modules", ".tessella", "__pycache__", "examples")
 
 
 def git(*args: str) -> str:
+    """The output of a git command, which must succeed."""
     return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
 
 
 def changed_files(base: str) -> list[str]:
+    """Python files added or changed since `base` (HEAD: uncommitted work only)."""
     spec = [base] if base == "HEAD" else ["--merge-base", base]
-    out = git("diff", "--name-only", "--diff-filter=AM", *spec, "--", "*.py")
-    return [f for f in out.splitlines() if f]
+    out = git("diff", "--name-only", "--diff-filter=AMR", *spec, "--", "*.py")
+    return [f for f in out.splitlines() if f and Path(f).exists()]
 
 
-def findings(ruff: str, files: dict[str, str]) -> Counter:
-    """Findings per (file, rule, message), counted, for files given as {path: source}."""
-    with tempfile.TemporaryDirectory() as tmp:
-        for name, source in files.items():
-            target = Path(tmp, name)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(source)
-        result = subprocess.run([ruff, "check", "--select", RULES, "--output-format", "json",
-                                 "--no-cache", "."], cwd=tmp, capture_output=True, text=True)
-        rows = json.loads(result.stdout or "[]")
-    # sizes in a message ("Too many statements (203 > 50)") change with any edit: not a new finding
-    found = Counter((str(Path(r["filename"]).relative_to(Path(tmp).resolve())), r["code"],
-                     re.sub(r"\s*\(\d+ > \d+\)", "", r["message"])) for r in rows)
-    # A test's name already says what it checks: docstrings are required in src/ only.
-    return Counter({k: n for k, n in found.items() if not (k[1].startswith("D") and k[0].startswith("tests/"))})
+def all_files() -> list[str]:
+    """Every tracked Python file in the repository."""
+    return [f for f in git("ls-files", "*.py").splitlines()
+            if not any(part in SKIPPED for part in Path(f).parts)]
 
 
-def source_at(rev: str, path: str) -> str | None:
-    shown = subprocess.run(["git", "show", f"{rev}:{path}"], capture_output=True, text=True)
-    return shown.stdout if shown.returncode == 0 else None
+def ruff_findings(files: list[str]) -> list[str]:
+    """Ruff's findings for the rules and limits above, as printable lines."""
+    ruff = shutil.which("ruff") or str(Path(sys.executable).with_name("ruff"))
+    command = [ruff, "check", "--preview", "--select", RUFF_RULES, *RUFF_LIMITS,
+               "--output-format", "json", "--no-cache", *files]
+    rows = json.loads(subprocess.run(command, capture_output=True, text=True).stdout or "[]")
+    cwd = Path.cwd()
+    found = []
+    for r in rows:
+        path = Path(r["filename"]).relative_to(cwd)
+        if path.parts[0] == "tests" and r["code"].startswith(TEST_EXCEPTIONS):
+            continue
+        found.append(f"{path}:{r['location']['row']}  {r['code']}  {r['message']}")
+    return found
+
+
+def _is_catch_all(handler: ast.ExceptHandler) -> bool:
+    """Does this except clause catch everything (bare, Exception or BaseException) and keep it?
+    A clause that cleans up and raises the error again swallows nothing, so it is allowed."""
+    catches_all = handler.type is None or getattr(handler.type, "id", "") in ("Exception", "BaseException")
+    reraises = isinstance(handler.body[-1], ast.Raise) and handler.body[-1].exc is None
+    return catches_all and not reraises
+
+
+def _loops_inside(node: ast.AST) -> list[ast.AST]:
+    """The loops nested anywhere inside `node`'s own body (not inside inner functions)."""
+    found = []
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            continue
+        if isinstance(child, (ast.For, ast.AsyncFor, ast.While)):
+            found.append(child)
+        found += _loops_inside(child)
+    return found
+
+
+def _function_findings(path: str, function: ast.FunctionDef | ast.AsyncFunctionDef) -> list[str]:
+    """Shape findings for one function: length, loops in loops, how many try blocks."""
+    out = []
+    lines = function.end_lineno - function.lineno + 1
+    if lines > MAX_LINES:
+        out.append(f"{path}:{function.lineno}  LONG  `{function.name}` is {lines} lines (max {MAX_LINES})")
+    out += [f"{path}:{loop.lineno}  LOOP  a loop inside a loop in `{function.name}`; "
+            "move the inner loop into a named function"
+            for loop in _loops_inside(function) if _loops_inside(loop)]
+    tries = [n for n in ast.walk(function) if isinstance(n, ast.Try)]
+    if len(tries) > 1:
+        out.append(f"{path}:{function.lineno}  TRY  `{function.name}` has {len(tries)} try blocks (max 1)")
+    return out
+
+
+def shape_findings(path: str) -> list[str]:
+    """Docstrings, loops in loops, try blocks, catch-alls and long functions in one file."""
+    tree = ast.parse(Path(path).read_text())
+    out = [] if ast.get_docstring(tree) else [f"{path}:1  DOC  module has no docstring"]
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            dunder = node.name.startswith("__") and node.name.endswith("__")  # Python's own protocol
+            if not ast.get_docstring(node) and not dunder:
+                out.append(f"{path}:{node.lineno}  DOC  `{node.name}` has no docstring")
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            out += _function_findings(path, node)
+        if isinstance(node, ast.ExceptHandler) and _is_catch_all(node) and path != CATCH_ALL_HOME:
+            out.append(f"{path}:{node.lineno}  CATCH  catch-all except; use safety.fail_open "
+                       "or catch the errors that can happen")
+    return out
 
 
 def main() -> int:
+    """Print every finding in the files to check; exit 1 if there is any."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base", default="origin/master")
+    parser.add_argument("--all", action="store_true", help="check the whole repository")
     args = parser.parse_args()
-    ruff = shutil.which("ruff") or str(Path(sys.executable).with_name("ruff"))
-    files = changed_files(args.base)
+    files = all_files() if args.all else changed_files(args.base)
     if not files:
-        print("No changed Python files.")
+        print("No Python files to check.")
         return 0
-    base_rev = "HEAD" if args.base == "HEAD" else git("merge-base", args.base, "HEAD").strip()
-    before = findings(ruff, {f: s for f in files if (s := source_at(base_rev, f)) is not None})
-    after = findings(ruff, {f: Path(f).read_text() for f in files if Path(f).exists()})
-    added = after - before
-    print(f"Changed Python files: {len(files)}. New quality findings: {sum(added.values())}.")
-    for (path, code, message), count in sorted(added.items()):
-        print(f"  {code}  {path}  {message}" + (f"  (x{count})" if count > 1 else ""))
-    return 1 if added else 0
+    found = ruff_findings(files) + [line for f in files for line in shape_findings(f)]
+    print(f"Checked {len(files)} Python files. Findings: {len(found)}.")
+    for line in sorted(found):
+        print(f"  {line}")
+    return 1 if found else 0
 
 
 if __name__ == "__main__":

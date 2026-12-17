@@ -9,8 +9,9 @@ from fastapi import APIRouter, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, PlainTextResponse
 
-from tessella import review
+from tessella.ci import review
 from tessella.queue.forms import checked_form, home, signed_in_or, to_case
+from tessella.safety.fail_open import contained
 
 router = APIRouter()
 
@@ -40,6 +41,12 @@ def _confirm(csrf: str, link: dict[str, str], title: str, where: str) -> HTMLRes
                                              button="Confirm" if what else "Download and open"))
 
 
+def _load_run(state, run: str) -> None:
+    """Download a CI run's results and merge them into the store. Returns nothing: a failure
+    is reported by the caller."""
+    review.load(state.settings, state.store, run)
+
+
 @router.get("/review", response_class=HTMLResponse)
 def review_link(request: Request, run: str = "", case: str = "", decide: str = ""):
     """Ask before doing what the link says."""
@@ -67,10 +74,12 @@ async def review_load(request: Request):
     state = request.app.state
     case_id, decide = str(form.get("case", "")), str(form.get("decide", ""))
     if not (case_id and state.store.get_case(case_id)):
-        try:
-            await run_in_threadpool(review.load, state.settings, state.store, str(form.get("run", "")))
-        except Exception as exc:  # noqa: BLE001 - say why in the page
-            return PlainTextResponse(f"Could not load that run: {exc}", status_code=502)
+        run = str(form.get("run", ""))
+        problem = await run_in_threadpool(
+            contained, lambda: _load_run(state, run),
+            lambda error: f"Could not load that run: {error}")
+        if problem:
+            return PlainTextResponse(problem, status_code=502)
     if not case_id:
         return home()
     case = state.store.get_case(case_id)

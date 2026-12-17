@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from tessella.config import Settings
@@ -24,7 +25,7 @@ from tessella.report.panels import PANELS, TABS, panel
 from tessella.report.saved import time_saved
 from tessella.report.text import escape_html, readable_time
 
-__all__ = ["PANELS", "SUMMARY_PANELS", "TABS", "VIEWS", "build", "render", "write"]
+__all__ = ["PANELS", "SUMMARY_PANELS", "TABS", "VIEWS", "LivePage", "build", "render", "write"]
 
 TEMPLATE = Path(__file__).parent / "template.html"
 VIEWS = ("full", "management")
@@ -61,79 +62,120 @@ def _where(data: dict) -> str:
             "<code>tessella review</code> with a CI run's link.</p>")
 
 
-def render(data: dict, live: bool = False, view: str = "full", csrf: str | None = None,
-           links: list[dict] | None = None, reviewer: str | None = None) -> str:
-    """The page. `live` is set when the review queue serves it: it links back to the queue
-    and offers an auto-refresh option. `view="management"` keeps only SUMMARY_PANELS."""
-    if view not in VIEWS:
-        view = "full"
-    t = data["totals"]
-    compare_body, compare_take = panels.trend(data)
-    outcomes_body, _ = panels.outcomes(data)
-    funnel_body, funnel_take = panels.funnel(t)
-    runs_body, runs_take = panels.runs(data)
-    all_panels = {
-        "cases": lambda: panel("cases", "Each failure against the tickets already filed, so "
-                                "nothing known is filed twice. Select a test for its evidence.",
-                                cases.failures(data, live)),
-        "funnel": lambda: panel("funnel", "All runs: how much of the noise became something a person had "
-                                 "to read.", funnel_body, escape_html(funnel_take)),
-        "saved": lambda: panel("saved", "What reviewing Tessella's work cost, against what doing "
-                                "the same work by hand would have.", time_saved(data)),
-        "trust": lambda: panel("trust", "How often a person approved what Tessella drafted.",
-                                panels.trust(data)),
-        "outcomes": lambda: panel("outcomes", "Approving a draft says a person believed it. This "
-                                   "is whether the ticket turned out to be worth filing.",
-                                   outcomes_body),
-        "compare": lambda: panel("compare", "Are things getting better or worse?",
-                                  compare_body, compare_take),
-        "runs": lambda: panel("runs", "One row per triage. Clusters that return run after run "
-                               "are the ones worth fixing at the source.", runs_body,
-                               escape_html(runs_take)),
-        "evidence": lambda: panel("evidence", "A verdict has to cite evidence that was collected "
-                                   "before the model ran.", panels.evidence(data)),
-        "models": lambda: panel("models", "Every model call, from the audit log. Local means it "
-                                 "stayed on your machine or network.", panels.models(data)),
+@dataclass
+class LivePage:
+    """What only the live dashboard has: the form token that lets the board record a decision,
+    the links to the served test reports, and the signed-in reviewer."""
+
+    csrf: str = ""
+    links: list[dict] = field(default_factory=list)
+    reviewer: str | None = None
+
+
+_LEDES = {
+    "cases": "Each failure against the tickets already filed, so nothing known is filed twice. "
+             "Select a test for its evidence.",
+    "funnel": "All runs: how much of the noise became something a person had to read.",
+    "saved": "What reviewing Tessella's work cost, against what doing the same work by hand would have.",
+    "trust": "How often a person approved what Tessella drafted.",
+    "outcomes": "Approving a draft says a person believed it. This is whether the ticket turned "
+                "out to be worth filing.",
+    "compare": "Are things getting better or worse?",
+    "runs": "One row per triage. Clusters that return run after run are the ones worth fixing at the source.",
+    "evidence": "A verdict has to cite evidence that was collected before the model ran.",
+    "models": "Every model call, from the audit log. Local means it stayed on your machine or network.",
+}
+_LIVE_FOOTER = ("Served from this machine: screenshots come from it and decisions stay on it "
+                "until you file a ticket. Nothing is fetched from elsewhere.")
+_SAVED_FOOTER = ("Nothing on this page was fetched. It is one file with no scripts or fonts from "
+                 "elsewhere, so it can be attached to a CI run or sent as is.")
+
+
+def _panel_builders(data: dict, live: bool) -> dict:
+    """Each panel's id with a function that draws it (only the shown ones are drawn)."""
+    def with_take(pid: str, built: tuple[str, str], escape_take: bool = True):
+        """A panel whose builder returns (body, takeaway)."""
+        body, take = built
+        return lambda: panel(pid, _LEDES[pid], body, escape_html(take) if escape_take else take)
+
+    return {
+        "cases": lambda: panel("cases", _LEDES["cases"], cases.failures(data, live)),
+        "funnel": with_take("funnel", panels.funnel(data["totals"])),
+        "saved": lambda: panel("saved", _LEDES["saved"], time_saved(data)),
+        "trust": lambda: panel("trust", _LEDES["trust"], panels.trust(data)),
+        "outcomes": lambda: panel("outcomes", _LEDES["outcomes"], panels.outcomes(data)[0]),
+        "compare": with_take("compare", panels.trend(data), escape_take=False),
+        "runs": with_take("runs", panels.runs(data)),
+        "evidence": lambda: panel("evidence", _LEDES["evidence"], panels.evidence(data)),
+        "models": lambda: panel("models", _LEDES["models"], panels.models(data)),
     }
-    shown = [(pid, title) for pid, title in PANELS
-             if view == "full" or pid in SUMMARY_PANELS]
+
+
+def _shown(view: str) -> list[tuple[str, str]]:
+    """The panels the view shows, in order: all of them, or the short page's."""
+    shown = [(pid, title) for pid, title in PANELS if view == "full" or pid in SUMMARY_PANELS]
     if view == "management":
         shown.sort(key=lambda pt: SUMMARY_PANELS.index(pt[0]))
-    shown_panels = "".join(all_panels[pid]() for pid, _ in shown)
-    controls = "".join(
+    return shown
+
+
+def _controls(shown: list[tuple[str, str]]) -> str:
+    """The panel menu: a checkbox to show each panel and buttons to move it."""
+    return "".join(
         f'<li data-panel-row="{pid}"><label><input type="checkbox" data-show="{pid}" checked> '
         f'{escape_html(title)}</label><span class="mv">'
         f'<button type="button" data-move="up" data-for="{pid}" aria-label="Move {escape_html(title)} up">Up</button>'
         f'<button type="button" data-move="down" data-for="{pid}" aria-label="Move {escape_html(title)} down">Down</button>'
         "</span></li>" for pid, title in shown)
-    sections = {
-        "title": (f'Tessella summary for {escape_html(data["project"])}' if view == "management"
-                  else f'Tessella report for {escape_html(data["project"])}'),
-        "view": view,
-        "summary": ",".join(SUMMARY_PANELS),
-        "details": _json_for_script(data["details"] if view == "full" else {}),
+
+
+def _nav(live: LivePage | None) -> str:
+    """Who is signed in, and links to the served test reports (live page only)."""
+    if live is None:
+        return ""
+    who = (f'<span class="who">Signed in as <strong>{escape_html(live.reviewer)}</strong></span>'
+           if live.reviewer else "")
+    return who + "".join(f'<a class="navlink" href="{escape_html(r["url"])}" target="_blank" rel="noopener">'
+                         f'{escape_html(r["name"])} &#8599;</a>' for r in live.links)
+
+
+def _header(data: dict, view: str) -> dict[str, str]:
+    """The page's title, project, time, source and headline."""
+    full = view == "full"
+    kind = "summary" if view == "management" else "report"
+    return {
+        "title": f'Tessella {kind} for {escape_html(data["project"])}',
         "project": escape_html(data["project"]),
         "generated": escape_html(readable_time(data["generated_at"])),
         "source": f'<code title="{escape_html(data["source"])}">{escape_html(data["folder"])}</code>',
-        "headline": (cases.action(data["board"]) if view == "full" and data["board"]["has"]
-                     else panels.headline(t, data["time"])),
-        "kpis": cases.kpis(data) if view == "full" else "",
+        "headline": (cases.action(data["board"]) if full and data["board"]["has"]
+                     else panels.headline(data["totals"], data["time"])),
+        "kpis": cases.kpis(data) if full else "",
+        "stale": _where(data) if full else "",
+    }
+
+
+def render(data: dict, view: str = "full", live: LivePage | None = None) -> str:
+    """The page. `live` is given when the dashboard server serves it: it carries the form
+    token, the report links and the reviewer. `view="management"` keeps only SUMMARY_PANELS."""
+    view = view if view in VIEWS else "full"
+    shown = _shown(view)
+    builders = _panel_builders(data, live is not None)
+    sections = {
+        **_header(data, view),
+        "view": view,
+        "summary": ",".join(SUMMARY_PANELS),
+        "details": _json_for_script(data["details"] if view == "full" else {}),
         "tabs": _tabs(shown) if view == "full" else "",
-        "nav": ((f'<span class="who">Signed in as <strong>{escape_html(reviewer)}</strong></span>' if reviewer else "")
-                + "".join(f'<a class="navlink" href="{escape_html(r["url"])}" target="_blank" rel="noopener">'
-                          f'{escape_html(r["name"])} &#8599;</a>' for r in links or [])),
-        "stale": _where(data) if view == "full" else "",
+        "nav": _nav(live),
         "board_json": json.dumps(data["board_name"] or ""),
         "live": "true" if live else "false",
-        # The queue's form token, so the live board can record a decision. Only the queue
-        # serves this, and only on its own origin: another site cannot read the page.
-        "csrf": escape_html(csrf) if live and csrf and view == "full" else "",
-        "footer": ("Served from this machine: screenshots come from it and decisions stay on it "
-                   "until you file a ticket. Nothing is fetched from elsewhere." if live else
-                   "Nothing on this page was fetched. It is one file with no scripts or fonts from "
-                   "elsewhere, so it can be attached to a CI run or sent as is."),
-        "panels": shown_panels,
-        "panel_controls": controls,
+        # The form token, so the live board can record a decision. Only the dashboard server
+        # serves it, and only on its own origin: another site cannot read the page.
+        "csrf": escape_html(live.csrf) if live and live.csrf and view == "full" else "",
+        "footer": _LIVE_FOOTER if live else _SAVED_FOOTER,
+        "panels": "".join(builders[pid]() for pid, _ in shown),
+        "panel_controls": _controls(shown),
     }
     # One pass over the template, so text inside a value (a test title that happens to
     # contain "{{cases}}") is never expanded as a placeholder.

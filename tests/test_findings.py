@@ -15,6 +15,8 @@ ZAP_JSON = FIXTURES / "zap_report.json"
 
 
 def _settings(tmp_path, *reports) -> Settings:
+    """Settings that triage these reports only, with the store and audit log in the test's
+    folder."""
     s = Settings()
     s.inputs.reports = [str(r) for r in reports]
     s.inputs.traces = []
@@ -24,6 +26,7 @@ def _settings(tmp_path, *reports) -> Settings:
 
 
 def test_schemathesis_report_is_not_read_as_test_failures():
+    """A Schemathesis report is read as probe findings, not as ordinary test failures."""
     assert SCHEMATHESIS.can_read(ST)
     cases = collect_cases([str(ST)], [])
     assert {c.origin for c in cases} == {Origin.probe_finding}
@@ -31,6 +34,8 @@ def test_schemathesis_report_is_not_read_as_test_failures():
 
 
 def test_schemathesis_finding_fields():
+    """Each Schemathesis finding gets its check, its severity, a curl command to reproduce it and
+    the names of the checks that failed."""
     by_op = {c.title: c for c in SCHEMATHESIS.read(ST, ["Authorization"])}
     post = by_op["POST /orders (Schemathesis)"]
     assert "ST101 Server error" in post.message and "received 500" in post.message
@@ -42,6 +47,8 @@ def test_schemathesis_finding_fields():
 
 
 def test_several_examples_and_old_check_names(tmp_path):
+    """A Schemathesis failure with several examples becomes one finding per example, old check names
+    are understood, and an Authorization header is masked in the curl command."""
     report = tmp_path / "st.xml"
     report.write_text(
         '<testsuites><testsuite name="schemathesis"><testcase name="DELETE /users/{id}">'
@@ -60,11 +67,14 @@ def test_several_examples_and_old_check_names(tmp_path):
 
 
 def test_redact_curl_masks_named_headers():
+    """Headers named in the redaction list, and cookies, are masked in a curl command."""
     out = redact_curl("curl -H 'X-Session: abc123' -H \"Cookie: sid=9\" http://a", ["X-Session"])
     assert "abc123" not in out and "sid=9" not in out
 
 
 def test_zap_alerts():
+    """ZAP alerts become findings with their severity and confidence, an alert marked false positive
+    in ZAP is left out, and HTML and secrets are removed from the excerpts."""
     assert ZAP.can_read(ZAP_JSON)
     cases = {c.title: c for c in ZAP.read(ZAP_JSON, ["token"])}
     assert len(cases) == 3  # the alert marked false positive in ZAP is left out
@@ -76,6 +86,8 @@ def test_zap_alerts():
 
 
 def test_certain_findings_need_no_model():
+    """A Schemathesis server error and a ZAP alert confirmed in ZAP are product bugs without asking
+    a model; schema problems and unconfirmed alerts go to the reader."""
     by_title = {c.title: c for c in collect_cases([str(ST), str(ZAP_JSON)], [])}
     v = agent.heuristic(by_title["POST /orders (Schemathesis)"])
     assert v.category == Category.product_bug and v.steps_to_reproduce.startswith("curl")
@@ -87,6 +99,8 @@ def test_certain_findings_need_no_model():
 
 
 def test_triage_drafts_tickets_for_findings(tmp_path):
+    """Triage drafts tickets for certain findings with the curl command as the steps, leaves out
+    informational ones, and writes no draft without a verdict."""
     s = _settings(tmp_path, ST, ZAP_JSON)
     result = triage(s, rerun=False, use_model=False)
     cases = {c.title: c for c in result.cases}
@@ -99,6 +113,7 @@ def test_triage_drafts_tickets_for_findings(tmp_path):
 
 
 def test_min_severity(tmp_path):
+    """probe.min_severity drops findings below it."""
     s = _settings(tmp_path, ZAP_JSON)
     s.probe.min_severity = "high"
     assert [c.title for c in triage(s, rerun=False, use_model=False).cases] \

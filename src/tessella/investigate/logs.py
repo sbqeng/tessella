@@ -17,10 +17,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from tessella import net
-from tessella.config import Logs
+from tessella.config import Logs, Settings
 from tessella.models import Case, Evidence, EvidenceKind
-from tessella.redact import redact_text
+from tessella.safety import net
+from tessella.safety.redact import redact_text
 
 PAD = timedelta(seconds=1)  # either side of the test's own start and end
 TAIL_BYTES = 50 * 2**20  # a log file is read from at most this far before its end
@@ -181,6 +181,10 @@ def from_elasticsearch(logs: Logs, start: datetime, end: datetime, allow: list[s
     return out
 
 
+# How to ask each log server `logs.source` can name for a time window's entries.
+_LOG_SERVERS = {"loki": from_loki, "elasticsearch": from_elasticsearch}
+
+
 def gather(case: Case, logs: Logs, allow: list[str], widen: float = 1.0) -> tuple[list[Block], str]:
     """Blocks in the case's window (or, for a file without test times, the whole tail)."""
     span = window(case, logs, widen)
@@ -194,15 +198,16 @@ def gather(case: Case, logs: Logs, allow: list[str], widen: float = 1.0) -> tupl
         return found, logs.path
     if span is None:
         return [], ""  # a remote query needs a time window
-    fetch = from_loki if logs.source == "loki" else from_elasticsearch
+    fetch = _LOG_SERVERS[logs.source]
     return fetch(logs, span[0], span[1], allow), logs.url or logs.source
 
 
-def log_evidence(case: Case, logs: Logs, allow: list[str], redact_keys: list[str],
-                 needle: str | None = None, widen: float = 1.0) -> Evidence | None:
+def log_evidence(case: Case, settings: Settings, needle: str | None = None,
+                 widen: float = 1.0) -> Evidence | None:
     """Evidence from the logs, or None when the window holds nothing worth reading.
     `needle` (the investigator's tool) keeps only lines that contain it."""
-    found, ref = gather(case, logs, allow, widen)
+    logs, redact_keys = settings.logs, settings.redact
+    found, ref = gather(case, logs, settings.network.allow, widen)
     if not found:
         return None
     wanted = needles(case)

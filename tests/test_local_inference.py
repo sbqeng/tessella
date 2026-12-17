@@ -2,13 +2,17 @@
 evidence pack, agreement voting, the reply cache, and vision image preparation."""
 
 import json
+import sys
 
 import httpx
 import pytest
+import respx
+from PIL import Image
 
+from tessella import llm
 from tessella.config import ModelSettings, Settings
-from tessella.integrations import llm, local_llm
-from tessella.investigate import test_source
+from tessella.investigate import test_source, vision
+from tessella.llm import local as local_llm
 from tessella.models import Case, Category, Evidence, EvidenceKind, Origin
 from tessella.verdict import agent, pack, prompts
 
@@ -16,6 +20,7 @@ OLLAMA = "http://127.0.0.1:11435"
 
 
 def _settings(tmp_path, **reader):
+    """Settings for a local Ollama reader with these options."""
     s = Settings.model_validate({
         "models": {"reader": {"provider": "ollama_chat", "name": "qwen3.5:4b",
                               "base_url": OLLAMA, **reader}},
@@ -26,6 +31,7 @@ def _settings(tmp_path, **reader):
 
 
 def _case(**kw):
+    """A failed test with a report and a re-run as evidence; keyword arguments override fields."""
     return Case(id="c1", origin=Origin.test_failure, title="tests/test_pay.py::test_pay",
                 message="AssertionError: 500 != 200",
                 evidence=[Evidence(kind=EvidenceKind.report, summary="failed in report",
@@ -39,6 +45,7 @@ def _replies(*texts):
     sent, queue = [], list(texts)
 
     def call(ms, messages, schema=None, temperature=0, allow=None):
+        """Stand in for the model: record the request and give the next reply."""
         sent.append({"messages": messages, "schema": schema, "temperature": temperature})
         return queue.pop(0), 10
     return call, sent
@@ -55,7 +62,8 @@ FIELDS = json.dumps({"actual_result": "500", "expected_result": "200 and a refun
 # --- direct local client --------------------------------------------------------------
 
 def test_ollama_request_carries_schema_options_and_images(tmp_path):
-    respx = pytest.importorskip("respx")
+    """A chat request to Ollama carries the reply schema, the context size, the thinking switch,
+    keep-alive and the images, and the reply's token counts are added up."""
     ms = ModelSettings(provider="ollama_chat", name="m", base_url=OLLAMA, num_ctx=8192,
                        think=False)
     messages = [{"role": "system", "content": "sys"},
@@ -65,7 +73,7 @@ def test_ollama_request_carries_schema_options_and_images(tmp_path):
     with respx.mock:
         route = respx.post(f"{OLLAMA}/api/chat").mock(return_value=httpx.Response(
             200, json={"message": {"content": "{}"}, "prompt_eval_count": 7, "eval_count": 3}))
-        text, tokens = local_llm.chat(ms, messages, ["localhost:11435"], schema={"type": "object"})
+        text, tokens = local_llm.chat(ms, local_llm.Chat(messages, {"type": "object"}), ["localhost:11435"])
     body = json.loads(route.calls[0].request.content)
     assert (text, tokens) == ("{}", 10)
     assert body["format"] == {"type": "object"} and body["stream"] is False
@@ -75,37 +83,41 @@ def test_ollama_request_carries_schema_options_and_images(tmp_path):
 
 
 def test_other_local_servers_get_the_schema_as_response_format():
-    respx = pytest.importorskip("respx")
+    """Local servers that speak the OpenAI format (LM Studio and the like) get the reply schema as
+    `response_format`."""
     ms = ModelSettings(provider="lm_studio", name="m", base_url="http://localhost:1234/v1")
     with respx.mock:
         route = respx.post("http://localhost:1234/v1/chat/completions").mock(
             return_value=httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}],
                                                    "usage": {"total_tokens": 5}}))
-        assert local_llm.chat(ms, [], ["localhost:1234"], schema={"type": "object"}) == ("ok", 5)
+        assert local_llm.chat(ms, local_llm.Chat([], {"type": "object"}), ["localhost:1234"]) == ("ok", 5)
     body = json.loads(route.calls[0].request.content)
     assert body["response_format"]["json_schema"]["schema"] == {"type": "object"}
 
 
 def test_local_calls_go_through_the_allowlist():
+    """A local model on a host that is not in network.allow is refused."""
     ms = ModelSettings(provider="ollama_chat", name="m", base_url="http://10.1.2.3:11434")
     with pytest.raises(Exception, match="not in network.allow"):
-        local_llm.chat(ms, [], ["localhost:11434"])
+        local_llm.chat(ms, local_llm.Chat([]), ["localhost:11434"])
 
 
 def test_local_roles_never_import_litellm(tmp_path, monkeypatch):
-    import sys
-
+    """A call to a local model works even when LiteLLM cannot be imported: local roles never go
+    through it."""
     monkeypatch.setitem(sys.modules, "litellm", None)  # importing it would now fail
     monkeypatch.setattr(local_llm, "chat", lambda *a, **k: ("hi", 1))
-    assert llm.complete("reader", _settings(tmp_path), "s", "u", []) == ("hi", 1)
+    assert llm.complete("reader", _settings(tmp_path), llm.Prompt("s", "u", [])) == ("hi", 1)
 
 
 # --- schema, repair and coercion ------------------------------------------------------
 
 def test_invalid_reply_is_retried_once_with_the_error(tmp_path, monkeypatch):
+    """A reply that is not valid JSON is retried once, showing the model its own reply and what was
+    wrong with it."""
     call, sent = _replies("not json at all", CLASSIFIED)
     monkeypatch.setattr(llm, "_ask_model", call)
-    reply, _raw, tokens = llm.complete_json("reader", _settings(tmp_path), "s", "u", [],
+    reply, _raw, tokens = llm.complete_json("reader", _settings(tmp_path), llm.Prompt("s", "u", []),
                                             prompts.Classification)
     assert reply.category == "product_bug" and tokens == 20
     assert sent[0]["schema"]["properties"]["category"]["enum"][0] == "product_bug"
@@ -115,13 +127,16 @@ def test_invalid_reply_is_retried_once_with_the_error(tmp_path, monkeypatch):
 
 
 def test_two_bad_replies_give_none(tmp_path, monkeypatch):
+    """After two invalid replies the call gives up and returns no reply."""
     call, _ = _replies("nope", "still nope")
     monkeypatch.setattr(llm, "_ask_model", call)
-    assert llm.complete_json("reader", _settings(tmp_path), "s", "u", [],
+    assert llm.complete_json("reader", _settings(tmp_path), llm.Prompt("s", "u", []),
                              prompts.Classification)[0] is None
 
 
 def test_coerce_repairs_small_model_habits():
+    """Common small-model slips are repaired before checking the reply: 'Product Bug' as a category,
+    '85%' as a confidence, '[0]' as an evidence number, and steps as a list."""
     fixed = prompts.coerce({"category": "Product Bug", "confidence": "85%",
                             "evidence_used": ["[0]", "evidence 2"],
                             "steps_to_reproduce": ["Open the cart", "Pay"]})
@@ -131,6 +146,7 @@ def test_coerce_repairs_small_model_habits():
 
 
 def test_schemas_have_no_refs_so_every_server_can_enforce_them():
+    """The reply schemas have no `$defs` references, so every local server can enforce them."""
     for model in (prompts.Classification, prompts.TicketFields, prompts.FullVerdict):
         assert "$defs" not in json.dumps(model.model_json_schema())
 
@@ -138,6 +154,8 @@ def test_schemas_have_no_refs_so_every_server_can_enforce_them():
 # --- two-step verdicts ----------------------------------------------------------------
 
 def test_two_step_classifies_then_writes_the_ticket(tmp_path, monkeypatch):
+    """The two-step verdict first asks only for the category, then asks for the ticket fields,
+    telling the model the diagnosis it gave."""
     call, sent = _replies(CLASSIFIED, FIELDS)
     monkeypatch.setattr(llm, "_ask_model", call)
     v = agent.decide(_case(), _settings(tmp_path))
@@ -149,6 +167,7 @@ def test_two_step_classifies_then_writes_the_ticket(tmp_path, monkeypatch):
 
 
 def test_no_ticket_call_for_flaky_or_unknown(tmp_path, monkeypatch):
+    """No ticket fields are asked for a failure that gets no draft, such as an environment problem."""
     call, sent = _replies(json.dumps({"category": "environment", "confidence": 0.95,
                                       "root_cause": "DNS down", "evidence_used": [0]}))
     monkeypatch.setattr(llm, "_ask_model", call)
@@ -157,6 +176,7 @@ def test_no_ticket_call_for_flaky_or_unknown(tmp_path, monkeypatch):
 
 
 def test_one_step_asks_for_everything_at_once(tmp_path, monkeypatch):
+    """With two_step off, one call asks for the category and all ticket fields together."""
     combined = {**json.loads(CLASSIFIED), **json.loads(FIELDS)}
     call, sent = _replies(json.dumps(combined))
     monkeypatch.setattr(llm, "_ask_model", call)
@@ -167,11 +187,14 @@ def test_one_step_asks_for_everything_at_once(tmp_path, monkeypatch):
 # --- agreement voting -----------------------------------------------------------------
 
 def _verdict(category, confidence):
+    """A reader reply naming this category and confidence."""
     return json.dumps({"category": category, "confidence": confidence, "root_cause": "x",
                        "evidence_used": [0]})
 
 
 def test_borderline_verdict_is_voted_and_agreement_lifts_it(tmp_path, monkeypatch):
+    """A verdict near the confidence threshold is asked twice more at a higher temperature; when all
+    three agree, the confidence goes up."""
     call, sent = _replies(_verdict("test_bug", 0.55), _verdict("test_bug", 0.6),
                           _verdict("test_bug", 0.5), FIELDS)
     monkeypatch.setattr(llm, "_ask_model", call)
@@ -183,6 +206,7 @@ def test_borderline_verdict_is_voted_and_agreement_lifts_it(tmp_path, monkeypatc
 
 
 def test_split_vote_stays_below_the_threshold(tmp_path, monkeypatch):
+    """When the three votes disagree, the verdict is unknown and the agreement is one in three."""
     call, _ = _replies(_verdict("test_bug", 0.6), _verdict("product_bug", 0.6),
                        _verdict("flaky", 0.6))
     monkeypatch.setattr(llm, "_ask_model", call)
@@ -191,6 +215,7 @@ def test_split_vote_stays_below_the_threshold(tmp_path, monkeypatch):
 
 
 def test_confident_verdict_is_not_voted(tmp_path, monkeypatch):
+    """A confident verdict is not voted on: no call is made at a higher temperature."""
     call, sent = _replies(CLASSIFIED, FIELDS)
     monkeypatch.setattr(llm, "_ask_model", call)
     agent.decide(_case(), _settings(tmp_path))
@@ -200,31 +225,37 @@ def test_confident_verdict_is_not_voted(tmp_path, monkeypatch):
 # --- reply cache ----------------------------------------------------------------------
 
 def test_same_prompt_is_answered_from_the_cache(tmp_path, monkeypatch):
+    """The same prompt is answered from the reply cache: no second call, no tokens counted, and
+    nothing new in the audit log."""
     call, sent = _replies("first")
     monkeypatch.setattr(llm, "_ask_model", call)
     s = _settings(tmp_path)
-    assert llm.complete("reader", s, "sys", "u", []) == ("first", 10)
-    assert llm.complete("reader", s, "sys", "u", []) == ("first", 0)  # no call, no tokens
+    assert llm.complete("reader", s, llm.Prompt("sys", "u", [])) == ("first", 10)
+    assert llm.complete("reader", s, llm.Prompt("sys", "u", [])) == ("first", 0)  # no call, no tokens
     assert len(sent) == 1
     audit = (tmp_path / "calls.jsonl").read_text().splitlines()
     assert len(audit) == 1  # the audit log lists calls that were made
 
 
 def test_sampled_calls_and_disabled_cache_always_call(tmp_path, monkeypatch):
+    """Calls at a temperature above zero, and every call with the cache turned off, always reach the
+    model."""
     call, sent = _replies("a", "b", "c", "d")
     monkeypatch.setattr(llm, "_ask_model", call)
     s = _settings(tmp_path)
-    llm.complete("reader", s, "sys", "u", [], temperature=0.7)
-    llm.complete("reader", s, "sys", "u", [], temperature=0.7)
+    llm.complete("reader", s, llm.Prompt("sys", "u", [], temperature=0.7))
+    llm.complete("reader", s, llm.Prompt("sys", "u", [], temperature=0.7))
     s.cache.enabled = False
-    llm.complete("reader", s, "sys", "u", [])
-    llm.complete("reader", s, "sys", "u", [])
+    llm.complete("reader", s, llm.Prompt("sys", "u", []))
+    llm.complete("reader", s, llm.Prompt("sys", "u", []))
     assert len(sent) == 4
 
 
 # --- evidence pack and test source ----------------------------------------------------
 
 def test_pack_keeps_every_number_and_fits_the_budget():
+    """The evidence pack fits the budget by cutting the middle of long excerpts, keeps every
+    evidence number, and keeps short important excerpts whole."""
     long_log = "\n".join(f"{'abcdefg'[i % 7]} log line {i}" for i in range(3000))  # no folding
     case = _case()
     case.evidence.append(Evidence(kind=EvidenceKind.log, summary="many lines", excerpt=long_log))
@@ -237,23 +268,28 @@ def test_pack_keeps_every_number_and_fits_the_budget():
 
 
 def test_budget_follows_num_ctx():
+    """A model with a larger context window gets more evidence."""
     big = ModelSettings(num_ctx=8192, max_evidence_tokens=None)
     assert pack.budget_chars(big) > pack.budget_chars(ModelSettings(max_evidence_tokens=None))
 
 
 def test_max_evidence_tokens_caps_the_budget():
+    """max_evidence_tokens caps the evidence budget even for a large context window, and the pack
+    respects it."""
     assert pack.budget_chars(ModelSettings(num_ctx=32768)) == int(3000 * pack.CHARS_PER_TOKEN)
     assert pack.budget_chars(ModelSettings()) == int((4096 - 1200) * 3.5)  # context is smaller
     old = max(2000, int((32768 - pack.RESERVED_TOKENS) * pack.CHARS_PER_TOKEN))
     assert pack.budget_chars(ModelSettings(num_ctx=32768, max_evidence_tokens=None)) == old
     case = _case()
-    case.evidence.append(Evidence(kind=EvidenceKind.trace, summary="big",
+    case.evidence.append(Evidence(kind=EvidenceKind.log, summary="big",
                                   excerpt="\n".join(f"{chr(97 + i % 26)} {i}" for i in range(20000))))
     budget = pack.budget_chars(ModelSettings(num_ctx=32768))
     assert len(pack.evidence_pack(case, budget)) <= budget + 100
 
 
 def test_fold_identical_and_volatile_lines():
+    """Repeated log lines, and lines that differ only in times and ids, are folded into one line
+    with a count; repeats that are not next to each other stay."""
     text = (
         "ERROR db down\n"
         "ERROR db down\n"
@@ -289,6 +325,8 @@ json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)"""
 
 
 def test_python_traceback_keeps_user_frames_and_error():
+    """A Python traceback keeps the project's own frames, the last frames and the error, and
+    replaces runs of library frames with a count."""
     out = pack.shorten_traces(PY_TB).split("\n")
     assert out == [
         "Traceback (most recent call last):",
@@ -306,6 +344,8 @@ def test_python_traceback_keeps_user_frames_and_error():
 
 
 def test_js_stack_keeps_user_frames_and_error():
+    """A JavaScript stack keeps the error and the project's own frames, and replaces runs of
+    node_modules frames with a count."""
     stack = (
         "TypeError: Cannot read properties of undefined (reading 'id')\n"
         "    at renderCart (/app/src/cart.js:22:15)\n"
@@ -328,6 +368,8 @@ def test_js_stack_keeps_user_frames_and_error():
 
 
 def test_java_stack_drops_library_frames():
+    """A Java stack keeps the error and the project's frames and replaces runs of library frames
+    with a count."""
     stack = (
         "java.lang.AssertionError: expected 200\n"
         "\tat org.junit.Assert.fail(Assert.java:89)\n"
@@ -342,12 +384,14 @@ def test_java_stack_drops_library_frames():
 
 
 def test_lean_pack_keeps_numbering_and_leaves_test_source_alone():
+    """Folding and stack shortening keep every evidence number and leave the test's own source
+    exactly as it is."""
     case = _case()
     source = "  1 | x = 1\n  2 | x = 1\n> 3 | assert x == 2"
     case.evidence.append(Evidence(kind=EvidenceKind.test_source, summary="src", excerpt=source))
     case.evidence.append(Evidence(kind=EvidenceKind.log, summary="log",
                                   excerpt="\n".join(["WARN slow 12ms"] * 50)))
-    case.evidence.append(Evidence(kind=EvidenceKind.trace, summary="tb", excerpt=PY_TB))
+    case.evidence.append(Evidence(kind=EvidenceKind.report, summary="tb", excerpt=PY_TB))
     text = pack.evidence_pack(case, 10000)
     labels = [ln for ln in text.split("\n") if ln.startswith("[")]
     assert labels == [f"[{i}] {ev.kind}: {ev.summary}" for i, ev in enumerate(case.evidence)]
@@ -356,6 +400,8 @@ def test_lean_pack_keeps_numbering_and_leaves_test_source_alone():
 
 
 def test_test_source_shows_the_failing_line(tmp_path):
+    """The test source evidence shows the failing line, marked, with the lines around it, found from
+    the stack."""
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests" / "test_pay.py").write_text(
         "def test_pay(page):\n    page.goto('/cart')\n    page.click('#pay')\n    assert ok\n")
@@ -368,6 +414,7 @@ def test_test_source_shows_the_failing_line(tmp_path):
 
 
 def test_test_source_never_reads_outside_the_repo(tmp_path):
+    """A test id pointing outside the repository (`../`) reads nothing."""
     (tmp_path / "secret.py").write_text("x = 1\n")
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -376,6 +423,8 @@ def test_test_source_never_reads_outside_the_repo(tmp_path):
 
 
 def test_reader_declares_the_test_file_when_it_sends_it(tmp_path, monkeypatch):
+    """When the evidence includes the test's source, the call declares the failing test file as data
+    sent, for the data policy and the audit log."""
     call, _ = _replies(CLASSIFIED, FIELDS)
     monkeypatch.setattr(llm, "_ask_model", call)
     case = _case()
@@ -388,9 +437,8 @@ def test_reader_declares_the_test_file_when_it_sends_it(tmp_path, monkeypatch):
 # --- vision ---------------------------------------------------------------------------
 
 def test_vision_images_are_scaled_and_the_changed_region_cropped(tmp_path):
-    Image = pytest.importorskip("PIL.Image")
-    from tessella.investigate import vision
-
+    """A screenshot is scaled down for the vision model, and the changed region is sent as a second,
+    close-up image."""
     shot = tmp_path / "shot.png"
     Image.new("RGB", (3000, 2000), "white").save(shot)
     paths = vision.prepare(str(shot), 1024, box=(100, 100, 400, 300), out_dir=tmp_path / "v")

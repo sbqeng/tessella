@@ -12,12 +12,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from tessella import llm
 from tessella.config import Settings
-from tessella.integrations import llm
-from tessella.integrations.llm import DataClass
+from tessella.llm import DataClass
 from tessella.memory.store import Store
 from tessella.memory.vectors import VectorIndex, text_for
 from tessella.models import Case, Decision, Evidence, EvidenceKind
+from tessella.safety.fail_open import quietly
 
 
 def recall(case: Case, store: Store) -> Decision | None:
@@ -34,11 +35,13 @@ class Similar:
     similarity: float
 
 
-def similar_decided(vector: list[float], case: Case, store: Store, index, model: str,
-                    k: int = 10) -> list[Similar]:
+NEAREST = 10  # how many of the most similar earlier failures are looked at
+
+
+def similar_decided(vector: list[float], case: Case, store: Store, index, model: str) -> list[Similar]:
     """Earlier failures with a recorded decision, most similar first."""
     out = []
-    for signature, case_id, sim in index.nearest(vector, model, k=k, exclude=case.signature):
+    for signature, case_id, sim in index.nearest(vector, model, k=NEAREST, exclude=case.signature):
         decision = store.last_decision(signature)
         prior = store.get_case(case_id) if decision else None
         if decision and prior:
@@ -113,10 +116,11 @@ class SimilarRecall:
     def recall(self, lead: Case, settings: Settings, store: Store) -> None:
         """Embed the lead, cite a near-duplicate decision, pick examples. An embedder that is
         down changes nothing else."""
-        try:
-            vector = llm.embed(settings, [text_for(lead)], [DataClass.evidence_excerpts])[0]
-        except Exception:  # noqa: BLE001 - memory only adds evidence; without it the run goes on
+        vectors = quietly("embedding the failure",
+                          lambda: llm.embed(settings, [text_for(lead)], [DataClass.evidence_excerpts]), None)
+        if not vectors:
             return
+        vector = vectors[0]
         self.vectors[lead.signature] = vector
         m = settings.memory
         matches = similar_decided(vector, lead, store, self.index, self.model)

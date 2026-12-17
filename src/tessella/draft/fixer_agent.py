@@ -15,9 +15,11 @@ applies it (`tessella fix apply`), on a git branch.
 
 from __future__ import annotations
 
+import difflib
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import tempfile
@@ -26,11 +28,17 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
 
+import httpx
 from pydantic import BaseModel
 
+from tessella import llm
 from tessella.config import Settings
-from tessella.draft.patch import MAX_COPY_BYTES, SKIP, _size
+from tessella.draft.patch import MAX_COPY_BYTES, SKIP, repository_size
+from tessella.investigate.logs import log_evidence
+from tessella.investigate.rerun import run_once
+from tessella.llm import DataClass
 from tessella.models import Case
+from tessella.safety.fail_open import contained, quietly
 
 SYSTEM = """You fix bugs in application code. A test failure was diagnosed as a product bug;
 you get the diagnosis, the failure, and the code it points to. Work in steps. Each reply is
@@ -103,6 +111,27 @@ def _is_test(rel: str) -> bool:
     return rel.startswith("test") or "/test" in f"/{rel}" or Path(rel).name.startswith("test_")
 
 
+def _matches_in_file(path: Path, rel: Path, want: list[str]) -> list[str]:
+    """Lines of one file that contain every word in `want` (lower case), as path:line: text.
+    A file that cannot be read has none."""
+    try:
+        lines = path.read_text(errors="replace").splitlines()
+    except OSError:
+        return []
+    return [f"{rel}:{number}: {line.strip()[:160]}" for number, line in enumerate(lines, 1)
+            if all(word in line.lower() for word in want)]
+
+
+def _matching_lines(repo: Path, want: list[str], limit: int) -> list[str]:
+    """Lines in the repository's files that contain every word in `want`, at most `limit`."""
+    hits: list[str] = []
+    for path, rel in _files(repo):
+        hits += _matches_in_file(path, rel, want)
+        if len(hits) >= limit:
+            return hits[:limit]
+    return hits
+
+
 def search(repo: Path, query: str, limit: int = 25) -> str:
     """Lines that contain every word of the query, ignoring case; when none do, lines with
     its longest word. Small models search in phrases, so a literal match finds too little."""
@@ -110,26 +139,12 @@ def search(repo: Path, query: str, limit: int = 25) -> str:
     if not words:
         return "Search for at least one word of two characters."
 
-    def scan(want):
-        """Lines containing every word in `want`, up to `limit`."""
-        hits = []
-        for p, rel in _files(repo):
-            try:
-                for n, line in enumerate(p.read_text(errors="replace").splitlines(), 1):
-                    low = line.lower()
-                    if all(w in low for w in want):
-                        hits.append(f"{rel}:{n}: {line.strip()[:160]}")
-                        if len(hits) >= limit:
-                            return hits
-            except OSError:
-                continue
-        return hits
-
-    hits = scan(words)
+    hits = _matching_lines(repo, words, limit)
     note = ""
     if not hits and len(words) > 1:
         longest = max(words, key=len)
-        hits, note = scan([longest]), f"No line has all of {query!r}; lines with {longest!r}:\n"
+        hits = _matching_lines(repo, [longest], limit)
+        note = f"No line has all of {query!r}; lines with {longest!r}:\n"
     if not hits:
         return f"No line contains {query!r}."
     return note + "\n".join(hits) + ("\n(more matches not shown)" if len(hits) >= limit else "")
@@ -168,12 +183,10 @@ def _server_log(case: Case, settings: Settings):
         return None
     if not (settings.logs.path or settings.logs.url):
         return None
-    from tessella.investigate.logs import log_evidence
-
-    try:
-        return log_evidence(case, settings.logs, settings.network.allow, settings.redact)
-    except Exception:  # noqa: BLE001 - a log that cannot be read costs only this hint
-        return None
+    # A log that cannot be read costs only this hint.
+    return quietly("reading the server log",
+                   lambda: log_evidence(case, settings),
+                   None)
 
 
 def _brief(case: Case, repo: Path) -> str:
@@ -226,8 +239,6 @@ def replace_once(text: str, old: str, new: str) -> str:
 
 def unified(path: str, before: str, after: str) -> str:
     """A unified diff of one file, from `before` to `after`."""
-    import difflib
-
     return "".join(difflib.unified_diff(before.splitlines(keepends=True),
                                         after.splitlines(keepends=True),
                                         fromfile=f"a/{path}", tofile=f"b/{path}"))
@@ -246,47 +257,60 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+def _answers(url: str) -> bool:
+    """Does anything answer at this address?"""
+    try:
+        httpx.get(url, timeout=1)
+    except httpx.HTTPError:
+        return False
+    return True
+
+
+def _wait_until_ready(process: subprocess.Popen, url: str, errors, seconds: int = 30) -> None:
+    """Poll the app until it answers. Raises RuntimeError, with the app's own error output,
+    if it exits first or does not answer in time."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if _answers(url):
+            return
+        if process.poll() is not None:
+            errors.seek(0)
+            raise RuntimeError("the app exited while starting from the copy: " + errors.read()[-900:].strip())
+        time.sleep(0.3)
+    raise RuntimeError(f"the app did not answer within {seconds} s")
+
+
+def _stop(process: subprocess.Popen) -> None:
+    """Stop the app and everything it started (its process group)."""
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        process.terminate()
+    process.wait(timeout=10)
+
+
 @contextmanager
 def _app(settings: Settings, copy: Path):
     """Start the app under test from the copy, when configured. Yields the environment the
     tests run with (the app's address in fix.app_url_env)."""
     env = dict(os.environ)
-    f = settings.fix
-    if not f.app_command:
+    fix = settings.fix
+    if not fix.app_command:
         yield env
         return
-    import httpx
-
     port = _free_port()
-    errors = tempfile.TemporaryFile(mode="w+")  # why it died, if it does
-    # A shell on purpose: this runs the user's own fix.app_command from their config.
-    proc = subprocess.Popen(f.app_command.format(port=port), shell=True, cwd=copy,  # nosec B602
-                            stdout=subprocess.DEVNULL, stderr=errors, start_new_session=True)
     url = f"http://127.0.0.1:{port}"
-    try:
-        deadline = time.monotonic() + 30
-        while time.monotonic() < deadline:
-            try:
-                httpx.get(url + f.app_ready_path, timeout=1)
-                break
-            except httpx.HTTPError:
-                if proc.poll() is not None:
-                    errors.seek(0)
-                    raise RuntimeError("the app exited while starting from the copy: "
-                                       + errors.read()[-900:].strip())
-                time.sleep(0.3)
-        else:
-            raise RuntimeError("the app did not answer within 30 s")
-        if f.app_url_env:
-            env[f.app_url_env] = url
-        yield env
-    finally:
+    with tempfile.TemporaryFile(mode="w+") as errors:  # why it died, if it does
+        # A shell on purpose: this runs the user's own fix.app_command from their config.
+        process = subprocess.Popen(fix.app_command.format(port=port), shell=True, cwd=copy,  # nosec B602
+                                   stdout=subprocess.DEVNULL, stderr=errors, start_new_session=True)
         try:
-            os.killpg(proc.pid, 15)
-        except (ProcessLookupError, PermissionError):
-            proc.terminate()
-        proc.wait(timeout=10)
-        errors.close()
+            _wait_until_ready(process, url + fix.app_ready_path, errors)
+            if fix.app_url_env:
+                env[fix.app_url_env] = url
+            yield env
+        finally:
+            _stop(process)
 
 
 def _suite(settings: Settings, cwd: Path, env: dict) -> set[str] | None:
@@ -343,8 +367,6 @@ class Sandbox:
 def check(case: Case, settings: Settings, box: Sandbox,
           baseline: set[str] | None) -> tuple[bool, str]:
     """Run the failing test (every re-run must pass) and the suite on the patched copy."""
-    from tessella.investigate.rerun import run_once
-
     attempts = max(1, settings.rerun.attempts)
     try:
         with _app(settings, box.copy) as env:
@@ -372,64 +394,101 @@ def check(case: Case, settings: Settings, box: Sandbox,
                   f"suite fails no new test ({len(baseline)} already failing without the patch)")
 
 
-def run(case: Case, settings: Settings, approver=None) -> tuple[str, str]:
-    """(diff, status): a checked fix, or an empty diff with the reason. Never raises."""
-    from tessella.integrations import llm
-    from tessella.integrations.llm import DataClass
+def _open_sandbox(repo: Path) -> Sandbox | str:
+    """A fresh copy of the repository to try patches in, or why it could not be made."""
+    try:
+        return Sandbox(repo)
+    except OSError as exc:
+        return str(exc)
 
+
+def run(case: Case, settings: Settings, approver=None) -> tuple[str, str]:
+    """(diff, status): a checked fix, or an empty diff with the reason. Never raises: a fixer
+    that breaks costs only the fix."""
     if settings.models.fixer is None:
         return "", "no fix: no fixer model is configured (models.fixer)"
     repo = Path(settings.inputs.repo).resolve()
-    if _size(repo) > MAX_COPY_BYTES:
+    if repository_size(repo) > MAX_COPY_BYTES:
         return "", "no fix: the repository is too large to copy for a check"
-    # Product code and evidence: a cloud fixer may only see what the data policy lets leave.
-    classes = [DataClass.source_code, DataClass.evidence_excerpts, DataClass.failing_test_file]
+    box = _open_sandbox(repo)
+    if isinstance(box, str):
+        return "", f"no fix: could not copy the repository ({box})"
+    session = _Session(case, settings, repo, box, approver)
     try:
-        box = Sandbox(repo)
-    except OSError as exc:
-        return "", f"no fix: could not copy the repository ({exc})"
-    try:
-        baseline = None
-        if settings.fix.suite_command:
-            with _app(settings, box.copy) as env:
-                baseline = _suite(settings, box.copy, env)
-        log = _server_log(case, settings)
-        if log is not None:
-            case = case.model_copy(update={"evidence": [*case.evidence, log]})
-        transcript = [_brief(case, repo)]
-        last = ""
-        for _ in range(max(1, settings.fix.steps)):
-            # The brief and the latest turns: a small model's context stays short.
-            user = "\n\n".join(transcript[:1] + transcript[1:][-4:]) + "\n\nChoose the next step."
-            step, _raw, _ = llm.complete_json("fixer", settings, SYSTEM, user, classes, Step,
-                                              approver=approver)
-            if step is None:
-                transcript.append("Your reply was not a valid step. Reply with one JSON object.")
-                continue
-            if step.tool == "give_up":
-                return "", f"no fix: the fixer gave up ({step.thought[:160]})"
-            if step.tool == "read_file":
-                result = read_file(repo, step.path, step.start_line)
-            elif step.tool == "search":
-                result = search(repo, step.query)
-            else:
-                box.reset()
-                error = box.edit(step.path, step.old, step.new)
-                if error:
-                    result = error
-                else:
-                    ok, why = check(case, settings, box, baseline)
-                    if ok:
-                        rel = box.touched[0]
-                        return unified(rel, (repo / rel).read_text(), (box.copy / rel).read_text()), why
-                    result, last = f"Edit tried: {why}", why
-            transcript.append(f"Step: {step.tool} {step.path or step.query}"
-                              + (f"\nold:\n{step.old}\nnew:\n{step.new}" if step.tool == "edit" else "")
-                              + "\n"
-                              f"Why: {step.thought}\nResult:\n{result[-4000:]}")
-        return "", "no fix: " + (f"the last edit was rejected, {last[:200]}" if last
-                                 else "the fixer ran out of steps")
-    except Exception as exc:  # noqa: BLE001 - a fixer that breaks costs only the fix
-        return "", f"no fix: {type(exc).__name__}: {str(exc)[:160]}"
+        return contained(session.run, lambda error: ("", f"no fix: {type(error).__name__}: {str(error)[:160]}"))
     finally:
         box.close()
+
+
+class _Session:
+    """One fixer conversation: the brief, the turns so far, and the sandbox patches are tried in."""
+
+    # Product code and evidence: a cloud fixer may only see what the data policy lets leave.
+    DATA = [DataClass.source_code, DataClass.evidence_excerpts, DataClass.failing_test_file]
+
+    def __init__(self, case: Case, settings: Settings, repo: Path, box: Sandbox, approver):
+        self.case, self.settings, self.repo, self.box, self.approver = case, settings, repo, box, approver
+        self.baseline: set[str] | None = None
+        self.transcript: list[str] = []
+        self.last_rejection = ""
+
+    def run(self) -> tuple[str, str]:
+        """Take turns until a checked fix, a give-up, or the steps run out."""
+        self.baseline = self._suite_without_patch()
+        server_log = _server_log(self.case, self.settings)
+        if server_log is not None:
+            self.case = self.case.model_copy(update={"evidence": [*self.case.evidence, server_log]})
+        self.transcript = [_brief(self.case, self.repo)]
+        for _ in range(max(1, self.settings.fix.steps)):
+            done = self._turn()
+            if done is not None:
+                return done
+        if self.last_rejection:
+            return "", f"no fix: the last edit was rejected, {self.last_rejection[:200]}"
+        return "", "no fix: the fixer ran out of steps"
+
+    def _suite_without_patch(self) -> set[str] | None:
+        """The tests that already fail without any patch, when a suite is configured."""
+        if not self.settings.fix.suite_command:
+            return None
+        with _app(self.settings, self.box.copy) as env:
+            return _suite(self.settings, self.box.copy, env)
+
+    def _turn(self) -> tuple[str, str] | None:
+        """Ask for one step and carry it out. Returns the final (diff, status), or None to go on."""
+        # The brief and the latest turns: a small model's context stays short.
+        prompt = "\n\n".join(self.transcript[:1] + self.transcript[1:][-4:]) + "\n\nChoose the next step."
+        step, _raw, _ = llm.complete_json("fixer", self.settings,
+                                          llm.Prompt(SYSTEM, prompt, self.DATA, approver=self.approver), Step)
+        if step is None:
+            self.transcript.append("Your reply was not a valid step. Reply with one JSON object.")
+            return None
+        if step.tool == "give_up":
+            return "", f"no fix: the fixer gave up ({step.thought[:160]})"
+        if step.tool == "edit":
+            return self._edit(step)
+        found = read_file(self.repo, step.path, step.start_line) if step.tool == "read_file" \
+            else search(self.repo, step.query)
+        self._note(step, found)
+        return None
+
+    def _edit(self, step: Step) -> tuple[str, str] | None:
+        """Try the patch in the sandbox. Returns (diff, status) when it passes the check."""
+        self.box.reset()
+        error = self.box.edit(step.path, step.old, step.new)
+        if error:
+            self._note(step, error)
+            return None
+        passed, why = check(self.case, self.settings, self.box, self.baseline)
+        if passed:
+            rel = self.box.touched[0]
+            return unified(rel, (self.repo / rel).read_text(), (self.box.copy / rel).read_text()), why
+        self.last_rejection = why
+        self._note(step, f"Edit tried: {why}")
+        return None
+
+    def _note(self, step: Step, result: str) -> None:
+        """Add the step and what it returned to the transcript the model sees next turn."""
+        edit = f"\nold:\n{step.old}\nnew:\n{step.new}" if step.tool == "edit" else ""
+        self.transcript.append(f"Step: {step.tool} {step.path or step.query}{edit}\n"
+                               f"Why: {step.thought}\nResult:\n{result[-4000:]}")

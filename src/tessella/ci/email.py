@@ -12,7 +12,7 @@ from html import escape
 from urllib.parse import quote
 
 from tessella.config import Email
-from tessella.net import is_allowed
+from tessella.safety.net import is_allowed
 from tessella.words import plural
 
 _LABEL = {"product_bug": "Product bug", "test_bug": "Test bug", "flaky": "Flaky", "environment": "Environment",
@@ -74,17 +74,19 @@ def text_body(findings: dict, run_context: dict, links: list[tuple[str, str]], r
         lines += ["DECIDE ON YOUR MACHINE", f"  tessella review {run}", ""]
     if findings["rows"]:
         lines.append("FAILURES")
-    for r in findings["rows"]:
-        lines += [f"* {r['title']}", f"  Verdict: {r['verdict']}", f"  Cause: {_short(r['cause'])}"]
-        if r["fix"]:
-            lines.append(f"  Suggested fix: {_short(r['fix'])}")
-        lines += [f"  Board: {_short(r['board'])}"]
-        lines += [f"  {name}: {url}" for name, url in _links_for(r, run, findings.get("queue_url"), drafts)]
-        lines.append("")
+    for row in findings["rows"]:
+        lines += _text_failure(row, _links_for(row, run, findings.get("queue_url"), drafts))
     if findings["more"]:
         lines += [f"And {findings['more']} more failures: see the full report.", ""]
     lines.append("Nothing is filed to the board without a person approving it.")
     return "\n".join(lines)
+
+
+def _text_failure(row: dict, links: list[tuple[str, str]]) -> list[str]:
+    """One failure in the plain-text part: title, verdict, cause, fix, board and its links."""
+    fix = [f"  Suggested fix: {_short(row['fix'])}"] if row["fix"] else []
+    return [f"* {row['title']}", f"  Verdict: {row['verdict']}", f"  Cause: {_short(row['cause'])}",
+            *fix, f"  Board: {_short(row['board'])}", *(f"  {name}: {url}" for name, url in links), ""]
 
 
 def _field(name: str, value: str) -> str:

@@ -5,14 +5,17 @@ import hashlib
 import json
 from pathlib import Path
 
-import pytest
+from typer import testing as typer_testing
 
 from tessella import bundle
+from tessella.cli import app
+from tessella.cli.common import uses_project_ollama
 from tessella.config import OllamaLocal, Settings
-from tessella.integrations import ollama_runtime
+from tessella.llm import ollama as ollama_runtime
 
 
 def _ollama_store(root: Path, model: str = "qwen3.5:4b") -> Path:
+    """An Ollama models folder holding one model: its blobs and its manifest."""
     blobs = root / "blobs"
     blobs.mkdir(parents=True)
     digests = []
@@ -28,6 +31,8 @@ def _ollama_store(root: Path, model: str = "qwen3.5:4b") -> Path:
 
 
 def test_defaults_point_at_the_projects_own_server():
+    """By default the models run on the project's own Ollama server on port 11435, and only that
+    host is allowed."""
     s = Settings()
     assert s.ollama.enabled and s.ollama.port == 11435
     assert s.models.reader.name == "qwen3.5:4b"
@@ -36,6 +41,8 @@ def test_defaults_point_at_the_projects_own_server():
 
 
 def test_subfolders_share_the_repository_models(tmp_path):
+    """A project in a subfolder uses the repository's models folder; a folder outside it uses its
+    own."""
     repo = tmp_path / "tessella"
     (repo / ".tessella/models").mkdir(parents=True)
     demo = repo / "examples/demo_shop"
@@ -49,6 +56,7 @@ def test_subfolders_share_the_repository_models(tmp_path):
 
 
 def test_the_projects_own_ollama_program_comes_first(tmp_path, monkeypatch):
+    """The project's own Ollama program is used before the one on the PATH."""
     monkeypatch.setattr(ollama_runtime.shutil, "which", lambda _: "/usr/bin/ollama")
     assert ollama_runtime.binary(tmp_path) == "/usr/bin/ollama"
     local = tmp_path / ".tessella/bin/ollama"
@@ -60,6 +68,8 @@ def test_the_projects_own_ollama_program_comes_first(tmp_path, monkeypatch):
 
 
 def test_import_copies_a_model_from_the_system_ollama(tmp_path):
+    """A model pulled by the system's Ollama is copied into the project, and a second import copies
+    only the small manifest."""
     system = _ollama_store(tmp_path / "usr-share-ollama")
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -73,9 +83,7 @@ def test_import_copies_a_model_from_the_system_ollama(tmp_path):
 
 
 def test_models_import_command(tmp_path, monkeypatch):
-    typer_testing = pytest.importorskip("typer.testing")
-    from tessella.cli import app
-
+    """`tessella models import` copies a model and fails when it is not found."""
     system = _ollama_store(tmp_path / "system")
     monkeypatch.chdir(tmp_path)
     (tmp_path / "c.yaml").write_text("storage: {path: t.sqlite}\n")
@@ -90,8 +98,7 @@ def test_models_import_command(tmp_path, monkeypatch):
 
 
 def test_a_config_on_another_server_does_not_start_the_project_one():
-    from tessella.cli.common import uses_project_ollama
-
+    """When no role uses the project's server, Tessella does not start it."""
     s = Settings()
     assert uses_project_ollama(s)
     s.models.reader.base_url = "http://localhost:11434"

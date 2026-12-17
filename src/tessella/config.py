@@ -49,6 +49,8 @@ class ModelSettings(_Section):
     # Inferred from the provider when left out; set "local" for a self-hosted
     # OpenAI-compatible server.
     location: Literal["local", "cloud"] | None = None
+    # PLANNED: no command asks a person yet, so a role with this on is always refused.
+    # TODO(approval): prompt the reviewer before each call of such a role.
     approve_each_call: bool = False  # ask a human before every call (cloud fixers)
     # A shared model server inside your network that wants an API key (vLLM started with
     # --api-key): the NAME of the environment variable that holds it, never the key itself.

@@ -54,10 +54,9 @@ after one night with it.
    2 setup issues     waiting for a person's call
 ```
 
-- 📬 It ran **by itself** and cost **nothing**: the results were in the team's inbox by 8:55, Maya
-  reviewed them in minutes and approved each ticket with one click, and Leo went straight to the cause
 - ✅ The release ships on **Tuesday**, two days earlier than the slipped date
 - 🔒 Everything ran **inside the team's network**, on a small local model
+- 📬 It ran **by itself** for **FREE**: the results were in the team's inbox by 8:55 with all the details for Leo
 
 https://github.com/user-attachments/assets/6edfede0-52dc-4771-b125-234acbfa1e24
 
@@ -608,7 +607,7 @@ flowchart LR
   S -. every call .-> A
 ```
 
-Every model call goes through one gateway (`src/tessella/integrations/llm.py`), which checks:
+Every model call goes through one gateway (`src/tessella/llm/__init__.py`), which checks:
 
 1. the role is configured;
 2. for a cloud model, every data class in the call is allowed by the data policy (by default
@@ -889,30 +888,29 @@ tessella/
 ├── deploy/team/              team server: vLLM behind an API key, the queue with reviewer sign-in
 ├── scripts/zero-egress.sh    run Tessella in a network namespace with only loopback
 ├── src/tessella/
-│   ├── cli/                  the commands, one module per group: triage, ci, dashboard, records, machine, eval, fix, models
-│   ├── ports.py              the interfaces the core depends on (the board)
 │   ├── config.py             tessella.yaml → typed settings (model roles, data policy, ...)
-│   ├── setup/                wizard: the `tessella init` question flow and YAML writer
 │   ├── models.py             Case, Flow, Step, Evidence, Verdict, Draft, Decision
 │   ├── pipeline.py           runs the loop: recall, gather evidence, judge, draft
-│   ├── board_recall.py       what the board says about earlier decisions (deleted, filed elsewhere)
-│   ├── outcomes.py           what happened to filed tickets: classify Jira resolutions, `tessella sync`
-│   ├── calibrate.py          `tessella calibrate`: timed manual investigations for the time-saved baseline
-│   ├── net.py                the only HTTP client; enforces the network allowlist
-│   ├── egress.py             offline mode: refuses every non-loopback connection in the process
+│   ├── cli/                  the commands, one module per group: triage, ci, dashboard, records, machine, eval, fix, models
+│   ├── collect/              report readers: junit, playwright_html, allure, pytest_html, findings (Schemathesis, ZAP), traces, har
+│   ├── cluster/              signature: groups failures that fail the same way
+│   ├── investigate/          evidence: gather, rerun, git_diff, logs, preflight, visual and vision (screenshots)
+│   ├── verdict/              the reader: judging, agent, prompts, evidence pack, budget
+│   ├── draft/                ticket, patch (fixer role), fixer_agent, regression
+│   ├── memory/               store (SQLite), merge, recall, recheck, vectors, decisions file
+│   ├── board/                filing tickets: the port, Jira and GitHub adapters, duplicates, recall, outcomes, doctor checks
+│   ├── llm/                  the one gateway to models: policy and audit, local servers, Ollama, reply cache, thinking
+│   ├── ci/                   in CI: the PR comment, the email, the drafts page, downloading a run (review)
+│   ├── queue/                the live dashboard: app (wiring), cases and review_links (routes), deciding, housekeeping
+│   ├── report/               the dashboard page: data (build), panels, cases, saved (time saved), timevalue, the template
+│   ├── safety/               net (the only HTTP client, the allowlist), egress (offline mode), redact, redact_image
+│   ├── measure/              measuring Tessella: evaluate (`tessella eval`), calibrate, dataset
+│   ├── probe/                linker, mutators, replay (planned), oracles, shrink
+│   ├── setup/                `tessella init`: the wizard and model recommendations
 │   ├── bundle.py             offline bundle: build it, verify it, install from it (also install.py)
 │   ├── mcp_server.py         `tessella mcp`: read-only cases and evidence for coding assistants
-│   ├── redact.py             masks secrets and identifiers as data is read
-│   ├── collect/              junit, playwright_html, allure, pytest_html, findings (Schemathesis, ZAP), traces, har, attachments
-│   ├── cluster/              signature (normalize + stack frame), recall (past decisions)
-│   ├── investigate/          rerun, git_diff, logs, preflight, visual (screenshot diff)
-│   ├── probe/                linker, identities, mutators, replay, oracles, shrink
-│   ├── verdict/              agent (reader + evidence rule), prompts, budget, vision
-│   ├── draft/                ticket, patch (fixer role), regression
-│   ├── memory/               store (SQLite), vectors (embedding index for similarity recall)
-│   ├── integrations/         llm (model gateway), jira, github, ollama_runtime, ci_comment
-│   ├── queue/                the live dashboard: app (wiring), cases and review_links (routes), deciding, housekeeping
-│   └── report/               the dashboard: data (build), panels, cases, saved (time saved), timevalue, the template
+│   ├── runlog.py             a redacted log of every run in .tessella/logs
+│   └── words.py              small helpers for the sentences Tessella writes
 ├── tests/                    unit tests per stage, plus fixtures
 └── examples/demo_shop/       Mosaic Market: a tile shop and its test suite
 ```
@@ -1088,7 +1086,7 @@ and `models.vision` yourself.
 | `tessella snapshot [FOLDER]` | Copy the database and screenshots into one folder for CI to publish as the `tessella-db` artifact |
 | `tessella drafts DIGEST` | Write one plain page with every ticket draft of a CI run, for CI to publish next to its reports. Options: `--out`, `--link` |
 | `tessella notify DIGEST` | Send a CI run's findings with links to its reports: PR/MR comment, email, CI Summary page. Options: `--link NAME=URL`, `--drafts-url`, `--comment`, `--email`, `--email-to`, `--smtp-host`, `--smtp-port`, `--email-from` |
-| `tessella queue` | Open the dashboard on `http://localhost:8484`; the live dashboard is at `/report`. Options: `--port`, `--host` (beyond loopback needs `team.reviewers`), `--tls-cert`/`--tls-key` for HTTPS |
+| `tessella queue` | Open the dashboard on `http://localhost:8484`; the live dashboard is at `/report`. Options: `--port` (the test reports are served on the next port), `--host` (beyond loopback needs `team.reviewers` and `--tls-cert`/`--tls-key` for HTTPS) |
 | `tessella report` | Write an offline HTML dashboard to `.tessella/report.html`: failures as tiles, the funnel to tickets, reviewer agreement, evidence quality, model calls and run history. Options: `--out PATH`, `--open`, `--view full\|management`, `--config` |
 | `tessella calibrate [SIGNATURE]` | Time a manual investigation on a raw failure (no verdict shown) so the time-saved figure rests on your team's own numbers. Options: `--minutes N` to import a time you already know, `--no-ticket` if it did not end in a ticket, `--note`, `--list`, `--config` |
 | `tessella sync` | Read the status of the Jira tickets Tessella filed (fixed, closed as not a bug, still open) and store it for the report. Read-only. Option: `--config` |
