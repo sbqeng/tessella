@@ -1,4 +1,8 @@
-"""Regression tests from approved probe findings (pytest + httpx)."""
+"""Regression tests from approved probe findings (pytest + httpx).
+
+PLANNED, not used yet: `tessella export` will call this once probe confirms findings by replay.
+TODO(probe): call it from `tessella export`.
+"""
 
 from __future__ import annotations
 

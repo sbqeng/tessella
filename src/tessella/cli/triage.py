@@ -139,7 +139,7 @@ def probe(
     config_file: Path | None = CONFIG,
     flow: str | None = typer.Option(None, help="Only probe the flow with this name."),
 ):
-    """Explore recorded flows for bugs the tests missed (v2)."""
+    """Plan how to explore recorded flows for bugs the tests missed. Sending the changed requests is planned, not built yet."""
     s = settings(config_file, traces=traces, models=False)
     flows = [f for f in collect_flows(s.inputs.traces, s.redact) if not flow or f.name == flow]
     others = [n for n in s.probe.identities if n != "user_a"] + ["anonymous"]

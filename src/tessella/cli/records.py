@@ -198,8 +198,8 @@ def forget(
 
 @app.command()
 def export(out: Path = typer.Option(Path("tests/tessella"), "-o")):
-    """Export regression tests from approved probe findings (v2)."""
-    console.print(f"[yellow]Not implemented yet (v2): would write tests to {out}[/]")
+    """PLANNED, not built yet: export regression tests from approved probe findings."""
+    console.print(f"[yellow]Planned, not built yet: would write tests to {out}[/]")
 
 
 @app.command()

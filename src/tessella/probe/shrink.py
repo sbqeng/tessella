@@ -2,6 +2,9 @@
 
 `still_fails(steps)` must reset state and replay the given steps; it is supplied by
 probe.replay so this module stays pure and easy to test.
+
+PLANNED, not used yet: nothing in Tessella calls this until replay (probe/replay.py) is built.
+TODO(probe): wire it in once replay sends requests.
 """
 
 from __future__ import annotations
