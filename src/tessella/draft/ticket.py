@@ -23,8 +23,6 @@ def _environment(case: Case) -> str:
     bits.append("UI test" if is_ui else "API/service test")
     if browser:
         bits.append(f"browser: {browser.group(1)}")
-    if any(e.kind == "trace" for e in case.evidence):
-        bits.append("Playwright trace captured")
     if case.source:
         bits.append(f"report: {case.source}")
     return "; ".join(bits)

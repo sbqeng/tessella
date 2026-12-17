@@ -127,8 +127,3 @@ def disable() -> None:
 def active() -> bool:
     """Is offline mode on?"""
     return _state["active"]
-
-
-def requested() -> bool:
-    """Did the environment ask for offline mode (TESSELLA_OFFLINE)?"""
-    return os.environ.get(ENV, "").strip().lower() in ("1", "true", "yes", "on")

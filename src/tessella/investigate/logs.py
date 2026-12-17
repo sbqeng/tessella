@@ -181,6 +181,10 @@ def from_elasticsearch(logs: Logs, start: datetime, end: datetime, allow: list[s
     return out
 
 
+# How to ask each log server `logs.source` can name for a time window's entries.
+_LOG_SERVERS = {"loki": from_loki, "elasticsearch": from_elasticsearch}
+
+
 def gather(case: Case, logs: Logs, allow: list[str], widen: float = 1.0) -> tuple[list[Block], str]:
     """Blocks in the case's window (or, for a file without test times, the whole tail)."""
     span = window(case, logs, widen)
@@ -194,7 +198,7 @@ def gather(case: Case, logs: Logs, allow: list[str], widen: float = 1.0) -> tupl
         return found, logs.path
     if span is None:
         return [], ""  # a remote query needs a time window
-    fetch = from_loki if logs.source == "loki" else from_elasticsearch
+    fetch = _LOG_SERVERS[logs.source]
     return fetch(logs, span[0], span[1], allow), logs.url or logs.source
 
 

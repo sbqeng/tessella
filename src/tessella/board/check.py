@@ -144,13 +144,21 @@ def filed(settings: Settings) -> list[Check]:
     return out
 
 
+def _jira_and_filed(settings: Settings) -> list[Check]:
+    """The Jira checks and, when they all pass, the checks on tickets Tessella filed there."""
+    checks = jira(settings)
+    if all(c.ok is not False for c in checks):
+        checks += filed(settings)
+    return checks
+
+
+# The checks for each board `board:` can name.
+_CHECKS = {"jira": _jira_and_filed, "github": github}
+
+
 def check(settings: Settings) -> list[Check]:
     """Every check for the configured board (`tessella doctor --board`). Files nothing."""
-    if settings.board == "jira":
-        checks = jira(settings)
-        if all(c.ok is not False for c in checks):
-            checks += filed(settings)
-        return checks
-    if settings.board == "github":
-        return github(settings)
-    return [Check("board", False, "set board: jira or board: github")]
+    checks_for = _CHECKS.get(settings.board or "")
+    if checks_for is None:
+        return [Check("board", False, "set board: jira or board: github")]
+    return checks_for(settings)

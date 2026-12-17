@@ -26,14 +26,13 @@ WEIGHT = {
     EvidenceKind.rerun: 3, EvidenceKind.preflight: 3, EvidenceKind.report: 3,
     EvidenceKind.test_source: 3, EvidenceKind.probe_replay: 2, EvidenceKind.visual_diff: 2,
     EvidenceKind.screenshot: 2, EvidenceKind.git_diff: 2, EvidenceKind.log: 2,
-    EvidenceKind.trace: 1, EvidenceKind.artifact: 1, EvidenceKind.memory: 2,
+    EvidenceKind.memory: 2,
 }
 
 
 # Excerpts of these kinds are folded and have their stack traces shortened. Test source and
 # diffs are left exactly as they are: their line numbers and context matter.
-LEAN_KINDS = {EvidenceKind.log, EvidenceKind.trace, EvidenceKind.artifact,
-              EvidenceKind.report, EvidenceKind.rerun}
+LEAN_KINDS = {EvidenceKind.log, EvidenceKind.report, EvidenceKind.rerun}
 
 
 def budget_chars(model: ModelSettings | None) -> int:

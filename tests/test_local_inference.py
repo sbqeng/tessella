@@ -270,7 +270,7 @@ def test_max_evidence_tokens_caps_the_budget():
     old = max(2000, int((32768 - pack.RESERVED_TOKENS) * pack.CHARS_PER_TOKEN))
     assert pack.budget_chars(ModelSettings(num_ctx=32768, max_evidence_tokens=None)) == old
     case = _case()
-    case.evidence.append(Evidence(kind=EvidenceKind.trace, summary="big",
+    case.evidence.append(Evidence(kind=EvidenceKind.log, summary="big",
                                   excerpt="\n".join(f"{chr(97 + i % 26)} {i}" for i in range(20000))))
     budget = pack.budget_chars(ModelSettings(num_ctx=32768))
     assert len(pack.evidence_pack(case, budget)) <= budget + 100
@@ -375,7 +375,7 @@ def test_lean_pack_keeps_numbering_and_leaves_test_source_alone():
     case.evidence.append(Evidence(kind=EvidenceKind.test_source, summary="src", excerpt=source))
     case.evidence.append(Evidence(kind=EvidenceKind.log, summary="log",
                                   excerpt="\n".join(["WARN slow 12ms"] * 50)))
-    case.evidence.append(Evidence(kind=EvidenceKind.trace, summary="tb", excerpt=PY_TB))
+    case.evidence.append(Evidence(kind=EvidenceKind.report, summary="tb", excerpt=PY_TB))
     text = pack.evidence_pack(case, 10000)
     labels = [ln for ln in text.split("\n") if ln.startswith("[")]
     assert labels == [f"[{i}] {ev.kind}: {ev.summary}" for i, ev in enumerate(case.evidence)]

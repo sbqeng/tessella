@@ -107,6 +107,25 @@ def test_loki_query_uses_the_window_and_the_allowlist(monkeypatch):
         logs.log_evidence(case, _log_settings(cfg, [], []))
 
 
+def test_elasticsearch_query_uses_the_window_and_the_query(monkeypatch):
+    """Elasticsearch is asked for the test's time window and the configured query, and each
+    hit's message (or the whole document when it has none) becomes a log block."""
+    respx = pytest.importorskip("respx")
+
+    cfg = Logs(source="elasticsearch", url="http://es.local:9200", index="app-*", query="service:shop")
+    case = _case(started_at=datetime(2026, 10, 18, 7, 56, 58), failed_at=datetime(2026, 10, 18, 7, 56, 59))
+    at = datetime(2026, 10, 18, 7, 56, 58, 500000).astimezone().isoformat()
+    with respx.mock:
+        route = respx.post("http://es.local:9200/app-*/_search").mock(
+            return_value=httpx.Response(200, json={"hits": {"hits": [
+                {"_source": {"@timestamp": at, "message": "ERROR cancel failed\nKeyError: 'X'"}}]}}))
+        ev = logs.log_evidence(case, _log_settings(cfg, ["es.local:9200"], []))
+    sent = json.loads(route.calls[0].request.content)
+    assert sent["query"]["bool"]["must"][0]["query_string"]["query"] == "service:shop"
+    assert "@timestamp" in sent["query"]["bool"]["filter"][0]["range"]
+    assert "KeyError" in ev.summary
+
+
 # --- git diff ---------------------------------------------------------------------------
 
 def _git(repo, *args):
@@ -223,6 +242,23 @@ def test_rerun_tool_is_offered_only_when_reruns_are_on(tmp_path):
     assert "rerun_detail" in tools.available(_case(), s, rerun=True)
     assert "rerun_detail" not in tools.available(_case(), s, rerun=False)
     assert "test_source" in tools.available(_case(), s)
+
+
+def test_each_tool_on_the_menu_runs_by_its_name(tmp_path):
+    """Every tool the model may pick is wired to code: the test source tool reads the test
+    around the asked line, the re-run tool reports a run it could not start, and an unknown
+    name finds nothing instead of failing."""
+    s = _reader_settings(tmp_path)
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_orders.py").write_text(
+        "\n".join(f"x{n} = {n}" for n in range(1, 80)) + "\ndef test_cancel():\n    assert False\n")
+    assert set(tools.TOOLS) == set(tools.DESCRIPTIONS)
+    around = tools.run("test_source", "5", _case(), s)
+    assert around is not None and "x5 = 5" in around.excerpt
+    s.rerun.command = f"{tmp_path / 'no-such-runner'}"
+    rerun = tools.run("rerun_detail", "", _case(), s)
+    assert rerun.kind == EvidenceKind.rerun and "could not run" in rerun.summary
+    assert tools.run("delete_everything", "", _case(), s) is None
 
 
 def test_done_ends_the_investigation(tmp_path, monkeypatch):
