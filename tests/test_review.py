@@ -4,6 +4,7 @@ import base64
 import html as h
 import io
 import json
+import re
 import sqlite3
 import zipfile
 from datetime import datetime
@@ -725,7 +726,7 @@ def test_draft_buttons_go_to_jira_and_github_when_set_up(tmp_path):
                            github="https://github.com/o/r", branch="main", folder="app/", at="2026-11-15T10:00:00")
     page = drafts.render({"headline": "", "rows": [{"case_id": "c1", "open": True}]}, store, drafts.RunPage(),
                          online=online)
-    hrefs = [h.unescape(x) for x in __import__("re").findall(r'href="([^"]+)"', page)]
+    hrefs = [h.unescape(x) for x in re.findall(r'href="([^"]+)"', page)]
     jira = next(x for x in hrefs if "CreateIssueDetails" in x)
     q = parse_qs(urlsplit(jira).query)
     assert q["pid"] == ["10000"] and q["issuetype"] == ["10003"] and q["labels"] == ["tessella", "tessella-sig"]
@@ -750,7 +751,7 @@ def test_without_jira_an_approval_is_committed_as_pending_and_nothing_links_here
     rows = {"headline": "", "rows": [{"case_id": "c1", "open": True}]}
     github = drafts.Online(github="https://github.com/o/r", branch="main", at="2026-11-15T10:00:00")
     page = drafts.render(rows, store, drafts.RunPage(), online=github)
-    hrefs = [h.unescape(x) for x in __import__("re").findall(r'href="([^"]+)"', page)]
+    hrefs = [h.unescape(x) for x in re.findall(r'href="([^"]+)"', page)]
     approve = next(x for x in hrefs if "approve.json" in x)
     assert json.loads(parse_qs(urlsplit(approve).query)["value"][0])["pending"] is True
     assert not any("127.0.0.1" in x for x in hrefs)
@@ -818,14 +819,14 @@ def test_five_buttons_show_the_duplicate_ticket_and_file_a_test_fix(tmp_path):
     assert "Possibly already on the board" in one and 'href="https://acme.atlassian.net/browse/KAN-7"' in one
     assert ">Duplicate of KAN-7<" in one
     two = page[page.index('id="case-c2"'):]
-    hrefs = [h.unescape(x) for x in __import__("re").findall(r'href="([^"]+)"', two)]
+    hrefs = [h.unescape(x) for x in re.findall(r'href="([^"]+)"', two)]
     search = next(x for x in hrefs if "/issues/?" in x)
     assert 'text ~ "AssertionError recommendations took"' in parse_qs(urlsplit(search).query)["jql"][0]
     fix = next(x for x in hrefs if "tessella-test-fix" in x)
     q = parse_qs(urlsplit(fix).query)
     assert q["summary"][0].startswith("[test fix] ") and "tessella-sig2" in q["labels"]
     assert any("no_action" in x for x in hrefs) and any("flaky" in x for x in hrefs)
-    labels = __import__("re").findall(r'rel="noopener">([^<]+)</a>', two)
+    labels = re.findall(r'rel="noopener">([^<]+)</a>', two)
     assert labels == ["Review and file in Jira", "Search Jira for a duplicate", "Flaky test",
                       "Test or setup problem", "No action needed"]
 
@@ -845,7 +846,7 @@ def test_each_draft_links_to_its_test_in_the_allure_report(tmp_path):
     page = drafts.render({"headline": "", "rows": [{"case_id": "c1", "open": True}]}, store, drafts.RunPage(),
                          online=online)
     assert f'href="{allure}#testresult/abc123"' in page and "Open this test in the Allure report" in page
-    jira = next(h.unescape(x) for x in __import__("re").findall(r'href="([^"]+)"', page) if "CreateIssueDetails" in x)
+    jira = next(h.unescape(x) for x in re.findall(r'href="([^"]+)"', page) if "CreateIssueDetails" in x)
     assert f"Allure report for this test:\n{allure}#testresult/abc123" in parse_qs(urlsplit(jira).query)["description"][0]
     d = ci_comment.digest([case])
     assert d["rows"][0]["allure_uid"] == "abc123"

@@ -34,6 +34,7 @@ RUFF_LIMITS = ["--config", "lint.mccabe.max-complexity=8",
                "--config", "lint.pylint.max-statements=30"]
 MAX_LINES = 40  # a function longer than this is split into named steps
 CATCH_ALL_HOME = "src/tessella/safety/fail_open.py"  # the one place allowed to catch everything
+LATE_IMPORT_HOME = "src/tessella/extras.py"  # the one place allowed to import while running
 # examples/ holds the demo app Tessella is tested against, not Tessella itself.
 SKIPPED = (".venv", "venv", "node_modules", ".tessella", "__pycache__", "examples")
 
@@ -80,6 +81,13 @@ def _is_catch_all(handler: ast.ExceptHandler) -> bool:
     return catches_all and not reraises
 
 
+def _is_late_import(call: ast.Call) -> bool:
+    """Is this call `__import__(...)` or `import_module(...)`: an import statement in disguise,
+    which ruff's import-inside-function rule does not see?"""
+    name = getattr(call.func, "id", None) or getattr(call.func, "attr", None)
+    return name in ("__import__", "import_module")
+
+
 def _loops_inside(node: ast.AST) -> list[ast.AST]:
     """The loops nested anywhere inside `node`'s own body (not inside inner functions)."""
     found = []
@@ -118,6 +126,9 @@ def shape_findings(path: str) -> list[str]:
                 out.append(f"{path}:{node.lineno}  DOC  `{node.name}` has no docstring")
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             out += _function_findings(path, node)
+        if isinstance(node, ast.Call) and _is_late_import(node) and path != LATE_IMPORT_HOME:
+            out.append(f"{path}:{node.lineno}  IMPORT  an import inside code; import at the top "
+                       "of the module, or load an optional package through tessella.extras")
         if isinstance(node, ast.ExceptHandler) and _is_catch_all(node) and path != CATCH_ALL_HOME:
             out.append(f"{path}:{node.lineno}  CATCH  catch-all except; use safety.fail_open "
                        "or catch the errors that can happen")

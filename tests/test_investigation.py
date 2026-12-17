@@ -5,7 +5,7 @@ import json
 import subprocess
 import sys
 import zipfile
-from datetime import datetime
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -89,7 +89,7 @@ def test_timestamps_with_zones_become_local_time():
     """A log time with a time zone is turned into naive local time, like the tests' own times."""
     t = logs.parse_time("2026-10-18T03:56:58.443Z level=error")
     assert t == datetime(2026, 10, 18, 3, 56, 58, 443000).replace(
-        tzinfo=__import__("datetime").UTC).astimezone().replace(tzinfo=None)
+        tzinfo=UTC).astimezone().replace(tzinfo=None)
 
 
 def test_loki_query_uses_the_window_and_the_allowlist(monkeypatch):

@@ -39,6 +39,18 @@ def _pytest_node_id(data: dict) -> str:
     return "::".join([module.replace(".", "/") + ".py", *klass, name])
 
 
+def test_title(data: dict, fallback: str = "") -> str:
+    """The test's full name, with its parameters when it is one of several parametrized runs.
+    Allure's fullName leaves them out (they are only in `name`, as `test[chromium-hilo]`), so
+    without them every run of the test would share one title and one case id, and each failing
+    run would overwrite the one before."""
+    name, full = data.get("name") or "", data.get("fullName") or ""
+    if not full:
+        return name or fallback
+    params = name[name.index("["):] if name.endswith("]") and "[" in name else ""
+    return full if full.endswith(params) else full + params
+
+
 def _times(data: dict) -> tuple[datetime | None, datetime | None]:
     """Start and stop as this machine's local time: generated reports keep them under
     `time`, raw results at the top level, both in epoch milliseconds."""
@@ -76,7 +88,7 @@ class AllureReader:
             data = json.loads(f.read_text())
             if data.get("status") not in _FAILED:
                 continue
-            title = data.get("fullName") or data.get("name", f.stem)
+            title = test_title(data, f.stem)
             # Raw allure-results nest these under statusDetails; generated reports
             # (data/test-cases/*.json) hoist them to top-level statusMessage/statusTrace.
             details = data.get("statusDetails") or {}

@@ -16,6 +16,7 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 from tessella import board
+from tessella.collect import allure
 from tessella.models import Case, Category
 from tessella.safety import net
 
@@ -175,7 +176,7 @@ def allure_uids(single_file: str | None) -> dict[str, str]:
             data = json.loads(base64.b64decode(blob))
         except ValueError:
             continue
-        name = data.get("fullName") or data.get("name")
+        name = allure.test_title(data)
         if name and (name not in out or data.get("status") in ("failed", "broken")):
             out[name] = uid
     return out

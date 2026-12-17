@@ -38,6 +38,22 @@ def test_allure_generated_report(tmp_path):
     assert [c.title for c in cases] == ["shop.CheckoutTest.checkout"]
 
 
+def test_allure_keeps_each_parametrized_run_apart(tmp_path):
+    """Allure's fullName leaves out pytest parameters, so two failing runs of one parametrized
+    test must still become two failures, each titled with its parameters, with their own ids
+    and re-run ids (on the demo shop one silently replaced the other)."""
+    tc = tmp_path / "data" / "test-cases"
+    tc.mkdir(parents=True)
+    for n, key in enumerate(("lohi", "hilo")):
+        (tc / f"{n}.json").write_text(json.dumps({
+            "name": f"test_sort[{key}]", "fullName": "tests.test_shop#test_sort", "status": "failed",
+            "labels": [{"name": "framework", "value": "pytest"}, {"name": "package", "value": "tests.test_shop"}]}))
+    cases = ALLURE.read(tmp_path, [])
+    assert [c.title for c in cases] == ["tests.test_shop#test_sort[lohi]", "tests.test_shop#test_sort[hilo]"]
+    assert len({c.id for c in cases}) == 2
+    assert [c.test_id for c in cases] == ["tests/test_shop.py::test_sort[lohi]", "tests/test_shop.py::test_sort[hilo]"]
+
+
 def test_har_becomes_flow_and_skips_assets(tmp_path):
     """A HAR recording becomes a flow of API steps, without images and other assets, and with secret
     headers masked."""
