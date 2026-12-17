@@ -210,7 +210,7 @@ def test_jira_duplicates_lists_near_matches_only(monkeypatch):
 
 
 @respx.mock
-def test_jira_duplicates_scores_with_the_embedder_when_configured(monkeypatch):
+def test_jira_duplicates_scores_with_the_embedder_when_configured(monkeypatch, tmp_path):
     """With an embedder configured, duplicate search ranks tickets by meaning, so a ticket worded
     differently can still match."""
     monkeypatch.setenv("JIRA_TOKEN", "faketoken")
@@ -220,6 +220,7 @@ def test_jira_duplicates_scores_with_the_embedder_when_configured(monkeypatch):
     monkeypatch.setattr(llm, "_embed_texts", lambda ms, texts, allow: [[1, 0], [0.95, 0.05], [0, 1]])
     settings = Settings(board="jira", jira=CFG, network={"allow": [*ALLOW, "localhost:11435"]},
                         models={"embedder": {"name": "nomic-embed-text"}})
+    settings.data_policy.audit_log = str(tmp_path / "calls.jsonl")  # not the repository's own log
     found = jira_duplicates(_case_with_draft(), settings)
     assert [i["key"] for i in found] == ["KAN-3"]
 
@@ -300,3 +301,20 @@ def test_create_issue_sends_wiki_markup(monkeypatch):
     draft = Draft(kind=DraftKind.ticket, title="t", body="**Root cause:** x", signature="s")
     jira.create_issue(CFG, draft, ALLOW)
     assert json.loads(post.calls.last.request.content)["fields"]["description"] == "*Root cause:* x"
+
+
+@respx.mock
+def test_a_failed_screenshot_upload_keeps_the_created_issue(monkeypatch, tmp_path):
+    """The issue is already created when screenshots are uploaded, so a refused or unreachable
+    upload is skipped and filing still returns the new ticket."""
+    monkeypatch.setenv("JIRA_TOKEN", "faketoken")
+    shots = [tmp_path / "a.png", tmp_path / "b.png"]
+    for shot in shots:
+        shot.write_bytes(b"png")
+    respx.get("https://x.atlassian.net/rest/api/3/search/jql").mock(return_value=httpx.Response(200, json={"issues": []}))
+    respx.post("https://x.atlassian.net/rest/api/2/issue").mock(return_value=httpx.Response(201, json={"key": "KAN-12"}))
+    upload = respx.post("https://x.atlassian.net/rest/api/2/issue/KAN-12/attachments").mock(
+        side_effect=[httpx.ConnectError("down"), httpx.Response(413)])
+    draft = Draft(kind=DraftKind.ticket, title="t", body="b", signature="s", images=[str(p) for p in shots])
+    assert jira.create_or_link(CFG, draft, ALLOW)[0] == "KAN-12"
+    assert upload.call_count == 2

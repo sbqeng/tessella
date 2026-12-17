@@ -16,6 +16,7 @@ from tessella.board.port import Filed
 from tessella.config import Jira
 from tessella.models import Draft
 from tessella.safety import net
+from tessella.safety.fail_open import quietly
 
 
 def _error_detail(r) -> str:
@@ -143,12 +144,17 @@ def _attach(jira: Jira, base: str, key: str, images: list[str], allow: list[str]
     # Multipart upload needs its own client: no application/json Content-Type, and Jira
     # requires the X-Atlassian-Token: no-check header for attachment endpoints.
     headers = {"Authorization": auth_header(jira), "X-Atlassian-Token": "no-check"}
-    with net.client(allow, timeout=30, headers=headers) as c:
-        for p in files:
-            ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
-            with p.open("rb") as fh:
-                c.post(f"{base}/rest/api/2/issue/{key}/attachments",
-                       files={"file": (p.name, fh, ctype)})
+    with net.client(allow, timeout=30, headers=headers) as client:
+        for path in files:
+            quietly(f"attaching {path.name} to {key}",
+                    lambda path=path: _upload(client, f"{base}/rest/api/2/issue/{key}/attachments", path), None)
+
+
+def _upload(client, url: str, path: Path) -> None:
+    """Upload one file as an attachment; raises when Jira refuses it or cannot be reached."""
+    content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    with path.open("rb") as file:
+        client.post(url, files={"file": (path.name, file, content_type)}).raise_for_status()
 
 
 def _issue_types(jira: Jira, base: str, c) -> list[str]:
