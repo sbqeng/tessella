@@ -14,10 +14,15 @@ permissions:
 jobs:
   pr_agent_job:
     runs-on: ubuntu-latest
-    if: ${{ github.event.sender.type != 'Bot' }}
+    # A comment starts a run with a write token and the Gemini key: only people with a role
+    # on the repository may start one, never any GitHub user who comments.
+    if: >-
+      github.event.sender.type != 'Bot' && (github.event_name == 'pull_request'
+      || contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association))
     steps:
       - name: Run PR-Agent
-        uses: qodo-ai/pr-agent@main
+        # Pinned to a commit (v0.51.0): a moving branch could change what runs with these secrets.
+        uses: The-PR-Agent/pr-agent@e34269a5faca6de7c5ef29b0a8eee417ee3019d0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GOOGLE_AI_STUDIO.GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}

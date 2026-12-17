@@ -37,11 +37,17 @@ _KINDS = (  # (pattern in the error, plain name), first match wins
 )
 
 
+# What untrusted text must not do in a comment: a cell border, HTML, a link or image, a mention.
+_INERT = (("|", "\\|"), ("<", "&lt;"), ("[", "\\["), ("]", "\\]"), ("@", "@\u200b"))
+
+
 def _one_line(text: str, limit: int = 160) -> str:
-    """Text squeezed onto one line and made safe for a Markdown table cell, cut at `limit`
-    characters."""
+    """Text squeezed onto one line and made inert, cut at `limit` characters. Test titles and
+    model text are untrusted: they must not break the table, add HTML, links or images, or
+    notify anyone with an @mention."""
     line = " ".join((text or "").split())
-    line = line.replace("|", "\\|").replace("<", "&lt;")  # inside a Markdown table cell
+    for raw, inert in _INERT:
+        line = line.replace(raw, inert)
     return line if len(line) <= limit else line[:limit - 1] + "…"
 
 

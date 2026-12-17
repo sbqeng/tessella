@@ -49,7 +49,7 @@ def prepare(image: str, max_px: int, box: tuple[int, int, int, int] | None = Non
     Without Pillow the original is sent as it is."""
     try:
         open_image = extras.pillow().open
-    except ImportError:
+    except extras.MissingExtra:
         return [image]
     src = open_image(image).convert("RGB")
     tag = hashlib.sha1(f"{image}|{max_px}|{box}".encode(), usedforsecurity=False).hexdigest()[:12]
@@ -121,7 +121,7 @@ def describe_region(case: Case, settings: Settings, spec: str, approver=None,
         return None
     try:
         open_image = extras.pillow().open
-    except ImportError:
+    except extras.MissingExtra:
         return None
 
     image = case.screenshots[-1]

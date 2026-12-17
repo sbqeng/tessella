@@ -4,13 +4,16 @@ Some work is nice to have: run history, duplicate search, a log server, a board 
 screenshot description. When such a step fails, Tessella carries on without its result
 instead of failing the triage or the CI build ("fail open"). This module is the one place
 that catches every error for that, so feature code stays free of catch-all try blocks and
-every such failure is logged the same way.
+every such failure is logged the same way. `noting_failure` is its one exception to failing
+open: it lets a record of the failure be written (a progress line, an eval log) and then raises
+the error unchanged.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import TypeVar
 
 log = logging.getLogger(__name__)
@@ -35,3 +38,14 @@ def contained(action: Callable[[], Result], when_failed: Callable[[Exception], R
         return action()
     except Exception as error:  # the one catch-all: see the module docstring
         return when_failed(error)
+
+
+@contextmanager
+def noting_failure(note: Callable[[Exception], None]) -> Iterator[None]:
+    """Run the block; if it raises anything, pass the error to `note` and raise it again. For a
+    record of what failed that must not change what fails."""
+    try:
+        yield
+    except Exception as error:  # the one catch-all: see the module docstring
+        note(error)
+        raise

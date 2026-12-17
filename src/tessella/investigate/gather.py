@@ -7,6 +7,7 @@ import logging
 import shutil
 from pathlib import Path
 
+from tessella import extras
 from tessella.config import Settings
 from tessella.investigate import git_diff, preflight
 from tessella.investigate.logs import log_evidence
@@ -55,7 +56,7 @@ def _visual_diff(case: Case) -> None:
         return
     try:
         _add(case, visual_evidence(case))
-    except ImportError:  # Pillow not installed: pip install tessella[vision]
+    except extras.MissingExtra:  # Pillow not installed: pip install tessella[vision]
         log.debug("no screenshot diff without the vision extra")
 
 

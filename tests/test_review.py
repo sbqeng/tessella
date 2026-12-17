@@ -253,6 +253,22 @@ def test_load_merges_and_moves_screenshots_here(tmp_path):
     assert path.read_bytes() == b"png" and path.is_relative_to(Path(s.storage.path).parent)
 
 
+def test_load_drops_image_paths_the_run_did_not_send(tmp_path):
+    """A downloaded run that names an image on this laptop (one it did not send) cannot get it
+    shown in the queue or uploaded with a ticket: the path is dropped on load."""
+    private = tmp_path / "private.png"
+    private.write_bytes(b"secret")
+    case = _case()
+    case.screenshots = [str(private)]
+    folder = tmp_path / "artifact"
+    folder.mkdir()
+    (folder / "tessella.sqlite").write_bytes(_database(tmp_path, case).read_bytes())
+    s = _settings(tmp_path)
+    store = Store(s.storage.path)
+    review.load(s, store, str(folder))
+    assert store.get_case("c1").screenshots == []
+
+
 def test_a_newer_run_updates_an_undecided_case_but_not_an_edited_one(tmp_path):
     """A newer CI run replaces the verdict of a failure nobody decided yet, but never overwrites a
     draft a reviewer edited; merging twice changes nothing."""

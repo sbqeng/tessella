@@ -18,6 +18,17 @@ jobs:
       - run: pip install -e ".[all,dev]"
       - run: pytest -q
 
+  # The code-quality rules (function size, complexity, nesting, narrow excepts, imports at the
+  # top, docstrings): the same check the pr-quality skill runs before every commit.
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -e ".[dev]"
+      - run: python .claude/skills/pr-quality/measure.py --all
+
   # Tessella on its own demo shop: a real local model
   # on this runner judges the failures, and the summary is posted on the pull request.
   demo-triage:

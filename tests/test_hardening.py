@@ -19,7 +19,7 @@ from tessella.memory.store import Store
 from tessella.models import Case, Category, Draft, DraftKind, Evidence, EvidenceKind, Origin
 from tessella.pipeline import triage
 from tessella.queue.app import answer_only_to_this_machine, create_app
-from tessella.safety import net, redact_image
+from tessella.safety import fail_open, net, redact_image
 from tessella.verdict import agent
 
 
@@ -293,3 +293,18 @@ def test_the_local_dashboard_answers_only_to_this_machine(tmp_path):
     assert TestClient(app, base_url="http://evil.example:8484").get("/").status_code == 400
     assert TestClient(app, base_url="http://127.0.0.1:8484").get("/").status_code == 200
     assert TestClient(app, base_url="http://localhost:8484").get("/").status_code == 200
+
+
+def test_fail_open_helpers_carry_on_or_raise_as_promised():
+    """`quietly` turns any error into the fallback, `contained` into the caller's result, and
+    `noting_failure` records the error but still raises it."""
+    def boom():
+        """A step that always fails."""
+        raise KeyError("x")
+
+    assert fail_open.quietly("step", boom, "fallback") == "fallback"
+    assert fail_open.contained(boom, lambda error: type(error).__name__) == "KeyError"
+    noted = []
+    with pytest.raises(KeyError), fail_open.noting_failure(noted.append):
+        boom()
+    assert [type(error) for error in noted] == [KeyError]

@@ -1,6 +1,7 @@
 """The CI comment, the email and the commands that send them."""
 
 import json
+import re
 import smtplib
 from datetime import datetime
 
@@ -38,6 +39,16 @@ def test_summary_has_marker_counts_and_one_row_per_cluster():
     assert "| test_login | 1 | Timeout, not judged | timeout | not filed |" in body
     assert "https://queue.lan" in body
     assert "No failures" in ci_comment.summary([])
+
+
+def test_comment_text_cannot_link_show_images_or_mention_anyone():
+    """A test title or model text written as Markdown (a link, an image, an @mention) is shown as
+    text: it renders no image or named link and notifies nobody."""
+    bug = _cases()[0]
+    bug.title = "test_x ![p](https://t.example/p.png) [click](https://e.example) @org/team"
+    body = ci_comment.summary([bug])
+    assert not re.search(r"(?<!\\)\]\(", body) and "@org" not in body
+    assert "\\[click\\]" in body and "@\u200borg/team" in body
 
 
 def test_detect_github_pull_request(tmp_path):

@@ -150,6 +150,44 @@ def test_page_escapes_untrusted_titles_and_never_expands_placeholders(tmp_path):
     assert "&lt;img src=x onerror=alert(1)&gt; {{cases}}" in page
 
 
+_HOSTILE = '<img src=x onerror=alert(1)>'
+
+
+def _hostile_case(sig: str, n: int, category: Category) -> Case:
+    """A failure whose every piece of text (title, message, stack, verdict, evidence, draft,
+    duplicate matches) is HTML that would run if a page printed it as it is."""
+    case = _case(sig, n, category=category)
+    text = {name: f"{name} {_HOSTILE}" for name in ("title", "message", "stack", "source", "reproduce")}
+    case = case.model_copy(update=text)
+    case.evidence = [Evidence(kind=EvidenceKind.log, summary=_HOSTILE, excerpt=_HOSTILE, ref=_HOSTILE)]
+    case.verdict = case.verdict.model_copy(update={name: _HOSTILE for name in (
+        "root_cause", "actual_result", "expected_result", "steps_to_reproduce", "environment",
+        "suggested_fix")})
+    case.draft = Draft(kind=DraftKind.ticket, **{name: _HOSTILE for name in (
+        "title", "body", "description", "steps_to_reproduce", "actual_result", "expected_result",
+        "environment", "root_cause", "suggested_fix", "patch")},
+        possible_duplicates=[_HOSTILE], jira_matches=[{"key": _HOSTILE, "url": _HOSTILE, "summary": _HOSTILE, "score": 0.9}])
+    return case
+
+
+def test_no_page_prints_failure_text_as_html(tmp_path):
+    """Every text a failure carries comes from test output or a model, so it is untrusted: the
+    saved report, the management view and the live dashboard show all of it as plain text, for a
+    failure of every category and for a rejected one."""
+    s = _settings(tmp_path)
+    store = Store(s.storage.path)
+    for n, category in enumerate(Category):
+        store.save_case(_hostile_case(f"h{n}", n, category))
+    rejected = _hostile_case("r", 99, Category.product_bug)
+    store.save_case(rejected)
+    store.record(rejected, Decision(action=Action.reject, reason=RejectReason.not_a_bug, by=_HOSTILE, at=NOW))
+    pages = [report.render(report.build(s, store, now=NOW)),
+             report.render(report.build(s, store, now=NOW), view="management"),
+             TestClient(create_app(s)).get("/").text]
+    assert all("<img src=x" not in page for page in pages)
+    assert "&lt;img src=x" in pages[0] and "&lt;img src=x" in pages[2]  # the text is there, as text
+
+
 def test_ticket_link_must_be_http(tmp_path):
     """A ticket link that is not http or https (such as `javascript:`) is never put on the page."""
     s = _settings(tmp_path)

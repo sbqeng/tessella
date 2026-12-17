@@ -7,7 +7,7 @@ from pathlib import Path
 
 import typer
 
-from tessella import __version__, config, mcp_server
+from tessella import __version__, config, extras, mcp_server
 from tessella import bundle as b
 from tessella.board import check as board_check
 from tessella.cli.common import CONFIG, app, console, local_models, print_checks, settings
@@ -33,8 +33,8 @@ def mcp(config_file: Path | None = CONFIG):
     nothing can be approved or filed through it. Needs `pip install tessella[mcp]`."""
     try:
         mcp_server.serve(config.load(config_file))
-    except ImportError:
-        console.print("[red]The MCP server needs the mcp extra:[/] pip install 'tessella[mcp]'")
+    except extras.MissingExtra as missing:
+        console.print(f"[red]{missing}[/]")
         raise typer.Exit(1)
 
 

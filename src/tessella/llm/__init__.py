@@ -39,6 +39,7 @@ from tessella.config import OLLAMA_PROVIDERS, ModelSettings, Settings
 from tessella.llm import local as local_llm
 from tessella.llm import reply_cache, thinking
 from tessella.safety import net
+from tessella.safety.fail_open import noting_failure
 
 
 class DataClass(StrEnum):
@@ -275,19 +276,19 @@ def _send_to_server(model: ModelSettings, request: local_llm.Chat, allow: list[s
     return response.choices[0].message.content or "", getattr(usage, "total_tokens", 0) or 0
 
 
+def _nothing_to_note(error: Exception) -> None:
+    """For a model call nobody is watching: its failure needs no progress line."""
+
+
 def _ask_model(model: ModelSettings, messages: list[dict], schema: dict | None = None,
                temperature: float = 0, allow: list[str] | None = None) -> tuple[str, int]:
     """One model call, with no policy check: `complete` does that first. Tests replace this
     function. With --show-thinking the model's thinking is printed as it arrives."""
     watch = thinking.watch(model)
     silent = _SilentThinking() if watch is None and eval_recorder.get() is not None else None
-    try:
+    with noting_failure(watch.fail if watch is not None else _nothing_to_note):
         text, tokens = _send_to_server(model, local_llm.Chat(messages, schema, temperature), allow,
                                        watch or silent)
-    except Exception as exc:
-        if watch is not None:
-            watch.fail(exc)
-        raise
     if watch is not None:
         watch.finish(text, tokens)
     if eval_recorder.get() is not None:
@@ -326,13 +327,16 @@ def _timed_call(settings: Settings, call: dict, temperature: float) -> tuple[str
     started = time.monotonic()
     role_token = thinking.role.set(call["role"])
     _last_reply.set(None)
-    try:
-        text, tokens = _ask_model(call["model"], call["messages"], schema=call["schema"],
-                                  temperature=temperature, allow=settings.network.allow)
-    except Exception as exc:
+
+    def record_failure(error: Exception) -> None:
+        """Tell the eval recorder the call failed, and why."""
         _record_for_eval(call, reply="", thinking="", tokens=0, cached=False,
-                         seconds=round(time.monotonic() - started, 2), error=f"{type(exc).__name__}: {exc}")
-        raise
+                         seconds=round(time.monotonic() - started, 2), error=f"{type(error).__name__}: {error}")
+
+    try:
+        with noting_failure(record_failure):
+            text, tokens = _ask_model(call["model"], call["messages"], schema=call["schema"],
+                                      temperature=temperature, allow=settings.network.allow)
     finally:
         thinking.role.reset(role_token)
         _add_model_time(started)

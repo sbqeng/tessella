@@ -106,11 +106,21 @@ _MARK_FILED_PENDING = ("UPDATE decisions SET pending = 0, board = ?, ticket_key 
 _MARK_FILED_UNFILED = ("UPDATE decisions SET pending = 0, board = ?, ticket_key = ?, ticket_url = ?, "
                        "linked_existing = ? WHERE case_id = ? AND signature = ? AND action = 'approve' "
                        "AND ticket_key IS NULL")
-_RECENT_ALL = ("SELECT c.payload, d.action, d.reason, d.by, d.at, d.board, d.ticket_key, d.ticket_url, d.pending "
-               "FROM decisions d JOIN cases c ON c.id = d.case_id ORDER BY d.id DESC LIMIT ?")
-_RECENT_CURRENT = ("SELECT c.payload, d.action, d.reason, d.by, d.at, d.board, d.ticket_key, d.ticket_url, d.pending "
-                   "FROM decisions d JOIN cases c ON c.id = d.case_id WHERE d.signature = c.signature "
-                   "ORDER BY d.id DESC LIMIT ?")
+# The columns a Decision is read from, in the order `_decision` takes them.
+_DECISION_COLUMNS = "action, reason, by, at, board, ticket_key, ticket_url, linked_existing, pending"
+_RECENT_ALL = (f"SELECT c.payload, {_DECISION_COLUMNS} FROM decisions JOIN cases c ON c.id = case_id "
+               "ORDER BY decisions.id DESC LIMIT ?")
+_RECENT_CURRENT = (f"SELECT c.payload, {_DECISION_COLUMNS} FROM decisions JOIN cases c ON c.id = case_id "
+                   "WHERE decisions.signature = c.signature ORDER BY decisions.id DESC LIMIT ?")
+
+
+def _decision(row: tuple) -> Decision:
+    """A Decision from the `_DECISION_COLUMNS` of one decisions row."""
+    action, reason, by, at, board, ticket_key, ticket_url, linked_existing, pending = row
+    return Decision(action=Action(action), reason=RejectReason(reason) if reason else None, by=by,
+                    at=datetime.fromisoformat(at), board=board, ticket_key=ticket_key,
+                    ticket_url=ticket_url, linked_existing=bool(linked_existing), pending=bool(pending))
+
 
 @dataclass
 class RunRecord:
@@ -324,23 +334,11 @@ class Store:
         """Most recent approve/reject for a signature. Deletes are not training signal."""
         with self._reading():
             row = self.db.execute(
-                "SELECT action, reason, by, at, board, ticket_key, ticket_url, pending FROM decisions "
+                f"SELECT {_DECISION_COLUMNS} FROM decisions "
                 "WHERE signature = ? AND action != 'delete' ORDER BY id DESC LIMIT 1",
                 (signature,),
             ).fetchone()
-        if not row:
-            return None
-        action, reason, by, at, board, ticket_key, ticket_url, pending = row
-        return Decision(
-            action=Action(action),
-            reason=RejectReason(reason) if reason else None,
-            by=by,
-            at=datetime.fromisoformat(at),
-            board=board,
-            ticket_key=ticket_key,
-            ticket_url=ticket_url,
-            pending=bool(pending),
-        )
+        return _decision(row) if row else None
 
     def forget(self, signature: str) -> None:
         """Drop all decisions for a signature, so it stops being recalled and re-enters the
@@ -413,21 +411,7 @@ class Store:
                 _RECENT_CURRENT if current else _RECENT_ALL,
                 (limit,),
             ).fetchall()
-        out = []
-        for payload, action, reason, by, at, board, ticket_key, ticket_url, pending in rows:
-            case = Case.model_validate_json(payload)
-            decision = Decision(
-                action=Action(action),
-                reason=RejectReason(reason) if reason else None,
-                by=by,
-                at=datetime.fromisoformat(at),
-                board=board,
-                ticket_key=ticket_key,
-                ticket_url=ticket_url,
-                pending=bool(pending),
-            )
-            out.append((case, decision))
-        return out
+        return [(Case.model_validate_json(row[0]), _decision(row[1:])) for row in rows]
 
     # -- run history and read-only views, used by `tessella report` ----------------------------
 
@@ -481,16 +465,9 @@ class Store:
         not decisions, so they are left out."""
         with self._reading():
             rows = self.db.execute(
-                "SELECT signature, action, reason, by, at, board, ticket_key, ticket_url, "
-                "linked_existing, pending FROM decisions WHERE action != 'delete' ORDER BY id"
+                f"SELECT signature, {_DECISION_COLUMNS} FROM decisions WHERE action != 'delete' ORDER BY id"
             ).fetchall()
-        return [
-            (sig, Decision(action=Action(action), reason=RejectReason(reason) if reason else None,
-                           by=by, at=datetime.fromisoformat(at), board=board,
-                           ticket_key=ticket_key, ticket_url=ticket_url,
-                           linked_existing=bool(linked), pending=bool(pending)))
-            for sig, action, reason, by, at, board, ticket_key, ticket_url, linked, pending in rows
-        ]
+        return [(row[0], _decision(row[1:])) for row in rows]
 
     # -- measurements behind "time saved" -------------------------------------------------------
 
