@@ -28,7 +28,7 @@ ocr = ["pillow>=10.0", "pytesseract>=0.3.10"]  # screenshot redaction; also need
 mcp = ["mcp>=1.2"]  # `tessella mcp`: cases and evidence for coding assistants
 all = ["tessella[llm,queue,html,vectors,vision,mcp]"]
 # The tests import the dashboard (queue) and Pillow (vision) like any other dependency.
-dev = ["tessella[queue,vision]", "pytest>=8.2", "respx>=0.21", "ruff>=0.5"]
+dev = ["tessella[queue,vision]", "pytest>=8.2", "respx>=0.21", "ruff>=0.5", "coverage>=7", "bandit>=1.7", "pip-audit>=2.7"]
 
 [project.scripts]
 tessella = "tessella.cli:main"

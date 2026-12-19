@@ -248,6 +248,10 @@ preferences. Before committing or opening/updating a pull request, run the `pr-q
   - complexity (branches and loops) at most 8, nesting at most 3 blocks deep;
   - **no loop inside another loop in one function**: the inner loop becomes a named function
     (or a comprehension) that says what it finds;
+  - **no if/elif chain of three or more branches that compare one thing with fixed values**: a
+    lookup table (a dict of name to function) replaces it (`measure.py` reports it as CHAIN);
+  - **no `except` that only passes**: say why with `contextlib.suppress(<the error>)`, or handle it
+    (SILENT);
   - early returns instead of nested `if`s; no clever one-liners where two plain lines read better.
 - **Errors: one try, narrow, specific.** At most one `try` per function, around only the call that
   can fail, catching only the errors that call can raise (`OSError`, `httpx.HTTPError`,
@@ -284,3 +288,21 @@ preferences. Before committing or opening/updating a pull request, run the `pr-q
 - Secrets never go in `tessella.yaml` — only the name of an env var to read
   (`jira.token_env`, `github.token_env`). See the `token` properties in `config.py`.
 - Run `venv/bin/pytest` before calling a change done.
+
+## Skills (`.claude/skills/`)
+
+Each skill is a checklist, with a script where a check can be mechanical. Run the ones that match
+the work, in this order of habit:
+
+| When | Skill |
+|---|---|
+| Changing code | `schema-change`, `ticket-field`, `new-integration`, `deps-update`, `planned-markers`, `config-hands-off` |
+| Before every commit | `pr-quality` (scale and `measure.py`), `plain-english-review`, `coverage-sweep` |
+| Before every push | `pre-push` (runs the tests, quality, `security-gate`, bandit, pip-audit and the guard rails) |
+| Reviewing a PR | `pr-self-review`, with `security-audit` for a deep security review |
+| After a change to a product flow | `demo-cycle`, `ticket-draft-check`, `jira-dedup-check`, `ci-flow-check`, `dashboard-check`, `eval-check` |
+| Now and then | `architecture-map`, `readme-and-assets` |
+
+`security-gate` follows the OWASP Top 10:2025. The measured rules live in
+`.claude/skills/pr-quality/measure.py`; CI runs it (the `quality` job), and Claude reviews every
+pull request (`code-review.yml`) against this file.
