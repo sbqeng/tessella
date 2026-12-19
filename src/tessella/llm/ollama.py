@@ -61,7 +61,7 @@ def binary_available(start: str | Path = ".") -> bool:
 def is_up(port: int) -> bool:
     """Does an Ollama server answer on this port?"""
     try:
-        httpx.get(f"http://127.0.0.1:{port}/api/tags", timeout=0.5)
+        httpx.get(f"http://127.0.0.1:{port}/api/tags", timeout=0.5)  # gate: ok - this machine
     except httpx.HTTPError:
         return False
     return True

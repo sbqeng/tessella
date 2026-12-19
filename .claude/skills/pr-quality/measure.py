@@ -73,12 +73,65 @@ def ruff_findings(files: list[str]) -> list[str]:
     return found
 
 
+def _caught_names(handler: ast.ExceptHandler) -> list[str]:
+    """The names of the errors an except clause catches ([] for a bare `except:`)."""
+    caught = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
+    return [getattr(node, "id", "") for node in caught if node is not None]
+
+
 def _is_catch_all(handler: ast.ExceptHandler) -> bool:
-    """Does this except clause catch everything (bare, Exception or BaseException) and keep it?
-    A clause that cleans up and raises the error again swallows nothing, so it is allowed."""
-    catches_all = handler.type is None or getattr(handler.type, "id", "") in ("Exception", "BaseException")
+    """Does this except clause catch everything (bare, or naming Exception or BaseException, alone
+    or in a tuple) and keep it? A clause that cleans up and raises the error again swallows
+    nothing, so it is allowed."""
+    names = _caught_names(handler)
+    catches_all = not names or "Exception" in names or "BaseException" in names
     reraises = isinstance(handler.body[-1], ast.Raise) and handler.body[-1].exc is None
     return catches_all and not reraises
+
+
+def _is_silent(handler: ast.ExceptHandler) -> bool:
+    """Does this except clause do nothing with the error (a lone `pass`)? Say why it is safe to
+    ignore with contextlib.suppress(<the error>), or handle it."""
+    return len(handler.body) == 1 and isinstance(handler.body[0], ast.Pass)
+
+
+def _compared_name(branch: ast.If) -> str | None:
+    """What this branch's test compares with fixed values (`kind` in `kind == "a"` or
+    `kind in ("a", "b")`), or None when the test is anything else."""
+    test = branch.test
+    if not (isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], (ast.Eq, ast.In))):
+        return None
+    fixed = test.comparators[0]
+    values = fixed.elts if isinstance(fixed, (ast.Tuple, ast.List, ast.Set)) else [fixed]
+    if all(isinstance(value, (ast.Constant, ast.Attribute)) for value in values):
+        return ast.unparse(test.left)
+    return None
+
+
+def _chain_from(head: ast.If) -> list[ast.If]:
+    """The branches of an if/elif chain, starting at its first `if`."""
+    branches = [head]
+    while len(branches[-1].orelse) == 1 and isinstance(branches[-1].orelse[0], ast.If):
+        branches.append(branches[-1].orelse[0])
+    return branches
+
+
+def _lookup_chain_findings(path: str, tree: ast.AST) -> list[str]:
+    """If/elif chains of three or more branches that all compare one thing with fixed values: a
+    lookup table (a dict of name to function or value) reads better and grows without editing
+    the chain."""
+    inner = {id(branch) for node in ast.walk(tree) if isinstance(node, ast.If)
+             for branch in _chain_from(node)[1:]}
+    out = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.If) or id(node) in inner:
+            continue
+        branches = _chain_from(node)
+        compared = {_compared_name(branch) for branch in branches}
+        if len(branches) >= 3 and len(compared) == 1 and None not in compared:
+            out.append(f"{path}:{node.lineno}  CHAIN  {len(branches)} branches compare "
+                       f"`{compared.pop()}` with fixed values; use a lookup table")
+    return out
 
 
 def _is_late_import(call: ast.Call) -> bool:
@@ -116,7 +169,8 @@ def _function_findings(path: str, function: ast.FunctionDef | ast.AsyncFunctionD
 
 
 def shape_findings(path: str) -> list[str]:
-    """Docstrings, loops in loops, try blocks, catch-alls and long functions in one file."""
+    """Docstrings, loops in loops, try blocks, catch-alls, silent excepts, if/elif chains that
+    should be tables, hidden imports and long functions in one file."""
     tree = ast.parse(Path(path).read_text())
     out = [] if ast.get_docstring(tree) else [f"{path}:1  DOC  module has no docstring"]
     for node in ast.walk(tree):
@@ -132,7 +186,10 @@ def shape_findings(path: str) -> list[str]:
         if isinstance(node, ast.ExceptHandler) and _is_catch_all(node) and path != CATCH_ALL_HOME:
             out.append(f"{path}:{node.lineno}  CATCH  catch-all except; use safety.fail_open "
                        "or catch the errors that can happen")
-    return out
+        if isinstance(node, ast.ExceptHandler) and _is_silent(node):
+            out.append(f"{path}:{node.lineno}  SILENT  except that only passes; use "
+                       "contextlib.suppress(<the error>) or handle it")
+    return out + _lookup_chain_findings(path, tree)
 
 
 def main() -> int:

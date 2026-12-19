@@ -35,7 +35,9 @@ What it reports (the limits are CLAUDE.md's "Code quality" section):
 | DOC | a module, class or function (tests included) with no docstring |
 | LOOP | a loop inside another loop in one function |
 | TRY | more than one try block in a function |
-| CATCH | a catch-all `except Exception` outside `safety/fail_open.py` |
+| CATCH | a catch-all `except` (bare, `Exception` or `BaseException`, alone or in a tuple) outside `safety/fail_open.py` |
+| SILENT | an `except` whose whole body is `pass`: use `contextlib.suppress(<the error>)`, or handle it |
+| CHAIN | an if/elif chain of three or more branches that all compare one thing with fixed values: use a lookup table (a dict of name to function) |
 | LONG | a function over 40 lines |
 | C901, PLR1702 | complexity over 8, nesting over 3 blocks |
 | PLR0911/0912/0913/0915 | too many returns, branches, parameters (5) or statements (30) |
@@ -57,7 +59,7 @@ finding with `file:line`, what is wrong, and the fix.
 | Criterion | 2 = good | Look for |
 |---|---|---|
 | **Single responsibility (S of SOLID)** | Each new or changed function, class and module has one job | A function that parses, decides and prints; a module gaining an unrelated feature; a class with flags that switch its behaviour |
-| **Open/closed and dependencies (O, I, D)** | New behaviour plugs into existing seams; collaborators passed in | New `if kind == ...` chains where a registry exists (`READER`, `ORACLES`, model roles); reaching into another module's `_private` names; hard-wired globals that tests must patch |
+| **Open/closed and dependencies (O, I, D)** | New behaviour plugs into existing seams; collaborators passed in | New `if kind == ...` / `elif` chains that pick an action by name (`measure.py` flags three or more branches as CHAIN; a table also lets a new kind plug in) and anywhere a registry exists (`READER`, `ORACLES`, model roles); reaching into another module's `_private` names; hard-wired globals that tests must patch |
 | **DRY** | No logic or literal repeated; existing helpers reused | Copy-pasted blocks with small edits; a new helper that duplicates one already in the codebase (grep for it); the same string, path or number in several places |
 | **YAGNI** | Only what the task needs | Parameters, options, config keys or branches nothing uses yet; abstractions with one caller "for later"; dead or commented-out code; leftovers the change made unused |
 | **KISS and structure** | Short, flat code; one narrow try; imports at the top | Functions over 40 lines, over 5 parameters, complexity over 8 or nested over 3 deep; a loop inside a loop; more than one try, a try around more than the call that fails, a catch-all instead of the errors that can happen or `safety.fail_open`; clever one-liners; imports inside functions (optional extras load through `tessella.extras`); hidden state |

@@ -260,7 +260,7 @@ def _free_port() -> int:
 def _answers(url: str) -> bool:
     """Does anything answer at this address?"""
     try:
-        httpx.get(url, timeout=1)
+        httpx.get(url, timeout=1)  # gate: ok - polls the app under test on this machine
     except httpx.HTTPError:
         return False
     return True
@@ -301,7 +301,7 @@ def _app(settings: Settings, copy: Path):
     port = _free_port()
     url = f"http://127.0.0.1:{port}"
     with tempfile.TemporaryFile(mode="w+") as errors:  # why it died, if it does
-        # A shell on purpose: this runs the user's own fix.app_command from their config.
+        # A shell on purpose (gate: ok): this runs the user's own fix.app_command from their config.
         process = subprocess.Popen(fix.app_command.format(port=port), shell=True, cwd=copy,  # nosec B602
                                    stdout=subprocess.DEVNULL, stderr=errors, start_new_session=True)
         try:
@@ -319,7 +319,7 @@ def _suite(settings: Settings, cwd: Path, env: dict) -> set[str] | None:
     if not settings.fix.suite_command:
         return None
     try:
-        # A shell on purpose: this runs the user's own fix.suite_command from their config.
+        # A shell on purpose (gate: ok): this runs the user's own fix.suite_command from their config.
         proc = subprocess.run(settings.fix.suite_command, shell=True, cwd=cwd, env=env,  # nosec B602
                               capture_output=True, text=True, timeout=1800, check=False)
     except (OSError, subprocess.TimeoutExpired):
