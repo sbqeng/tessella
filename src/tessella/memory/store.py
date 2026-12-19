@@ -108,10 +108,16 @@ _MARK_FILED_UNFILED = ("UPDATE decisions SET pending = 0, board = ?, ticket_key 
                        "AND ticket_key IS NULL")
 # The columns a Decision is read from, in the order `_decision` takes them.
 _DECISION_COLUMNS = "action, reason, by, at, board, ticket_key, ticket_url, linked_existing, pending"
-_RECENT_ALL = (f"SELECT c.payload, {_DECISION_COLUMNS} FROM decisions JOIN cases c ON c.id = case_id "
+# The statements below are built from our own constant column list, never from input, which is
+# why bandit's SQL-building warning (B608) is waved through on each.
+_RECENT_ALL = (f"SELECT c.payload, {_DECISION_COLUMNS} FROM decisions JOIN cases c ON c.id = case_id "  # nosec B608
                "ORDER BY decisions.id DESC LIMIT ?")
-_RECENT_CURRENT = (f"SELECT c.payload, {_DECISION_COLUMNS} FROM decisions JOIN cases c ON c.id = case_id "
+_RECENT_CURRENT = (f"SELECT c.payload, {_DECISION_COLUMNS} FROM decisions JOIN cases c ON c.id = case_id "  # nosec B608
                    "WHERE decisions.signature = c.signature ORDER BY decisions.id DESC LIMIT ?")
+_LAST_DECISION = (f"SELECT {_DECISION_COLUMNS} FROM decisions "  # nosec B608
+                  "WHERE signature = ? AND action != 'delete' ORDER BY id DESC LIMIT 1")
+_ALL_DECISIONS = (f"SELECT signature, {_DECISION_COLUMNS} FROM decisions "  # nosec B608
+                  "WHERE action != 'delete' ORDER BY id")
 
 
 def _decision(row: tuple) -> Decision:
@@ -230,6 +236,7 @@ class Store:
     def _missing_columns(self, reference: sqlite3.Connection, table: str) -> list[tuple[str, str]]:
         """The columns `reference` (built from _SCHEMA) has in `table` and this database lacks,
         each with its declaration for ADD COLUMN."""
+        # gate: ok - `table` is one of our own table names, never user input
         have = {row[1] for row in self.db.execute(f"PRAGMA table_info({table})")}
         missing = []
         for _cid, name, column_type, not_null, default, primary_key in reference.execute(
@@ -333,11 +340,7 @@ class Store:
     def last_decision(self, signature: str) -> Decision | None:
         """Most recent approve/reject for a signature. Deletes are not training signal."""
         with self._reading():
-            row = self.db.execute(
-                f"SELECT {_DECISION_COLUMNS} FROM decisions "
-                "WHERE signature = ? AND action != 'delete' ORDER BY id DESC LIMIT 1",
-                (signature,),
-            ).fetchone()
+            row = self.db.execute(_LAST_DECISION, (signature,)).fetchone()
         return _decision(row) if row else None
 
     def forget(self, signature: str) -> None:
@@ -464,9 +467,7 @@ class Store:
         """Every approve/reject/edit as (signature, decision), oldest first. Deletes are
         not decisions, so they are left out."""
         with self._reading():
-            rows = self.db.execute(
-                f"SELECT signature, {_DECISION_COLUMNS} FROM decisions WHERE action != 'delete' ORDER BY id"
-            ).fetchall()
+            rows = self.db.execute(_ALL_DECISIONS).fetchall()
         return [(row[0], _decision(row[1:])) for row in rows]
 
     # -- measurements behind "time saved" -------------------------------------------------------
