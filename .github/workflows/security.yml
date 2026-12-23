@@ -22,8 +22,11 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install pip-audit
-      # requirements.lock pins every dependency of the image by hash.
-      - run: pip-audit --disable-pip --no-deps -r requirements.lock
+      # requirements.lock pins every dependency of the image by hash, so no --no-deps is needed.
+      # CVE-2026-137940 (Pillow 13.0.0, ImageMath divide by -1 crashes the process) has no fixed
+      # release yet and Tessella never calls ImageMath. Remove the --ignore-vuln once Pillow
+      # publishes a fix and the lock is regenerated.
+      - run: pip-audit --disable-pip -r requirements.lock --ignore-vuln CVE-2026-137940
 
   code:
     name: Code scan

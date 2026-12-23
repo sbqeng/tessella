@@ -16,6 +16,7 @@ import hashlib
 import shutil
 from pathlib import Path
 
+from tessella import extras
 from tessella.models import Case, Evidence, EvidenceKind
 
 BASELINE_DIR = Path(".tessella/baselines")
@@ -23,15 +24,18 @@ DIFF_DIR = Path(".tessella/diffs")
 
 
 def _key(test_title: str) -> str:
+    """The file name a test's baseline is stored under: a hash of its title."""
     return hashlib.sha1(test_title.encode(), usedforsecurity=False).hexdigest()[:16]
 
 
 def baseline_for(test_title: str, folder: Path = BASELINE_DIR) -> Path | None:
+    """The saved green-run screenshot of this test, if there is one."""
     path = folder / f"{_key(test_title)}.png"
     return path if path.is_file() else None
 
 
 def save_baseline(test_title: str, image: str | Path, folder: Path = BASELINE_DIR) -> Path:
+    """Keep a screenshot from a green run as this test's baseline. Returns where it was saved."""
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / f"{_key(test_title)}.png"
     shutil.copyfile(image, target)
@@ -41,16 +45,16 @@ def save_baseline(test_title: str, image: str | Path, folder: Path = BASELINE_DI
 def diff(failed: str | Path, baseline: str | Path, out_dir: Path = DIFF_DIR,
          threshold: int = 32) -> Evidence:
     """Pixel difference between two screenshots, as Evidence with an outlined image."""
-    from PIL import Image, ImageChops, ImageDraw
+    open_image = extras.pillow().open
 
-    a = Image.open(failed).convert("RGB")
-    b = Image.open(baseline).convert("RGB")
+    a = open_image(failed).convert("RGB")
+    b = open_image(baseline).convert("RGB")
     size_note = ""
     if a.size != b.size:
         size_note = f" (screen size changed from {b.size[0]}x{b.size[1]} to {a.size[0]}x{a.size[1]})"
         b = b.resize(a.size)
 
-    mask = ImageChops.difference(a, b).convert("L").point(lambda v: 255 if v > threshold else 0)
+    mask = extras.pillow("ImageChops").difference(a, b).convert("L").point(lambda v: 255 if v > threshold else 0)
     changed = mask.histogram()[255]
     share = changed / (a.size[0] * a.size[1])
     box = mask.getbbox()
@@ -63,7 +67,7 @@ def diff(failed: str | Path, baseline: str | Path, out_dir: Path = DIFF_DIR,
 
     out_dir.mkdir(parents=True, exist_ok=True)
     marked = a.copy()
-    ImageDraw.Draw(marked).rectangle(box, outline=(220, 38, 38), width=4)
+    extras.pillow("ImageDraw").Draw(marked).rectangle(box, outline=(220, 38, 38), width=4)
     out = out_dir / f"{Path(failed).stem}-diff.png"
     marked.save(out)
     x0, y0, x1, y1 = box

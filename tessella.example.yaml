@@ -39,7 +39,7 @@ models:
   #   provider: anthropic
   #   name: claude-sonnet-5-5
   #   base_url: null
-  #   approve_each_call: true   # ask before every cloud call
+  #   approve_each_call: true   # PLANNED: no prompt exists yet, so such calls are refused
   #                             # also add "api.anthropic.com" to network.allow
 
 # What may be sent to a CLOUD model (local models see everything).

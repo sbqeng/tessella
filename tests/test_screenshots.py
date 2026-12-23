@@ -1,14 +1,17 @@
+"""Screenshots: kept with the case, redacted before they leave the machine."""
+
 import base64
 import io
 import json
 import zipfile
 
-import pytest
+from PIL import Image
 
 from tessella.collect.allure import READER as ALLURE
 from tessella.collect.playwright_html import READER as PLAYWRIGHT
 from tessella.collect.pytest_html import READER as PYTEST_HTML
 from tessella.draft.ticket import ticket
+from tessella.investigate.visual import diff
 from tessella.models import Case, Category, Evidence, EvidenceKind, Origin, Verdict
 
 PNG_1PX = base64.b64decode(
@@ -17,6 +20,8 @@ PNG_1PX = base64.b64decode(
 
 
 def test_allure_finds_screenshots_in_nested_steps(tmp_path):
+    """Screenshots attached inside Allure test steps are found; other attachments such as logs are
+    not."""
     (tmp_path / "data" / "attachments").mkdir(parents=True)
     (tmp_path / "data" / "attachments" / "shot.png").write_bytes(PNG_1PX)
     tc = tmp_path / "data" / "test-cases"
@@ -33,6 +38,7 @@ def test_allure_finds_screenshots_in_nested_steps(tmp_path):
 
 
 def test_playwright_html_report_screenshots(tmp_path):
+    """Screenshots in a Playwright HTML report (its data embedded as a zip in the page) are found."""
     (tmp_path / "data").mkdir()
     (tmp_path / "data" / "abc.png").write_bytes(PNG_1PX)
     buf = io.BytesIO()
@@ -52,6 +58,7 @@ def test_playwright_html_report_screenshots(tmp_path):
 
 
 def test_pytest_html_embedded_screenshot_is_written_out(tmp_path, monkeypatch):
+    """A screenshot embedded in a pytest-html report is written out as a file the failure points to."""
     monkeypatch.chdir(tmp_path)
     blob = {"tests": {"tests/test_ui.py::test_pay": [{
         "result": "Failed", "log": "E   AssertionError: not paid",
@@ -66,9 +73,8 @@ def test_pytest_html_embedded_screenshot_is_written_out(tmp_path, monkeypatch):
 
 
 def test_visual_diff_finds_the_changed_region(tmp_path):
-    Image = pytest.importorskip("PIL.Image")
-    from tessella.investigate.visual import diff
-
+    """The visual diff finds where two screenshots differ and saves an image with that region
+    outlined; identical screenshots are reported as not visual."""
     green = tmp_path / "green.png"
     red = tmp_path / "red.png"
     Image.new("RGB", (200, 100), "white").save(green)
@@ -86,6 +92,7 @@ def test_visual_diff_finds_the_changed_region(tmp_path):
 
 
 def test_ticket_lists_screenshots():
+    """A ticket draft lists the failure's screenshots and the diff image."""
     case = Case(id="c", origin=Origin.test_failure, title="t", message="boom",
                 screenshots=["shots/fail.png"],
                 evidence=[Evidence(kind=EvidenceKind.visual_diff, summary="3% changed",

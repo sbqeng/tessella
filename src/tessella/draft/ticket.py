@@ -23,36 +23,44 @@ def _environment(case: Case) -> str:
     bits.append("UI test" if is_ui else "API/service test")
     if browser:
         bits.append(f"browser: {browser.group(1)}")
-    if any(e.kind == "trace" for e in case.evidence):
-        bits.append("Playwright trace captured")
     if case.source:
         bits.append(f"report: {case.source}")
     return "; ".join(bits)
 
 
+def _steps(case: Case, verdict, flaky: bool) -> str:
+    """Steps to reproduce: the recorded flow's requests, else the request a finding names,
+    else (for a flaky test) how to see it flake, else the model's steps, else "Not available"."""
+    if case.flow and case.flow.steps:
+        return "\n".join(f"{s.index + 1}. {s.method} {s.url} -> {s.status}" for s in case.flow.steps)
+    if case.reproduce:
+        return f"Send this request:\n```\n{case.reproduce}\n```"
+    if flaky and not verdict.steps_to_reproduce:
+        return (f"1. Run this test several times: {case.test_id or case.title}\n"
+                "2. Compare a passing run with a failing run.")
+    return verdict.steps_to_reproduce or "Not available — see evidence below."
+
+
+def _images(case: Case, cited: list) -> list[str]:
+    """The failure screenshot and the images of cited evidence. They stay local paths in the
+    draft; the dashboard shows them, and they are redacted before a ticket is filed."""
+    images = [case.screenshots[-1]] if case.screenshots else []
+    return images + [e.image for e in cited if e.image and e.image not in images]
+
+
 def ticket(case: Case, duplicates: list[str] | None = None) -> Draft:
+    """The bug ticket draft for a judged case, with every required field filled (see CLAUDE.md),
+    and its rendered body."""
     if case.verdict is None:
         raise ValueError("a ticket needs a verdict")
     v = case.verdict
-    cited = [case.evidence[i] for i in v.evidence_used]
+    cited = case.cited_evidence()
 
     flaky = v.category == Category.flaky
     description = f"{case.title} failed: {v.actual_result or case.message}"
     root_cause = v.root_cause
 
-    steps_to_reproduce = ""
-    if case.flow and case.flow.steps:
-        steps_to_reproduce = "\n".join(
-            f"{s.index + 1}. {s.method} {s.url} -> {s.status}" for s in case.flow.steps
-        )
-    if not steps_to_reproduce and case.reproduce:
-        steps_to_reproduce = f"Send this request:\n```\n{case.reproduce}\n```"
-    if flaky and not v.steps_to_reproduce:
-        steps_to_reproduce = steps_to_reproduce or (
-            f"1. Run this test several times: {case.test_id or case.title}\n"
-            "2. Compare a passing run with a failing run.")
-    steps_to_reproduce = steps_to_reproduce or v.steps_to_reproduce or "Not available — see evidence below."
-
+    steps_to_reproduce = _steps(case, v, flaky)
     actual_result = v.actual_result or (f"{case.message} ({v.root_cause})" if flaky else case.message)
     expected_result = v.expected_result or ("The test passes on every run." if flaky
                                             else "Not determined by the model.")
@@ -61,10 +69,6 @@ def ticket(case: Case, duplicates: list[str] | None = None) -> Draft:
         "Find what differs between passing and failing runs (timing, shared data, test order), "
         "then make the test wait for it or isolate it." if flaky else "Not determined by the model.")
 
-    # Screenshots stay local paths in the draft; the review queue shows them. Attaching them
-    # to Jira is a separate, policy-controlled step (TODO v1: redaction before upload).
-    images = [case.screenshots[-1]] if case.screenshots else []
-    images += [e.image for e in cited if e.image and e.image not in images]
     draft = Draft(
         kind=DraftKind.ticket,
         title=f"[{'flaky' if flaky else case.origin}] {case.message[:90] or case.title}",
@@ -76,7 +80,7 @@ def ticket(case: Case, duplicates: list[str] | None = None) -> Draft:
         environment=environment,
         root_cause=root_cause,
         suggested_fix=suggested_fix,
-        images=images,
+        images=_images(case, cited),
         signature=case.signature,
         severity=case.severity,
         possible_duplicates=duplicates or [],
@@ -107,7 +111,7 @@ def render(case: Case, draft: Draft) -> str:
     v = case.verdict
     if v is None:
         raise ValueError("a ticket needs a verdict")
-    cited = [case.evidence[i] for i in v.evidence_used]
+    cited = case.cited_evidence()
     evidence = "\n\n".join(f"**{e.kind}** — {e.summary}\n```\n{e.excerpt[:1500]}\n```" for e in cited)
     shots = "\n".join(f"- {p}" for p in draft.images)
     who = "edited and approved" if draft.edited_by else "approved"

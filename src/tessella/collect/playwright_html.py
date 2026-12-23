@@ -18,7 +18,7 @@ from pathlib import Path
 
 from tessella.collect import attachments
 from tessella.models import Case, Evidence, EvidenceKind, Origin
-from tessella.redact import redact_text
+from tessella.safety.redact import redact_text
 
 _B64 = re.compile(r"playwrightReportBase64\s*=\s*['\"]data:application/zip;base64,([A-Za-z0-9+/=]+)")
 
@@ -30,17 +30,22 @@ def _location(test: dict) -> str:
 
 
 class PlaywrightHtmlReader:
+    """Reads a Playwright HTML report into Cases, one per failed test."""
+
     name = "playwright_html"
 
     def _index(self, path: Path) -> Path | None:
+        """The report's index.html, given the report folder or the file itself."""
         index = path / "index.html" if path.is_dir() else path
         return index if index.is_file() and index.suffix == ".html" else None
 
     def can_read(self, path: Path) -> bool:
+        """Is this path a Playwright HTML report?"""
         index = self._index(path)
         return bool(index and "playwrightReportBase64" in index.read_text(errors="ignore"))
 
     def read(self, path: Path, redact_keys: list[str]) -> list[Case]:
+        """One Case per failed or broken test, with the values of `redact_keys` masked."""
         index = self._index(path)
         if index is None:
             raise ValueError(f"{path}: no Playwright report index found")
@@ -50,26 +55,24 @@ class PlaywrightHtmlReader:
         archive = zipfile.ZipFile(io.BytesIO(base64.b64decode(m.group(1))))
         cases: list[Case] = []
         for name in archive.namelist():
-            if not name.endswith(".json") or name == "report.json":
-                continue
-            data = json.loads(archive.read(name))
-            for test in data.get("tests", []):
-                cases.extend(self._failed(test, index, redact_keys))
+            if name.endswith(".json") and name != "report.json":  # one file per spec file
+                tests = json.loads(archive.read(name)).get("tests", [])
+                cases += [case for test in tests for case in self._failed(test, index, redact_keys)]
         return cases
 
     def _failed(self, test: dict, index: Path, redact_keys: list[str]) -> list[Case]:
+        """Cases for one test of the report, if it failed (unexpected) or was flaky."""
         if test.get("outcome") not in ("unexpected", "flaky"):
             return []
         title = " > ".join(test.get("path", []) + [test.get("title", "")]).strip(" >")
-        errors: list[str] = []
-        shots: list[Path] = []
-        for result in test.get("results", []):
-            for err in result.get("errors", []):
-                errors.append(err if isinstance(err, str) else json.dumps(err))
-            # Attachment paths are relative to the report folder, e.g. data/<sha1>.png
-            for att in result.get("attachments", []):
-                if att.get("path") and attachments.is_image(att.get("contentType"), att["path"]):
-                    shots.append(index.parent / att["path"])
+        results = test.get("results", [])
+        errors = [error if isinstance(error, str) else json.dumps(error)
+                  for result in results for error in result.get("errors", [])]
+        # Attachment paths are relative to the report folder, e.g. data/<sha1>.png
+        shots = [index.parent / attachment["path"]
+                 for result in results for attachment in result.get("attachments", [])
+                 if attachment.get("path") and attachments.is_image(attachment.get("contentType"),
+                                                                     attachment["path"])]
         text = redact_text("\n".join(errors), redact_keys)
         first = text.splitlines()[0] if text else ""
         return [

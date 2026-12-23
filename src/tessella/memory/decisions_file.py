@@ -6,6 +6,7 @@ every triage reads it, and what a store already decided for a failure stands."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 from pathlib import Path
 
@@ -17,11 +18,13 @@ ENABLED = True  # tests turn this off (conftest), so they never write into the r
 
 
 def _path(settings: Settings) -> Path | None:
+    """Where the decisions file lives (in the repository), or None when it is turned off."""
     name = settings.storage.decisions_file
     return Path(settings.inputs.repo) / name if name and ENABLED else None
 
 
 def _read(path: Path) -> list[dict]:
+    """The decisions in the file, skipping lines that are damaged or are merge-conflict markers."""
     entries = []
     for line in path.read_text(encoding="utf-8").splitlines():
         try:
@@ -43,11 +46,14 @@ FOLDER = "tessella-decisions"  # one small file per decision, made from the draf
 
 
 def folder(settings: Settings) -> Path | None:
+    """The folder of one-file decisions made on GitHub from the drafts page, next to the
+    decisions file."""
     path = _path(settings)
     return path.parent / FOLDER if path is not None else None
 
 
 def _read_folder(where: Path) -> list[dict]:
+    """The decisions in that folder, one JSON file each, skipping damaged ones."""
     entries = []
     for f in sorted(where.glob("*.json")):
         try:
@@ -85,12 +91,10 @@ def save(settings: Settings, case: Case, decision: Decision) -> None:
             entry[name] = str(value)
     if decision.pending:
         entry["pending"] = True
-    try:
+    with contextlib.suppress(OSError):  # a file that cannot be written never stops a decision
         kept = [e for e in (_read(path) if path.is_file() else [])
                 if (e["case_id"], e["signature"]) != (case.id, case.signature)]
         _write(path, [*kept, entry])
-    except OSError:
-        pass
 
 
 def remove(settings: Settings, signature: str) -> None:
@@ -98,13 +102,16 @@ def remove(settings: Settings, signature: str) -> None:
     path = _path(settings)
     if path is None:
         return
-    try:
+    with contextlib.suppress(OSError):  # a file that cannot be changed keeps the decision
         if path.is_file():
             _write(path, [e for e in _read(path) if e["signature"] != signature])
-        where = folder(settings)
-        if where is not None and where.is_dir():
-            for f in where.glob("*.json"):
-                if signature in f.read_text(encoding="utf-8"):
-                    f.unlink()
-    except OSError:
-        pass
+        _drop_decision_files(folder(settings), signature)
+
+
+def _drop_decision_files(where: Path | None, signature: str) -> None:
+    """Delete the one-file decisions (made from the drafts page) about this failure."""
+    if where is None or not where.is_dir():
+        return
+    for decision_file in where.glob("*.json"):
+        if signature in decision_file.read_text(encoding="utf-8"):
+            decision_file.unlink()

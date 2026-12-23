@@ -12,7 +12,7 @@ from pathlib import Path
 
 from tessella.collect import attachments
 from tessella.models import Case, Evidence, EvidenceKind, Origin
-from tessella.redact import redact_text
+from tessella.safety.redact import redact_text
 
 _FAILED = {"failed", "broken"}
 
@@ -39,20 +39,37 @@ def _pytest_node_id(data: dict) -> str:
     return "::".join([module.replace(".", "/") + ".py", *klass, name])
 
 
+def test_title(data: dict, fallback: str = "") -> str:
+    """The test's full name, with its parameters when it is one of several parametrized runs.
+    Allure's fullName leaves them out (they are only in `name`, as `test[chromium-hilo]`), so
+    without them every run of the test would share one title and one case id, and each failing
+    run would overwrite the one before."""
+    name, full = data.get("name") or "", data.get("fullName") or ""
+    if not full:
+        return name or fallback
+    params = name[name.index("["):] if name.endswith("]") and "[" in name else ""
+    return full if full.endswith(params) else full + params
+
+
 def _times(data: dict) -> tuple[datetime | None, datetime | None]:
     """Start and stop as this machine's local time: generated reports keep them under
     `time`, raw results at the top level, both in epoch milliseconds."""
     t = data.get("time") or data
 
-    def at(ms):
-        return datetime.fromtimestamp(ms / 1000) if isinstance(ms, (int, float)) and ms > 0 else None
-    return at(t.get("start")), at(t.get("stop"))
+    def from_epoch_ms(value):
+        """A local time from epoch milliseconds, or None when the value is missing or zero."""
+        return datetime.fromtimestamp(value / 1000) if isinstance(value, (int, float)) and value > 0 else None
+    return from_epoch_ms(t.get("start")), from_epoch_ms(t.get("stop"))
 
 
 class AllureReader:
+    """Reads Allure results or a generated Allure report into Cases, one per failed test."""
+
     name = "allure"
 
     def _files(self, path: Path) -> list[Path]:
+        """The test-case files of a generated report, or the result files of raw allure-results,
+        sorted."""
         if not path.is_dir():
             return []
         generated = path / "data" / "test-cases"
@@ -61,15 +78,17 @@ class AllureReader:
         return sorted(path.glob("*-result.json"))
 
     def can_read(self, path: Path) -> bool:
+        """Is this path Allure results or a generated Allure report?"""
         return bool(self._files(path))
 
     def read(self, path: Path, redact_keys: list[str]) -> list[Case]:
+        """One Case per failed or broken test, with the values of `redact_keys` masked."""
         cases: list[Case] = []
         for f in self._files(path):
             data = json.loads(f.read_text())
             if data.get("status") not in _FAILED:
                 continue
-            title = data.get("fullName") or data.get("name", f.stem)
+            title = test_title(data, f.stem)
             # Raw allure-results nest these under statusDetails; generated reports
             # (data/test-cases/*.json) hoist them to top-level statusMessage/statusTrace.
             details = data.get("statusDetails") or {}
