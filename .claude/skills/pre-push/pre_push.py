@@ -23,6 +23,9 @@ DEFECT_HINTS = re.compile(r"planted|seeded (bug|defect)|intentional(ly)? (bug|de
 LOCALHOST_LINK = re.compile(r"https?://(localhost|127\.0\.0\.1)")
 SECURITY_GATE = ".claude/skills/security-gate/gate.py"
 MEASURE = ".claude/skills/pr-quality/measure.py"
+# Pillow's ImageMath divide crash has no fixed release and Tessella never calls ImageMath; keep in step
+# with .github/workflows/security.yml and drop it once Pillow is fixed and the lock regenerated.
+IGNORED_VULNERABILITY = "CVE-2026-137940"
 
 
 def git(*args: str) -> str:
@@ -87,8 +90,8 @@ def tool_results() -> dict[str, str]:
         "quality (measure.py --all)": run_tool([python, MEASURE, "--all"]),
         "security gate": run_tool([python, SECURITY_GATE]),
         "bandit": run_tool([str(Path(python).with_name("bandit")), "-q", "-c", "pyproject.toml", "-r", "src"]),
-        "pip-audit": run_tool([str(Path(python).with_name("pip-audit")), "--disable-pip", "--no-deps",
-                                            "-r", "requirements.lock"]),
+        "pip-audit": run_tool([str(Path(python).with_name("pip-audit")), "--disable-pip",
+                               "-r", "requirements.lock", "--ignore-vuln", IGNORED_VULNERABILITY]),
     }
 
 

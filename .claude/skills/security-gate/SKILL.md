@@ -19,7 +19,7 @@ Tessella do something the user did not approve?*
 venv/bin/python .claude/skills/security-gate/gate.py            # files changed since origin/master
 venv/bin/python .claude/skills/security-gate/gate.py --all
 venv/bin/bandit -q -c pyproject.toml -r src
-venv/bin/pip-audit --disable-pip --no-deps -r requirements.lock
+venv/bin/pip-audit --disable-pip -r requirements.lock --ignore-vuln CVE-2026-137940
 ```
 
 The gate flags: shell calls, `eval`/`exec`, `pickle`/`yaml.load`, `verify=False`, weak hashes not
