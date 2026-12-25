@@ -35,7 +35,7 @@
 <a id="watch"></a>
 ## 🎬 See it in 2½ minutes: a QA team's Monday
 
-A short animated film about a typical QA team: Maya (Senior SDET), Leo (Senior Full-Stack
+A short animated film about typical QA team: Maya (Senior SDET), Leo (Senior Full-Stack
 Engineer) and Priya (Project Manager). It shows the problem Tessella solves, and what changes
 after one night with it.
 
